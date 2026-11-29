@@ -212,6 +212,19 @@ async def _forgot_checkout_loop():
         await asyncio.sleep(3600)
 
 
+async def _fleet_loop():
+    """Background task: Bouncie truck tracker events and the 30-minute trip
+    catch-up (2026-11-29, docs/fleet-bouncie.md). Every 2 minutes."""
+    await asyncio.sleep(150)
+    while True:
+        try:
+            from api.fleet import sync_tick as fleet_tick
+            await asyncio.to_thread(fleet_tick)
+        except Exception as e:
+            logger.error(f"Fleet loop error: {e}")
+        await asyncio.sleep(120)
+
+
 async def _call_tone_backlog_loop():
     """Background task: starts the tone backlog at the time set in
     SystemConfig call_tone_backlog_at (Alan, 2026-10-31: 11 PM tonight)."""
@@ -880,6 +893,7 @@ async def lifespan(app: FastAPI):
     plaud_brief_loop = asyncio.create_task(_plaud_brief_loop())  # noqa: F841
     morning_text_loop = asyncio.create_task(_morning_text_loop())  # noqa: F841
     forgot_checkout_loop = asyncio.create_task(_forgot_checkout_loop())  # noqa: F841
+    fleet_loop = asyncio.create_task(_fleet_loop())  # noqa: F841
     tone_backlog_loop = asyncio.create_task(_call_tone_backlog_loop())  # noqa: F841
     fast_pull = asyncio.create_task(_fast_pull_worker())  # noqa: F841
     wrapped_loop = asyncio.create_task(_wrapped_dispatcher_loop())
@@ -1062,6 +1076,8 @@ app.include_router(reviews.router, prefix="/api")
 app.include_router(branding.router, prefix="/api")
 app.include_router(staff_question.router, prefix="/api")
 app.include_router(job_visits.router, prefix="/api")
+from api import fleet as _fleet  # noqa: E402  (Bouncie truck trackers, 2026-11-29)
+app.include_router(_fleet.router, prefix="/api")
 app.include_router(hours_log.router, prefix="/api")
 from api import say_it as _say_it  # noqa: E402  (Listen button: say the name + address, 2026-11-11)
 app.include_router(_say_it.router, prefix="/api")

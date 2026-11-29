@@ -6987,3 +6987,6 @@ export interface JobMargins {
   totals: Record<string, number | null>;
   stain_per_gallon: number; stain_per_gallon_set: boolean; bleach_per_gallon: number;
 }
+
+// Shared signed-in request for feature modules (fleetApi.ts, 2026-11-29).
+export { request as apiRequest };

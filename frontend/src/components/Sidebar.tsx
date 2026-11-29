@@ -3,7 +3,7 @@ import HoustonClock from "@/components/HoustonClock";
 import LangSwitch from "@/components/LangSwitch";
 import ThemeSwitch from "@/components/ThemeSwitch";
 import InstallApp from "@/components/InstallApp";
-import { BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock } from "lucide-react";
+import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock } from "lucide-react";
 // Icons removed from this import when their nav items were hidden 2026-06-07:
 //   UsersRound (A&T Leads), ClipboardCheck (Sent Log), Brain (AI Fence Est.),
 //   Sparkles (Agents). When restoring any of those nav rows, re-add the
@@ -110,6 +110,8 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   { to: "/documents", icon: Lightbulb, label: "Ideas/Tasks", restrictToAny: ["alanbonner"] },
   // The crew line (2026-10-30): text and call the crew, recorded. Alan only.
   { to: "/crew-line", icon: PhoneCall, label: "Crew line", restrictToAny: ["alanbonner"] },
+  // Fleet (2026-11-29): Bouncie truck trackers, docs/fleet-bouncie.md.
+  { to: "/fleet", icon: Truck, label: "Fleet", restrictToAny: ["alanbonner"] },
   { to: "/documents", icon: FileText, label: "Documents", restrictToAny: ["fragned"] },
   // Marketing (2026-10-28): Meta ads (owners) + the Social media library (social_media permission) in one tab.
   { to: "/marketing", icon: Megaphone, label: "Marketing", show: () => canSeeRevenue() || hasPerm("social_media") },

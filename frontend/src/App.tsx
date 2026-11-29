@@ -27,6 +27,7 @@ const Pricing = lazy(() => import("@/pages/Pricing"));
 const CrewToday = lazy(() => import("@/pages/CrewToday"));
 const CrewSchedule = lazy(() => import("@/pages/CrewSchedule"));
 const PmHq = lazy(() => import("@/pages/PmHq"));
+const Fleet = lazy(() => import("@/pages/Fleet"));
 const OnCall = lazy(() => import("@/pages/OnCall"));
 const CrewStats = lazy(() => import("@/pages/CrewStats"));
 const QuickApprove = lazy(() => import("@/pages/QuickApprove"));
@@ -311,6 +312,8 @@ function AppLayout() {
               <Route path="/training" element={<Navigate to="/calls?view=training" replace />} />
               <Route path="/documents" element={<RevenueOnly><Documents /></RevenueOnly>} />
               <Route path="/crew-line" element={<RevenueOnly><CrewLine /></RevenueOnly>} />
+              {/* Fleet: Bouncie truck trackers (2026-11-29). The API is admin-only too. */}
+              <Route path="/fleet" element={<RevenueOnly><Fleet /></RevenueOnly>} />
               <Route path="/marketing" element={<MarketingOnly><Marketing /></MarketingOnly>} />
               <Route path="/money" element={<MoneyOnly><Money /></MoneyOnly>} />
               {/* Plaid's bank login comes back to /money-audit, so it stays a real page. */}
