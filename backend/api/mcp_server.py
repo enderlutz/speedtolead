@@ -51,7 +51,7 @@ INSTRUCTIONS = (
     "texts and latest call before drafting anything to them. Texting a customer is two steps: "
     "draft_text, show Alan the exact words, edit with another draft_text, and call send_text "
     "only when Alan's latest message says 'send'. Never send on your own. Before any change "
-    "tool (set_job, set_crew, add_note, log_receipt, mark_week_paid, teach_stella, teach_david, forget_david_rule, "
+    "tool (set_job, set_crew, add_note, log_receipt, mark_week_paid, edit_bill, teach_stella, teach_david, forget_david_rule, "
     "david_day_off), say exactly what will change and wait for Alan's OK. Crew never see prices."
 )
 PLAYBOOK_CAP = 8000  # per playbook, so the initialize reply stays a sensible size

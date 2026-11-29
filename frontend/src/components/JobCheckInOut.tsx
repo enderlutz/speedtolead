@@ -391,6 +391,12 @@ export function WhoWasHere({ v }: { v: JobVisitsPayload | null }) {
                 {x.typed ? ` · ${x.typed} photo${x.typed === 1 ? "" : "s"} with a typed time` : ""}
                 {did ? ` · done: ${did}` : ""}{x.note ? ` · "${x.note}"` : ""}
               </p>
+              {x.arrive_location || x.leave_location ? (
+                <p className="text-muted-foreground">
+                  📍 {x.arrive_location ? `Checked in ${x.arrive_location.label}` : "No check-in location"}
+                  {x.leave_location ? ` · checked out ${x.leave_location.label}` : ""}
+                </p>
+              ) : null}
             </li>
           );
         })}

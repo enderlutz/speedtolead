@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from api.auth import get_current_user
 from api.company_cam import TYPED_DAYS, _crew_entries, _lead_or_404, crew_guard
 from database import CompanyCamJob, CompanyCamPhoto, JobVisit, Lead, User, get_db
+from services import crew_location
 
 router = APIRouter()
 
@@ -103,9 +104,11 @@ def _names(db) -> tuple[dict, dict]:
     return by_user, by_name
 
 
-def visits(db, lead_id: str) -> list[dict]:
+def visits(db, lead_id: str, with_location: bool = False) -> list[dict]:
     """Every worker's day on this job, newest first: when they got there (first
-    before photo), their before/after counts, and their check-out if any."""
+    before photo), their before/after counts, and their check-out if any.
+    with_location adds where their phone was at check-in and check-out
+    (office only, services/crew_location.py)."""
     by_user, by_name = _names(db)
     job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
     days: dict[tuple[str, str], dict] = {}
@@ -143,6 +146,11 @@ def visits(db, lead_id: str) -> list[dict]:
             done = {}
         v.update(left_at=r.left_at or "", left_typed=bool(r.left_typed), reason=r.reason or "", reason_label=REASONS.get(r.reason or "", r.reason or ""),
                  note=r.note or "", done=done if isinstance(done, dict) else {}, task=v["task"] or r.task or "")
+    if with_location:
+        locs = crew_location.for_lead(db, lead_id)
+        for (u, d), v in days.items():
+            got = locs.get((u, d), {})
+            v["arrive_location"], v["leave_location"] = got.get("arrive"), got.get("leave")
     return sorted(days.values(), key=lambda v: (v["date"], v["arrived_at"]), reverse=True)
 
 
@@ -170,7 +178,8 @@ def get_visits(lead_id: str, user: dict = Depends(get_current_user)):
         _lead_or_404(db, lead_id)
         job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
         sub, day = str(user.get("sub") or ""), today()
-        vs = visits(db, lead_id)
+        office = user.get("role") in ("admin", "va")
+        vs = visits(db, lead_id, with_location=office)
         mine = next((v for v in vs if v["username"].lower() == sub.lower() and v["date"] == day), None)
         # Their earlier days this week, for checking out one they forgot.
         week = (datetime.fromisoformat(day) - timedelta(days=TYPED_DAYS - 1)).strftime("%Y-%m-%d")
@@ -182,6 +191,34 @@ def get_visits(lead_id: str, user: dict = Depends(get_current_user)):
                 "before_section": f"{first}_before" if first in ("clean", "stain") else "",
                 "after_section": f"{last}_after" if last in ("clean", "stain") else "",
                 "me": mine, "earlier": earlier, "visits": vs, "reasons": REASONS, "needs_another_day": needs_another_day(db, lead_id)}
+    finally:
+        db.close()
+
+
+class LocationBody(BaseModel):
+    kind: str            # arrive | leave
+    lat: float
+    lng: float
+    accuracy: float = 0.0
+
+
+@router.post("/company-cam/{lead_id}/location", dependencies=[Depends(crew_guard)])
+def save_location(lead_id: str, body: LocationBody, user: dict = Depends(get_current_user)):
+    """The phone's location at check-in (first before photo) or check-out,
+    sent by the app on live taps only (Alan, 2026-11-28). Today only: a
+    check-in or check-out typed in later sends none."""
+    sub = str(user.get("sub") or "")
+    if not sub:
+        raise HTTPException(401, "Sign in again")
+    db = get_db()
+    try:
+        _lead_or_404(db, lead_id)
+        try:
+            row = crew_location.record(db, lead_id, sub, today(), body.kind, body.lat, body.lng, body.accuracy)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.commit()
+        return {"ok": True, "kind": row.kind}
     finally:
         db.close()
 

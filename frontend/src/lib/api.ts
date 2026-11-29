@@ -2,6 +2,7 @@ import { toast } from "sonner";
 import type { CommandCenter as CommandCenterData } from "@/components/command/types";
 
 import { API_BASE } from "@/lib/apiBase";
+import { sendCrewLocation } from "@/lib/crewLocation";
 
 const BASE = API_BASE;
 
@@ -4021,6 +4022,8 @@ export const api = {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) throw new Error((await res.text()) || "Photo upload failed");
+    // A live before photo is the check-in: note where the phone is (2026-11-28).
+    if (!opts.timeTyped && opts.section.endsWith("_before")) sendCrewLocation(leadId, "arrive", token);
     return res.json() as Promise<CompanyCamPhoto>;
   },
   /** Fetch a non-Storage Company Cam photo as a blob url.
@@ -4218,8 +4221,11 @@ export const api = {
   /** Each worker's check-in and check-out on a job (2026-11-02). */
   getJobVisits: (leadId: string) => request<JobVisitsPayload>(`/api/company-cam/${leadId}/visits`),
   /** `left_at`: checking out later, the time they left, typed (2026-11-02). */
-  leaveJob: (leadId: string, b: { reason: string; note?: string; done?: Record<string, number>; task?: string; left_at?: string }) =>
-    request<{ ok: boolean; job_done: boolean }>(`/api/company-cam/${leadId}/visits/leave`, { method: "POST", body: JSON.stringify(b) }),
+  leaveJob: (leadId: string, b: { reason: string; note?: string; done?: Record<string, number>; task?: string; left_at?: string }) => {
+    // Checking out now (not a time typed in later): note where the phone is.
+    if (!b.left_at) sendCrewLocation(leadId, "leave", getToken());
+    return request<{ ok: boolean; job_done: boolean }>(`/api/company-cam/${leadId}/visits/leave`, { method: "POST", body: JSON.stringify(b) });
+  },
   resetCompanyCamDone: (leadId: string) =>
     request<{ job: CompanyCamJob }>(`/api/company-cam/${leadId}/done/reset`, { method: "POST" }),
   updateCompanyCamPhoto: (leadId: string, photoId: string,
@@ -6775,7 +6781,10 @@ export interface JobVisit {
   left_at: string; reason: string; reason_label: string; note: string; done: Record<string, number>;
   /** Times the worker typed in, adding photos or a check-out they forgot (2026-11-02). */
   arrived_typed?: boolean; left_typed?: boolean; typed?: number;
+  /** Office only: where the phone was at check-in / check-out (2026-11-28). */
+  arrive_location?: CrewLocationPoint | null; leave_location?: CrewLocationPoint | null;
 }
+export interface CrewLocationPoint { distance_m: number | null; accuracy_m: number; at: string; label: string }
 export interface JobVisitsPayload {
   need: number; today: string; task: string; family: string; before_section: string; after_section: string;
   me: JobVisit | null; visits: JobVisit[]; reasons: Record<string, string>;

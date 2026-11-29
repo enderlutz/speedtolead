@@ -6,7 +6,7 @@ these. Each tool takes plain arguments and returns a plain dict; api/mcp_server.
 turns that into the MCP wire format and handles the sign-in.
 
 Look-ups never write anything. Change tools (set_job, set_crew, add_note,
-log_receipt, mark_week_paid, set_va_callback, teach_stella, teach_david, forget_david_rule, david_day_off) each save a before/after line to
+log_receipt, mark_week_paid, edit_bill, set_va_callback, teach_stella, teach_david, forget_david_rule, david_day_off) each save a before/after line to
 system_config mcp_change_log (see change_log). The one thing that reaches
 outside is texting a customer, and it takes two steps on purpose (Alan, 2026-11-10: "first we'd
 do a draft text, then I edit it, then I say send"):
@@ -259,7 +259,13 @@ def crew_day(db, date: str = "") -> dict:
     for g in photos:
         g["first"], g["last"] = _ct(g["first"]), _ct(g["last"])
     receipts = db.query(CrewReimbursement).filter(CrewReimbursement.work_date == day).all()
-    return {"date": day, "photos": photos, "receipts": [{
+    from services.crew_location import CrewLocation, label
+    locations = [{
+        "customer": lead.contact_name, "who": loc.username, "kind": loc.kind, "when": _ct(loc.at),
+        "where": label(loc.distance_m), "accuracy_m": loc.accuracy_m,
+    } for loc, lead in (db.query(CrewLocation, Lead).join(Lead, Lead.id == CrewLocation.lead_id)
+                        .filter(CrewLocation.work_date == day).order_by(CrewLocation.at).all())]
+    return {"date": day, "photos": photos, "locations": locations, "receipts": [{
         "who": r.name or r.username, "amount": r.amount, "what": r.what, "paid_back": bool(r.paid_at),
     } for r in receipts]}
 
@@ -599,6 +605,122 @@ def mark_week_paid(db, worker: str, amount: float, method: str, day: str = "", p
             "receipts_paid_back": [{"date": r.work_date, "amount": r.amount, "what": r.what} for r in owed]}
 
 
+def _bill_lines(link) -> list[dict]:
+    try:
+        v = json.loads(link.items or "[]")
+    except (TypeError, ValueError):
+        v = []
+    out = []
+    for i in v if isinstance(v, list) else []:
+        if isinstance(i, dict):
+            out.append(i)
+    return out
+
+
+def _bill_view(lines: list[dict], credit_cents: int) -> dict:
+    total = sum(int(i.get("amount_cents") or 0) - int(i.get("discount_cents") or 0) for i in lines)
+    return {"lines": [{
+        "line": n, "name": i.get("name") or "", "description": i.get("description") or "",
+        "amount": round(int(i.get("amount_cents") or 0) / 100, 2),
+        **({"qty": i["qty"], "unit_price": round(int(i.get("unit_cents") or 0) / 100, 2)} if i.get("qty") else {}),
+        **({"discount": round(int(i["discount_cents"]) / 100, 2), "discount_label": i.get("discount_label") or ""}
+           if i.get("discount_cents") else {}),
+    } for n, i in enumerate(lines, 1)],
+        "total": round(total / 100, 2), "already_paid": round(credit_cents / 100, 2),
+        "balance": round((total - credit_cents) / 100, 2)}
+
+
+def edit_bill(db, lead_id: str, edit_lines: list | None = None, add_lines: list | None = None,
+              remove_lines: list | None = None, apply: bool = False) -> dict:
+    """Fix the customer's open (unpaid) bill, the same as editing it in the app:
+    change a line's name, wording or price, add a line (a picket), or take one
+    off. Same link, so a text already sent opens the new bill. apply=false
+    only shows what the bill would become; apply=true saves it."""
+    from api.stripe_pay import InvoiceItem, _invoice_lines, _stripe, configured
+    from database import PayLink
+    lead = _lead_or_error(db, lead_id)
+    link = (db.query(PayLink).filter(PayLink.lead_id == lead.id, PayLink.status == "open",
+                                     PayLink.kind.in_(("balance", "extra", "full")))
+            .order_by(PayLink.created_at.desc()).first())
+    if link is None or not link.items:
+        raise ToolError("No open itemized bill for this customer. Make the bill in the app first.")
+    before = _bill_lines(link)
+    lines = [dict(i) for i in before]
+    for e in edit_lines or []:
+        if not isinstance(e, dict):
+            raise ToolError("Each edit is {line, name?, description?, amount?}.")
+        try:
+            n = int(e.get("line"))
+        except (TypeError, ValueError):
+            raise ToolError("Say which line to change by its number (line 1 is the first).")
+        if not 1 <= n <= len(lines):
+            raise ToolError(f"There is no line {n}; the bill has {len(lines)}.")
+        ln = lines[n - 1]
+        if e.get("name") is not None:
+            ln["name"] = str(e["name"])
+        if e.get("description") is not None:
+            ln["description"] = str(e["description"])
+        if e.get("amount") is not None:
+            ln["amount_cents"] = int(round(float(e["amount"]) * 100))
+            ln.pop("qty", None)
+            ln.pop("unit_cents", None)
+    drop = set()
+    for r in remove_lines or []:
+        try:
+            n = int(r)
+        except (TypeError, ValueError):
+            raise ToolError("remove_lines takes line numbers.")
+        if not 1 <= n <= len(lines):
+            raise ToolError(f"There is no line {n}.")
+        drop.add(n)
+    lines = [ln for n, ln in enumerate(lines, 1) if n not in drop]
+    items = [InvoiceItem(
+        name=ln.get("name") or "", description=ln.get("description") or "",
+        amount=int(ln.get("amount_cents") or 0) / 100,
+        quantity=ln.get("qty") or 1,
+        unit_price=(int(ln["unit_cents"]) / 100) if ln.get("qty") and ln.get("unit_cents") else None,
+        discount=int(ln.get("discount_cents") or 0) / 100, discount_label=ln.get("discount_label") or "",
+    ) for ln in lines]
+    for a in add_lines or []:
+        if not isinstance(a, dict) or not str(a.get("name") or "").strip():
+            raise ToolError("A new line needs a name and a price.")
+        qty = float(a.get("quantity") or 1)
+        unit = a.get("unit_price")
+        items.append(InvoiceItem(name=str(a["name"]), description=str(a.get("description") or ""),
+                                 amount=float(a.get("amount") or 0), quantity=qty,
+                                 unit_price=float(unit) if unit is not None else None))
+    from fastapi import HTTPException
+    try:
+        stored, credit_cents, amount = _invoice_lines(items, (link.credit_cents or 0) / 100)
+    except HTTPException as e:
+        raise ToolError(str(e.detail))
+    after = json.loads(stored)
+    out = {"name": lead.contact_name, "link": f"https://estimate.sterlingfencetx.com/pay/{link.token}",
+           "before": _bill_view(before, link.credit_cents or 0), "after": _bill_view(after, credit_cents),
+           "saved": False}
+    if not apply:
+        out["next"] = "Show Alan the new bill; call again with apply=true after his OK."
+        return out
+    old = link.amount_cents or 0
+    link.items, link.credit_cents = stored, credit_cents
+    link.amount_cents = int(round(amount * 100))
+    sid, link.stripe_session_id = link.stripe_session_id, None
+    _log_change(db, "edit_bill", lead.id, f"bill {old / 100:.2f} -> {link.amount_cents / 100:.2f}")
+    db.commit()
+    if sid and configured():
+        try:
+            _stripe().checkout.Session.expire(sid)
+        except Exception as e:  # noqa: BLE001 - already paid/expired, or Stripe down
+            logger.info("couldn't expire session %s after edit: %s", sid, e)
+    try:
+        from services.activity_log import log_event
+        log_event(lead.id, "pay_link_edited", f"{old / 100:.2f} -> {link.amount_cents / 100:.2f} by {BY}")
+    except Exception:  # noqa: BLE001 - the log is a nice-to-have
+        pass
+    out["saved"] = True
+    return out
+
+
 def teach_stella(db, lesson: str) -> dict:
     """Add one rule to Stella's playbook. Takes effect on her next review."""
     from services import stella as stella_svc
@@ -799,8 +921,8 @@ TOOLS = [
      "Every crew stop on a day: worker, task, order, pay, customer, address, color, sq ft, gallons.",
      {"date": _str("YYYY-MM-DD; default today (Houston)")}, []),
     (crew_day, "crew_day",
-     "What the crew uploaded on a day (photo groups with first/last time; camera time unless typed) "
-     "and receipts to reimburse.",
+     "What the crew uploaded on a day (photo groups with first/last time; camera time unless typed), "
+     "where each phone was at check-in and check-out (at the job or how far away), and receipts to reimburse.",
      {"date": _str("YYYY-MM-DD; default today (Houston)")}, []),
     (stain_stock, "stain_stock",
      "Stain gallons on hand per color, as last counted at storage.",
@@ -864,6 +986,18 @@ TOOLS = [
       "method": _str("zelle/cashapp/venmo/cash/check/other"),
       "day": _str("Any day in the pay week, YYYY-MM-DD (default today)"),
       "paid_on": _str("Day it was paid, YYYY-MM-DD (default today)")}, ["worker", "amount", "method"]),
+    (edit_bill, "edit_bill",
+     "Fix a customer's open (unpaid) bill, same as editing it in the app: change a line's name, wording or "
+     "price, add a line (e.g. a picket), or remove one. Same pay link. apply=false (default) only shows "
+     "before/after with the new balance; show Alan, then call again with apply=true after his OK. Crew never "
+     "see prices.",
+     {"lead_id": _str("From find_customer"),
+      "edit_lines": {"type": "array", "description": "Changes: [{line: 1, name?, description?, amount?}] (line 1 = first)",
+                     "items": {"type": "object"}},
+      "add_lines": {"type": "array", "description": "New lines: [{name, description?, amount} or {name, quantity, unit_price}]",
+                    "items": {"type": "object"}},
+      "remove_lines": {"type": "array", "description": "Line numbers to take off", "items": {"type": "integer"}},
+      "apply": {"type": "boolean", "description": "true = save (only after Alan's OK)"}}, ["lead_id"]),
     (teach_stella, "teach_stella",
      "Add ONE rule to Stella's playbook, in a clear sentence with the reason. Show Alan the exact rule "
      "and get his OK first.",
@@ -899,7 +1033,7 @@ TOOLS = [
      ["draft_id", "alan_said"]),
 ]
 
-_WRITES = {"send_text", "set_job", "set_crew", "add_note", "log_receipt", "mark_week_paid", "set_va_callback", "teach_stella", "teach_david",
+_WRITES = {"send_text", "set_job", "set_crew", "add_note", "log_receipt", "mark_week_paid", "edit_bill", "set_va_callback", "teach_stella", "teach_david",
            "forget_david_rule", "david_day_off"}
 
 _BY_NAME = {name: fn for fn, name, *_ in TOOLS}

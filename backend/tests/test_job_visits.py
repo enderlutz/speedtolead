@@ -205,3 +205,27 @@ def test_finished_on_day_one_of_a_two_day_stain_leaves_the_job_open(db, setup, m
     _photos(db, lead, "jose", "stain_after", 5, 18)
     assert jv.leave(lead.id, jv.LeaveBody(reason="finished"), {"sub": "jose", "name": "Jose"})["job_done"] is False
     assert closed == []
+
+
+def test_check_in_and_out_locations_show_to_the_office_only(db, setup):
+    """Alan 2026-11-28: the phone's location at check-in and check-out, and how
+    far that was from the house. The first arrival sticks; the last leave wins."""
+    lead = _job(db, [{"username": "jose", "date": DAY, "task": "staining"}])
+    lead.lat, lead.lng = 29.7604, -95.3698
+    db.commit()
+    _photos(db, lead, "jose", "stain_before", 5, 14)
+    lid = lead.id
+    jose = {"sub": "jose", "name": "Jose", "role": "worker"}
+    jv.save_location(lid, jv.LocationBody(kind="arrive", lat=29.7605, lng=-95.3699, accuracy=12), jose)
+    jv.save_location(lid, jv.LocationBody(kind="arrive", lat=29.90, lng=-95.50, accuracy=12), jose)   # later photo: ignored
+    jv.save_location(lid, jv.LocationBody(kind="leave", lat=29.7750, lng=-95.3698, accuracy=20), jose)
+    with pytest.raises(HTTPException):
+        jv.save_location(lid, jv.LocationBody(kind="arrive", lat=0, lng=0), jose)
+    with pytest.raises(HTTPException):
+        jv.save_location(lid, jv.LocationBody(kind="leave", lat=29.7, lng=-95.3, accuracy=5000), jose)
+
+    office = {v["username"]: v for v in jv.get_visits(lid, {"sub": "alan", "role": "admin"})["visits"]}
+    assert office["jose"]["arrive_location"]["label"] == "at the job"
+    assert office["jose"]["leave_location"]["label"] == "1.0 mi away"
+    crew = {v["username"]: v for v in jv.get_visits(lid, jose)["visits"]}
+    assert "arrive_location" not in crew["jose"]
