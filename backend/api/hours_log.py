@@ -356,26 +356,36 @@ def mark_week_paid(body: WeekPaidIn, user: dict = Depends(require_staff)):
         u = db.query(User).filter(User.username.ilike(body.username)).first()
         if u is None:
             raise HTTPException(404, "No such worker")
-        now = datetime.now(timezone.utc).isoformat()
-        end = body.week_end or (datetime.strptime(body.week_start, "%Y-%m-%d") + timedelta(days=6)).strftime("%Y-%m-%d")
-        owed = [r for r in db.query(CrewReimbursement).filter(CrewReimbursement.username.ilike(u.username),
-                                                              CrewReimbursement.work_date <= end).all()
-                if not (r.paid_at or "")]
-        for r in owed:
-            r.paid_at = now
-        m = db.query(CrewWeekPaid).filter(CrewWeekPaid.username == u.username, CrewWeekPaid.week_start == body.week_start).first()
-        if m is None:
-            m = CrewWeekPaid(id=str(uuid.uuid4()), username=u.username, week_start=body.week_start, created_at=now)
-            db.add(m)
-        prior = set(json.loads(m.receipt_ids or "[]")) if m.receipt_ids else set()
-        m.week_end, m.amount, m.method = end, round(float(body.amount), 2), method
-        m.paid_on = body.paid_on or today()
-        m.receipt_ids = json.dumps(sorted(prior | {r.id for r in owed}))
-        m.created_by = user.get("name") or user.get("sub") or ""
+        m = record_week_paid(db, u.username, body.week_start, body.week_end, body.amount, method,
+                             body.paid_on, user.get("name") or user.get("sub") or "")
         db.commit()
         return {"ok": True, "id": m.id}
     finally:
         db.close()
+
+
+def record_week_paid(db, username: str, week_start: str, week_end: str, amount: float, method: str,
+                     paid_on: str, by: str) -> CrewWeekPaid:
+    """Mark one worker's week paid and pay back every receipt still owed to
+    them up to the week's last day. Shared by the Crew hours page and the
+    Claude app's mark_week_paid tool. Nothing is committed here."""
+    now = datetime.now(timezone.utc).isoformat()
+    end = week_end or (datetime.strptime(week_start, "%Y-%m-%d") + timedelta(days=6)).strftime("%Y-%m-%d")
+    owed = [r for r in db.query(CrewReimbursement).filter(CrewReimbursement.username.ilike(username),
+                                                          CrewReimbursement.work_date <= end).all()
+            if not (r.paid_at or "")]
+    for r in owed:
+        r.paid_at = now
+    m = db.query(CrewWeekPaid).filter(CrewWeekPaid.username == username, CrewWeekPaid.week_start == week_start).first()
+    if m is None:
+        m = CrewWeekPaid(id=str(uuid.uuid4()), username=username, week_start=week_start, created_at=now)
+        db.add(m)
+    prior = set(json.loads(m.receipt_ids or "[]")) if m.receipt_ids else set()
+    m.week_end, m.amount, m.method = end, round(float(amount), 2), method
+    m.paid_on = paid_on or today()
+    m.receipt_ids = json.dumps(sorted(prior | {r.id for r in owed}))
+    m.created_by = by
+    return m
 
 
 @router.delete("/crew-week-paid/{mark_id}")

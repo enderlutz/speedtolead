@@ -6,7 +6,7 @@ these. Each tool takes plain arguments and returns a plain dict; api/mcp_server.
 turns that into the MCP wire format and handles the sign-in.
 
 Look-ups never write anything. Change tools (set_job, set_crew, add_note,
-log_receipt, set_va_callback, teach_stella, teach_david, forget_david_rule, david_day_off) each save a before/after line to
+log_receipt, mark_week_paid, set_va_callback, teach_stella, teach_david, forget_david_rule, david_day_off) each save a before/after line to
 system_config mcp_change_log (see change_log). The one thing that reaches
 outside is texting a customer, and it takes two steps on purpose (Alan, 2026-11-10: "first we'd
 do a draft text, then I edit it, then I say send"):
@@ -398,6 +398,26 @@ def set_job(db, lead_id: str, color: str = "", package: str = "", sqft: float = 
              "gallons_needed": job.gallons_needed, "gallons_used": job.stain_gallons_used,
              "color_confirmed": bool(job.color_confirmed)}
     changed = {k: [before[k], after[k]] for k in after if before[k] != after[k]}
+    if color.strip():
+        # The customer's booking page and the booking draft show the color
+        # too, so they follow the job card (Alan, 2026-11-28: "change the
+        # color yourself").
+        from database import Booking
+        new = color.strip()[:80]
+        bk = (db.query(Booking).filter(Booking.lead_id == lead.id, Booking.status != "cancelled")
+              .order_by(Booking.created_at.desc()).first())
+        if bk is not None and (bk.color or "") != new:
+            changed["booking_color"] = [bk.color or "", new]
+            bk.color = new
+        try:
+            fd = json.loads(lead.form_data or "{}")
+        except Exception:
+            fd = {}
+        draft = fd.get("booking_draft")
+        if isinstance(draft, dict) and (draft.get("color") or "") != new:
+            changed["booking_draft_color"] = [draft.get("color") or "", new]
+            draft["color"] = new
+            lead.form_data = json.dumps(fd)
     if not changed and not made:
         db.rollback()
         return {"name": lead.contact_name, "changed": {}, "note": "Nothing to change."}
@@ -543,6 +563,40 @@ def log_receipt(db, worker: str, amount: float, what: str, date: str = "", lead_
     _log_change(db, "log_receipt", lead_id or "", f"{user} ${amt:.2f} {day}: {what}")
     db.commit()
     return {"logged": True, "worker": user, "amount": round(amt, 2), "date": day, "what": row.what, "job": name}
+
+
+def mark_week_paid(db, worker: str, amount: float, method: str, day: str = "", paid_on: str = "") -> dict:
+    """Mark a worker's pay week paid, same as Mark paid on Crew hours: the
+    receipts still owed to them up to the week's last day are paid back with
+    it. The week is the one `day` falls in, ending on their pay day."""
+    from api.hours_log import PAY_METHODS, pay_day, record_week_paid, week_of
+    names = _crew_names(db)
+    user = names.get((worker or "").strip().lower())
+    if not user:
+        raise ToolError("Unknown worker. Crew usernames: " + ", ".join(sorted(names.values())))
+    amt = float(amount or 0)
+    if amt <= 0 or amt > 10000:
+        raise ToolError("Amount must be between $0 and $10,000.")
+    how = (method or "").strip().lower().replace(" ", "")
+    if how not in PAY_METHODS:
+        raise ToolError("Method must be one of: " + ", ".join(sorted(PAY_METHODS)))
+    d = (day or "").strip() or now_ct().strftime("%Y-%m-%d")
+    on = (paid_on or "").strip() or now_ct().strftime("%Y-%m-%d")
+    for v in (d, on):
+        try:
+            datetime.strptime(v, "%Y-%m-%d")
+        except ValueError:
+            raise ToolError("Use a date like 2026-11-28.")
+    start, end = week_of(d, pay_day(db, user))
+    from database import CrewReimbursement
+    owed = [r for r in db.query(CrewReimbursement).filter(CrewReimbursement.username == user,
+                                                          CrewReimbursement.work_date <= end).all()
+            if not (r.paid_at or "")]
+    m = record_week_paid(db, user, start, end, amt, how, on, BY)
+    _log_change(db, "mark_week_paid", "", f"{user} week {start} to {end} paid ${amt:.2f} by {how} on {on}")
+    db.commit()
+    return {"worker": user, "week": f"{start} to {end}", "amount": m.amount, "method": how, "paid_on": m.paid_on,
+            "receipts_paid_back": [{"date": r.work_date, "amount": r.amount, "what": r.what} for r in owed]}
 
 
 def teach_stella(db, lesson: str) -> dict:
@@ -773,7 +827,7 @@ TOOLS = [
      []),
     (set_job, "set_job",
      "Change a job card: color (e.g. 'Classic Mahogany · Valspar · Solid'), package, sq ft, gallons "
-     "needed, gallons used, color confirmed. Makes the card if missing. Confirm with Alan first.",
+     "needed, gallons used, color confirmed. Makes the card if missing. A new color also goes on their booking page. Confirm with Alan first.",
      {"lead_id": _str("From find_customer"), "color": _str("New color text"), "package": _str("essential/signature/legacy"),
       "sqft": {"type": "number", "description": "Square feet"}, "gallons_needed": {"type": "number", "description": "Gallons to buy/use"},
       "gallons_used": {"type": "number", "description": "Gallons actually used"},
@@ -803,6 +857,13 @@ TOOLS = [
      {"worker": _str("Crew username"), "amount": {"type": "number", "description": "Dollars"},
       "what": _str("What was bought, where"), "date": _str("YYYY-MM-DD, default today"),
       "lead_id": _str("The job it was for (optional)")}, ["worker", "amount", "what"]),
+    (mark_week_paid, "mark_week_paid",
+     "Mark a worker's pay week paid (same as Mark paid on Crew hours); receipts still owed to them up to "
+     "that week's last day are paid back with it. Confirm the amount and method with Alan first.",
+     {"worker": _str("Crew username"), "amount": {"type": "number", "description": "Dollars paid"},
+      "method": _str("zelle/cashapp/venmo/cash/check/other"),
+      "day": _str("Any day in the pay week, YYYY-MM-DD (default today)"),
+      "paid_on": _str("Day it was paid, YYYY-MM-DD (default today)")}, ["worker", "amount", "method"]),
     (teach_stella, "teach_stella",
      "Add ONE rule to Stella's playbook, in a clear sentence with the reason. Show Alan the exact rule "
      "and get his OK first.",
@@ -838,7 +899,7 @@ TOOLS = [
      ["draft_id", "alan_said"]),
 ]
 
-_WRITES = {"send_text", "set_job", "set_crew", "add_note", "log_receipt", "set_va_callback", "teach_stella", "teach_david",
+_WRITES = {"send_text", "set_job", "set_crew", "add_note", "log_receipt", "mark_week_paid", "set_va_callback", "teach_stella", "teach_david",
            "forget_david_rule", "david_day_off"}
 
 _BY_NAME = {name: fn for fn, name, *_ in TOOLS}

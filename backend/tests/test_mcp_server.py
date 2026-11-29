@@ -278,6 +278,16 @@ def test_change_tools_write_and_log(client, db):
     db.refresh(job)
     assert job.color.startswith("Classic Mahogany") and job.gallons_needed == 25 and job.sqft_edited
 
+    # The booking page follows the job card's color.
+    from database import Booking
+    db.add(Booking(token="BK1", lead_id="L1", date="2026-12-17", tier="signature", color="Simply Cedar",
+                   created_at="2026-11-28T00:00:00"))
+    db.commit()
+    out = _ok(client, t, "set_job", {"lead_id": "L1", "color": "Cedar Naturaltone · Valspar · Semi-Transparent"})
+    assert out["changed"]["booking_color"] == ["Simply Cedar", "Cedar Naturaltone · Valspar · Semi-Transparent"]
+    db.expire_all()
+    assert db.query(Booking).filter_by(token="BK1").first().color.startswith("Cedar Naturaltone")
+
     crew = _ok(client, t, "set_crew", {"lead_id": "L1", "worker": "chris", "date": "2026-11-11",
                                       "task": "cleaning", "pay_type": "flat", "pay": 59})
     assert any(e["pay"] == 59 and e["pay_type"] == "flat" for e in crew["crew_now"])
@@ -295,6 +305,14 @@ def test_change_tools_write_and_log(client, db):
 
     _ok(client, t, "log_receipt", {"worker": "BrentBrown", "amount": 23.6, "what": "10 pickets", "date": "2026-11-10"})
     assert db.query(CrewReimbursement).filter_by(username="BrentBrown").first().amount == 23.6
+    paid = _ok(client, t, "mark_week_paid", {"worker": "BrentBrown", "amount": 400, "method": "Cash App",
+                                             "day": "2026-11-10", "paid_on": "2026-11-15"})
+    assert paid["amount"] == 400 and paid["method"] == "cashapp" and len(paid["receipts_paid_back"]) == 1
+    db.expire_all()
+    assert db.query(CrewReimbursement).filter_by(username="BrentBrown").first().paid_at
+    from database import CrewWeekPaid
+    wk = db.query(CrewWeekPaid).filter_by(username="BrentBrown").first()
+    assert wk.amount == 400 and wk.week_start <= "2026-11-10" <= wk.week_end
 
     _ok(client, t, "teach_stella", {"lesson": "Evenings mean 5 PM or later, because customers work days."})
     assert "Evenings mean 5 PM" in SystemConfig.get(db, "stella_playbook", "")
@@ -303,7 +321,7 @@ def test_change_tools_write_and_log(client, db):
     assert "sunday" in off["all_days_off"]["chris"]["ask"]   # Chris also has "ask" Saturdays in the roster (2026-11-17)
 
     log = _ok(client, t, "change_log", {})["changes"]
-    assert [c["tool"] for c in log][:3] == ["david_day_off", "teach_stella", "log_receipt"]
+    assert [c["tool"] for c in log][:4] == ["david_day_off", "teach_stella", "mark_week_paid", "log_receipt"]
 
 
 def test_change_tools_are_marked_as_writes(client):
