@@ -124,6 +124,7 @@ def test_unknown_device_is_quarantined_then_processed_as_test_after_setup(db, en
     assert db.query(FleetAlert).filter(FleetAlert.kind == "unknown_device").count() == 1
 
     v = _setup_test_truck(db)
+    assert db.query(FleetAlert).filter(FleetAlert.kind == "unknown_device", FleetAlert.resolved_at == "").count() == 0
     assert db.query(FleetEvent).filter(FleetEvent.status == "processed").count() == 4
     trip = db.query(FleetTrip).one()
     assert trip.is_test and trip.vehicle_id == v.id and trip.status == "ended"

@@ -252,12 +252,23 @@ class SetupBody(BaseModel):
     year: int | None = None
 
 
+def _backfill(db) -> None:
+    """Right after a setup or a move: pull the truck's last spot and the last
+    30 days of trips now instead of waiting for the 30-minute catch-up (the
+    first pull on connect skipped them because no truck was set up yet)."""
+    try:
+        fi.sync_all(db, days=30)
+    except Exception:
+        logger.exception("Fleet backfill after setup failed")
+
+
 @router.post("/fleet/devices/setup")
 def fleet_setup(body: SetupBody, user: dict = Depends(require_admin)):
     db = get_db()
     try:
         v = fi.setup_device(db, _who(user), body.imei, body.vin, body.label, body.mode, body.start_at,
                             body.make, body.model, body.year)
+        _backfill(db)
         return {"vehicle": fi.vehicle_dict(v)}
     except ValueError as e:
         _bad(e)
@@ -281,6 +292,7 @@ def fleet_transfer(body: TransferBody, user: dict = Depends(require_admin)):
     try:
         v = fi.confirm_transfer(db, _who(user), body.imei, body.new_vin, body.effective_at, body.label,
                                 body.make, body.model, body.year)
+        _backfill(db)
         return {"vehicle": fi.vehicle_dict(v)}
     except ValueError as e:
         _bad(e)

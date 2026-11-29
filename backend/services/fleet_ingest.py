@@ -475,6 +475,9 @@ def setup_device(db, who: str, imei: str, vin: str, label: str, mode: str,
     start = parse_ts(start_at) if start_at else FIRST_ASSIGNMENT_START
     db.add(FleetDeviceAssignment(id=str(uuid.uuid4()), imei=imei, vehicle_id=v.id, start_at=start,
                                  verified_vin=vin, confirmed_by=who, confirmed_at=now, note="first setup"))
+    for al in db.query(FleetAlert).filter(FleetAlert.imei == imei, FleetAlert.kind == "unknown_device",
+                                          FleetAlert.resolved_at == "").all():
+        al.resolved_at = now
     audit(db, who, "setup_device", f"imei=…{imei[-4:]} vin={vin} label={v.label} mode={mode} start={start}")
     db.commit()
     requeue_quarantined(db, imei)
