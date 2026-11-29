@@ -2,7 +2,7 @@
 // Phase 1-3: connect Bouncie, devices + the test-to-company-truck move, live
 // truck cards, a day's trips on a map, alerts, and events on hold. Job matching
 // and payroll review come later and never change pay automatically.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { toast } from "sonner";
@@ -52,13 +52,21 @@ const STATE_STYLE: Record<string, string> = {
   moving: "bg-emerald-600 text-white", parked: "bg-slate-200 text-slate-900", unknown: "bg-amber-200 text-amber-950",
 };
 
-function FitPaths({ paths, point }: { paths: [number, number][][]; point: [number, number] | null }) {
+function FitPaths({ paths, point, fitKey }: { paths: [number, number][][]; point: [number, number] | null; fitKey: string }) {
   const map = useMap();
+  const fitted = useRef("");
   useEffect(() => {
-    const all = paths.flat();
-    if (all.length) map.fitBounds(all as [number, number][], { padding: [24, 24] });
-    else if (point) map.setView(point, 14);
-  }, [map, paths, point]);
+    // Fit everything once per truck/day; on the live refresh after that, only
+    // pan when the truck drives off the visible map (keeps the user's zoom).
+    const all = [...paths.flat(), ...(point ? [point] : [])] as [number, number][];
+    if (fitted.current !== fitKey) {
+      fitted.current = fitKey;
+      if (all.length > 1) map.fitBounds(all, { padding: [24, 24], maxZoom: 16 });
+      else if (point) map.setView(point, 14);
+    } else if (point && !map.getBounds().contains(point)) {
+      map.panTo(point);
+    }
+  }, [map, paths, point, fitKey]);
   return null;
 }
 
@@ -214,7 +222,14 @@ function DayView({ vehicleId }: { vehicleId: string }) {
   const [err, setErr] = useState("");
   useEffect(() => {
     setD(null); setErr("");
-    fleetApi.vehicle(vehicleId, day).then(setD).catch((e) => setErr(errText(e)));
+    let live = true;
+    const load = () => fleetApi.vehicle(vehicleId, day).then((x) => { if (live) { setD(x); setErr(""); } })
+      .catch((e) => { if (live) setErr(errText(e)); });
+    load();
+    // Today: refresh every 20 s so the dot and the open trip follow the truck
+    // (Bouncie sends a point about every 15-30 s while driving).
+    const t = day === houstonToday() ? window.setInterval(load, 20_000) : undefined;
+    return () => { live = false; if (t) window.clearInterval(t); };
   }, [vehicleId, day]);
   const paths = useMemo(() => (d?.trips || []).map((t) => t.path).filter((p) => p.length > 1), [d]);
   const point: [number, number] | null = d?.vehicle.last_lat != null && d?.vehicle.last_lng != null ? [d.vehicle.last_lat, d.vehicle.last_lng] : null;
@@ -230,11 +245,11 @@ function DayView({ vehicleId }: { vehicleId: string }) {
             <MapContainer center={point || HOUSTON} zoom={11} scrollWheelZoom style={{ height: "100%", width: "100%" }}>
               <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-              <FitPaths paths={paths} point={point} />
+              <FitPaths paths={paths} point={point} fitKey={`${vehicleId}|${day}`} />
               {paths.map((p, i) => <Polyline key={i} positions={p} pathOptions={{ color: i % 2 ? "#b45309" : "#1d4ed8", weight: 4 }} />)}
               {point ? (
                 <CircleMarker center={point} radius={9} pathOptions={{ color: "#111", fillColor: "#facc15", fillOpacity: 1 }}>
-                  <Popup>Last known spot · {ago(d.vehicle.last_seen_at)}</Popup>
+                  <Popup>{d.vehicle.state === "moving" ? "Driving now" : "Last known spot"} · {ago(d.vehicle.last_seen_at)}</Popup>
                 </CircleMarker>
               ) : null}
             </MapContainer>
@@ -331,7 +346,7 @@ export default function Fleet() {
     else if (q) toast.error(q === "state" ? "Sign-in check failed. Try Connect again." : "Bouncie sign-in didn't finish. Try again.");
     if (q) window.history.replaceState(null, "", "/fleet");
     reload();
-    const t = window.setInterval(reload, 60_000);
+    const t = window.setInterval(reload, 20_000);
     return () => window.clearInterval(t);
   }, [reload]);
 
