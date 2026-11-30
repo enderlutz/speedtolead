@@ -427,3 +427,11 @@ def test_week_map_puts_every_google_calendar_job_on_it(db, monkeypatch):
     # A calendar-only pin can be hidden for the week like any other.
     pm.hide_pin(pm.HideBody(lead_id="gcal:e3", start="2026-11-30"), user=ALAN)
     assert {p["lead_id"]: p for p in pm.week_map("2026-11-30", "2026-12-06", user=ALAN)["pins"]}["gcal:e3"]["hidden"]
+
+
+def test_calendar_titles_give_the_customer_name():
+    assert pm._event_name("Sterling Fence Staining · Fence staining · Brian Stott") == "Brian Stott"
+    assert pm._event_name("Sterling Fence Staining · Fence staining + pressure washing · Brian Scott Whitmore") == "Brian Scott Whitmore"
+    assert pm._event_name("Kavya Reddy | Fence Staining | Held, deposit pending") == "Kavya Reddy"
+    assert pm._event_name("Kevin Romero | Pergola | Held, deposit pending") == "Kevin Romero"
+    assert pm._event_name("Neal Advani- Fence Staining") == "Neal Advani"

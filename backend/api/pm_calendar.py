@@ -680,14 +680,22 @@ def _calendar_events(db, start: str, end: str) -> list[dict]:
 
 
 def _event_name(summary: str) -> str:
-    """'Neal Advani- Fence Staining' -> 'Neal Advani'; also drops 'HELD:' style prefixes."""
+    """The customer's name out of a calendar title. The app writes
+    'Sterling Fence Staining · Fence staining · Brian Stott' (paid) and
+    'Kavya Reddy | Fence Staining | Held, deposit pending' (held); hand-made
+    ones look like 'Neal Advani- Fence Staining'."""
+    parts = [p.strip(" -–—") for p in re.split(r"\s*[·|]\s*", summary or "")]
+    if len(parts) > 1:
+        skip = re.compile(r"sterling|staining|washing|cleaning|pergola|held|deposit|pending|paid|window|repair", re.I)
+        names = [p for p in parts if p and not skip.search(p)]
+        return names[0] if names else ""
     s = re.sub(r"^\s*(held|hold|paid|tentative)\s*[:\-]\s*", "", summary or "", flags=re.I)
     for suf in ("Fence Staining", "Fence Cleaning", "Pressure Washing", "Power Washing", "Window Cleaning"):
         i = s.lower().rfind(suf.lower())
         if i > 0:
             s = s[:i]
             break
-    return s.strip(" -–—|·").strip()
+    return s.strip(" -–—").strip()
 
 
 def calendar_days(db, start: str, end: str) -> list[dict]:
