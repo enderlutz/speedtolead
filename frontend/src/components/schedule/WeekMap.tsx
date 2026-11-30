@@ -40,7 +40,7 @@ function siteIcon(s: Site): L.DivIcon {
 }
 
 const HOUSTON: [number, number] = [29.9, -95.5];
-const TASK: Record<string, string> = { cleaning: "Cleaning", staining: "Staining", pressure_washing: "Pressure washing", repairs: "Repairs", fix: "Fix" };
+const TASK: Record<string, string> = { cleaning: "Cleaning", staining: "Staining", pressure_washing: "Pressure washing", repairs: "Repairs", fix: "Fix", calendar: "Google Calendar" };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
 const dayName = (d: string) => new Date(d + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -53,7 +53,8 @@ function pinIcon(p: PmMapPin): L.DivIcon {
   const mark = fix + (p.status === "done"
     ? `<span style="display:inline-flex;width:18px;height:18px;border-radius:50%;background:#15803d;color:#fff;font-size:12px;font-weight:900;align-items:center;justify-content:center;">✓</span>`
     : p.status === "cleaned" ? `<span style="font-size:15px;line-height:1;">🧽</span>` : "");
-  const dot = open ? "#dc2626" : p.status === "done" ? "#15803d" : p.status === "cleaned" ? "#9a6a26" : "#1c1917";
+  // Purple = held on Google Calendar, deposit not paid (Alan's calendar colors).
+  const dot = open ? "#dc2626" : p.status === "done" ? "#15803d" : p.status === "cleaned" ? "#9a6a26" : p.held ? "#7c3aed" : "#1c1917";
   const html = `
     <div style="position:absolute;left:0;bottom:0;transform:translate(-50%,0);display:flex;flex-direction:column;align-items:center;pointer-events:auto;">
       <div style="display:flex;align-items:center;gap:5px;white-space:nowrap;background:#fffdf8;color:#1c1917;border:1.5px solid ${dot};border-radius:999px;padding:3px 9px;font:600 14px/1.2 Inter,system-ui,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.25);${p.status === "done" ? "opacity:.85;" : ""}">
@@ -133,10 +134,10 @@ export function WeekMap({ start, end, refreshKey }: { start: string; end: string
         <div>
           <p className="flex items-center gap-1.5 font-semibold"><MapPin className="h-4 w-4 text-primary" />Where they are</p>
           <p className="text-sm text-muted-foreground">
-            Every job on these days that isn't finished is here by itself, and every job to fix at a customer's. Finished jobs come off on their own. Tap a pin to hide it this week.
+            Every job on these days that isn't finished is here by itself (crew days and every job on Google Calendar), and every job to fix at a customer's. Finished jobs come off on their own. Tap a pin to hide it this week.
           </p>
           <p className="text-sm text-muted-foreground">
-            Name only = nothing done yet · 🧽 = cleaned · <span className="font-bold text-red-600">✕</span> = a job to fix (shows every week until it's done) · square tags = storage 🏠, stores 🛒, dumps 🗑️
+            Name only = nothing done yet · <span className="font-semibold text-violet-600">purple</span> = held on Google Calendar, deposit not paid · 🧽 = cleaned · <span className="font-bold text-red-600">✕</span> = a job to fix (shows every week until it's done) · square tags = storage 🏠, stores 🛒, dumps 🗑️
           </p>
         </div>
         {!pins ? <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /> : null}
@@ -169,7 +170,8 @@ export function WeekMap({ start, end, refreshKey }: { start: string; end: string
                   <p className="font-semibold">{p.name}</p>
                   {p.address ? <p className="text-muted-foreground">{p.address}</p> : null}
                   {/* Fence age, package and color (Alan, 2026-11-14). */}
-                  <p><span className="text-muted-foreground">Fence age:</span> {p.fence_age || "Not known"}</p>
+                  {p.from_calendar ? <p className="text-muted-foreground">Only on Google Calendar: no customer in the app matches this event's name</p>
+                    : <p><span className="text-muted-foreground">Fence age:</span> {p.fence_age || "Not known"}</p>}
                   {p.package ? <p><span className="text-muted-foreground">Package:</span> <span className="font-semibold">{p.package}</span></p> : null}
                   {p.color_status === "none" ? null : <p>
                     <span className="text-muted-foreground">Color:</span>{" "}

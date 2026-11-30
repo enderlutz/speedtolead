@@ -6770,6 +6770,10 @@ export interface PmMapPin {
   added: boolean;
   /** Taken off this week's map by hand; the job is untouched. */
   hidden?: boolean;
+  /** Held on Google Calendar (purple), deposit not paid. */
+  held?: boolean;
+  /** A Google Calendar job that matches no customer in the app ("gcal:<event id>"). */
+  from_calendar?: boolean;
 }
 
 export interface HoursEntry {

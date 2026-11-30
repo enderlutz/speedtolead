@@ -396,3 +396,34 @@ def test_needs_day_lists_paid_jobs_missing_a_cleaning_or_stain_day():
     assert by["Karen"]["missing"] == ["cleaning", "staining"]
     assert by["Luis"]["missing"] == ["staining"] and by["Luis"]["cleaning_date"] == "2026-11-18" and by["Luis"]["color"] == ""
     assert by["Backwards"]["missing"] == [] and by["Backwards"]["too_close"] is True
+
+
+def test_week_map_puts_every_google_calendar_job_on_it(db, monkeypatch):
+    """Alan, 2026-11-29: every job on Google Calendar for the week shows on
+    the map, held (purple) ones marked, events matched to their customer by
+    the booking's event or a one-of-a-kind name; the rest pin by address."""
+    _seed(db)
+    db.query(Lead).filter_by(id="Y").update({"lat": 29.95, "lng": -95.65})
+    db.query(Lead).filter_by(id="T").update({"lat": 29.91, "lng": -95.61})
+    db.add(CompanyCamJob(id="J", lead_id="Y", crew_json=json.dumps([
+        {"username": "Chris", "date": "2026-11-30", "task": "cleaning"}])))
+    db.commit()
+    events = [
+        {"google_event_id": "e1", "summary": "YOGI - Fence Staining", "location": "", "start": "2026-11-30T07:30:00-06:00", "color_id": "5"},
+        {"google_event_id": "e2", "summary": "Taiyeb- Fence Staining", "location": "", "start": "2026-12-02", "color_id": "3"},
+        {"google_event_id": "e3", "summary": "Somebody New", "location": "9 Pine St, Katy", "start": "2026-12-01", "color_id": "11"},
+    ]
+    monkeypatch.setattr(pm, "_calendar_events", lambda db, s, e: events)
+    monkeypatch.setattr(pm, "get_db", lambda: db); monkeypatch.setattr(db, "close", lambda: None)
+    import services.geocoder as g
+    monkeypatch.setattr(g, "geocode_address", lambda *a, **k: {"lat": 29.8, "lng": -95.8})
+    by = {p["name"]: p for p in pm.week_map("2026-11-30", "2026-12-06", user=ALAN)["pins"]}
+    assert set(by) == {"YOGI", "Taiyeb", "Somebody New"}
+    # The crew day already says Monday; the calendar doesn't repeat it.
+    assert [d["task"] for d in by["YOGI"]["days"]] == ["cleaning"] and not by["YOGI"]["held"]
+    assert by["Taiyeb"]["held"] and by["Taiyeb"]["days"][0]["task"] == "calendar"
+    loose = by["Somebody New"]
+    assert loose["from_calendar"] and loose["lead_id"] == "gcal:e3" and loose["lat"] == 29.8
+    # A calendar-only pin can be hidden for the week like any other.
+    pm.hide_pin(pm.HideBody(lead_id="gcal:e3", start="2026-11-30"), user=ALAN)
+    assert {p["lead_id"]: p for p in pm.week_map("2026-11-30", "2026-12-06", user=ALAN)["pins"]}["gcal:e3"]["hidden"]

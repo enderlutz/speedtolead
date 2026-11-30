@@ -618,6 +618,7 @@ def list_events(
     time_max: str,
     role: str = "admin",
     worker_event_ids: set[str] | None = None,
+    color_ids: set[str] | None = None,
 ) -> list[dict]:
     """Pull Alan's calendar events between time_min and time_max (RFC 3339
     timestamps, e.g. 2026-05-01T00:00:00Z). Returns a flat list of dicts,
@@ -680,7 +681,8 @@ def list_events(
         out = []
         for it in items:
             color_id = str(it.get("colorId") or "")
-            if color_id not in JOB_COLOR_IDS:
+            # The PM HQ week map also takes purple held days (color_ids).
+            if color_id not in (color_ids or JOB_COLOR_IDS):
                 continue  # skip non-job-colored events per spec
             event_id = it.get("id", "")
             # Worker filter — only events linked to their assigned

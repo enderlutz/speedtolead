@@ -646,7 +646,7 @@ def pin_facts(db, ids: list[str], jobs: dict) -> dict[str, dict]:
 
 def _color_for_tasks(facts: dict, days: list[dict]) -> dict:
     """A pressure washing or windows job has no stain color to pick."""
-    tasks = {d.get("task") for d in days if d.get("task") != "fix"}
+    tasks = {d.get("task") for d in days if d.get("task") not in ("fix", "calendar")}
     if tasks and tasks <= {"pressure_washing"}:
         return {**facts, "color": "", "color_status": "none"}
     return facts
@@ -663,6 +663,74 @@ def map_status(job: CompanyCamJob | None, cleaned: bool, pw_sections: set[str] |
     if prog["cleaning_done"] or cleaned:
         return "cleaned"
     return "pending"
+
+
+# Every job on Google Calendar for the week goes on the map too (Alan,
+# 2026-11-29: "show all the jobs on the Google Calendar ... for this week"):
+# yellow (Sterling paid), purple (held, deposit not paid) and red (A&T washing).
+CAL_KINDS = {"5": "Paid, on Google Calendar", "3": "Held on Google Calendar, deposit not paid", "11": "A&T pressure washing (Google Calendar)"}
+_CAL_GEO: dict[str, tuple[float, float] | None] = {}   # event address -> point, per server run
+
+
+def _calendar_events(db, start: str, end: str) -> list[dict]:
+    """The week's job-colored Google Calendar events; [] when Google isn't connected."""
+    from services import google_calendar as gcal
+    return gcal.list_events(db, time_min=f"{start}T00:00:00Z", time_max=f"{end}T23:59:59Z",
+                            role="admin", color_ids=set(CAL_KINDS))
+
+
+def _event_name(summary: str) -> str:
+    """'Neal Advani- Fence Staining' -> 'Neal Advani'; also drops 'HELD:' style prefixes."""
+    s = re.sub(r"^\s*(held|hold|paid|tentative)\s*[:\-]\s*", "", summary or "", flags=re.I)
+    for suf in ("Fence Staining", "Fence Cleaning", "Pressure Washing", "Power Washing", "Window Cleaning"):
+        i = s.lower().rfind(suf.lower())
+        if i > 0:
+            s = s[:i]
+            break
+    return s.strip(" -–—|·").strip()
+
+
+def calendar_days(db, start: str, end: str) -> list[dict]:
+    """One row per calendar job event: date, kind note, and the customer it
+    belongs to (lead_id) when it can be told for sure: the event the booking
+    or scheduled job made, else exactly one customer with that name. Events
+    that match nobody keep their own name and address."""
+    from database import Booking, ScheduledJob
+    try:
+        events = _calendar_events(db, start, end)
+    except Exception:  # noqa: BLE001  never break the map over Google
+        events = []
+    if not events:
+        return []
+    ids = [e["google_event_id"] for e in events if e.get("google_event_id")]
+    by_event: dict[str, str] = {}
+    if ids:
+        for b in db.query(Booking.google_event_id, Booking.lead_id).filter(Booking.google_event_id.in_(ids)).all():
+            by_event[b.google_event_id] = b.lead_id
+        for j in db.query(ScheduledJob.google_event_id, ScheduledJob.lead_id).filter(ScheduledJob.google_event_id.in_(ids)).all():
+            if j.lead_id:
+                by_event.setdefault(j.google_event_id, j.lead_id)
+    names = {_event_name(e.get("summary", "")).lower() for e in events}
+    names.discard("")
+    by_name: dict[str, list[str]] = {}
+    if names:
+        from sqlalchemy import func
+        for l in db.query(Lead.id, Lead.contact_name).filter(func.lower(func.trim(Lead.contact_name)).in_(names)).all():
+            by_name.setdefault((l.contact_name or "").strip().lower(), []).append(l.id)
+    out = []
+    for e in events:
+        date = (e.get("start") or "")[:10]
+        if not date or date < start or date > end:
+            continue
+        name = _event_name(e.get("summary", ""))
+        lid = by_event.get(e.get("google_event_id", ""))
+        if not lid:
+            hits = by_name.get(name.lower(), [])
+            lid = hits[0] if len(hits) == 1 else ""
+        out.append({"event_id": e.get("google_event_id", ""), "lead_id": lid, "name": name or e.get("summary", ""),
+                    "address": e.get("location", "") or "", "date": date,
+                    "kind": e.get("color_id", ""), "note": CAL_KINDS.get(e.get("color_id", ""), "On Google Calendar")})
+    return out
 
 
 @router.get("/pm-hq/map")
@@ -689,6 +757,21 @@ def week_map(start: str = "", end: str = "", user: dict = Depends(_office)):
                 in_week = bool(f["date"]) and start[:10] <= f["date"] <= end[:10]
                 if in_week or not f["done_at"]:
                     days.setdefault(f["lead_id"], []).append({"date": f["date"] if in_week else "", "task": "fix", "note": f["description"], "done": bool(f["done_at"])})
+        cal = calendar_days(db, start[:10], end[:10]) if start and end else []
+        held: set[str] = set()
+        loose: dict[str, dict] = {}     # calendar events that match no customer
+        for c in cal:
+            key = c["lead_id"] or f"gcal:{c['event_id']}"
+            if c["kind"] == "3":
+                held.add(key)
+            if not c["lead_id"]:
+                loose.setdefault(key, {"name": c["name"], "address": c["address"], "days": []})
+            d = days.setdefault(key, [])
+            # A crew day already says it; the calendar line would only repeat it.
+            if any(x["date"] == c["date"] and x["task"] not in ("fix", "calendar") for x in d):
+                continue
+            if not any(x["date"] == c["date"] and x["task"] == "calendar" for x in d):
+                d.append({"date": c["date"], "task": "calendar", "note": c["note"]})
         added = _added(db)
         hidden = set(_hidden(db).get(start[:10], []))
         ids = list(dict.fromkeys([*days, *added]))
@@ -703,6 +786,26 @@ def week_map(start: str = "", end: str = "", user: dict = Depends(_office)):
         pins = []
         for lid in ids:
             lead = leads.get(lid)
+            if not lead and lid in loose:
+                ev = loose[lid]
+                pt = _CAL_GEO.get(ev["address"]) if ev["address"] in _CAL_GEO else False
+                if pt is False and ev["address"].strip() and looked_up < _GEOCODE_CAP:
+                    looked_up += 1
+                    try:
+                        geo = geocode_address(_street(ev["address"]), "", api_key=key)
+                    except Exception:  # noqa: BLE001
+                        geo = None
+                    pt = (float(geo["lat"]), float(geo["lng"])) if geo and _in_area(geo.get("lat"), geo.get("lng")) else None
+                    _CAL_GEO[ev["address"]] = pt
+                pt = pt or None
+                pins.append({
+                    "lead_id": lid, "name": ev["name"], "address": ev["address"],
+                    "lat": pt[0] if pt else None, "lng": pt[1] if pt else None,
+                    "status": "pending", "days": sorted(days.get(lid, []), key=lambda x: x["date"]),
+                    "added": False, "hidden": lid in hidden, "held": lid in held, "from_calendar": True,
+                    "fence_age": "", "package": "", "color": "", "color_status": "none",
+                })
+                continue
             if not lead:
                 continue
             if not _in_area(lead.lat, lead.lng) and (lead.address or "").strip() and looked_up < _GEOCODE_CAP:
@@ -723,6 +826,7 @@ def week_map(start: str = "", end: str = "", user: dict = Depends(_office)):
                 "days": sorted(days.get(lid, []), key=lambda x: x["date"]),
                 "added": lid in added,
                 "hidden": lid in hidden,
+                "held": lid in held,
                 **_color_for_tasks(facts.get(lid, {"fence_age": "", "package": "", "color": "", "color_status": "in_person"}), days.get(lid, [])),
             })
         return {"pins": pins, "can_edit": user.get("role") == "admin"}
