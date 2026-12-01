@@ -10,6 +10,9 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-01", title: "No more \"Price good for 30 days\"",
+    what: "The estimate no longer says how long the price is good for: gone from the cover (next to Date), from the box over the pay button (\"Your price is good for 30 days, through ... Book by then and it's locked\") and from the fine print. An estimate whose price has really ended still says \"Quoted price ended\" and shows the regular prices. On every proposal, sent ones too.",
+    open: { label: "See it", to: "/new-proposal/mockup" } },
   { date: "2026-11-07", title: "A colors link for contractors",
     what: "A public page, /colors, with every stain color on a real fence, labelled \"semi-transparent\" or \"solid\", no package names and no prices. For contractors who sub to us and get one price (Lionheart, Lucas): we text the link, they text back the color. Tap a photo to see it big.",
     open: { label: "See it", to: "/colors" } },

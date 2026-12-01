@@ -919,7 +919,8 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
               <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
                 {/* No "Prepared for": the greeting above already says who (Alan, 2026-10-30). */}
                 <Fact dark icon={Calendar} label="Date">{customer.date}</Fact>
-                <Fact dark icon={Eye} label={expired ? "Quoted price ended" : `Price good for ${customer.priceDays} days`}>{expired ? customer.goodThrough : `Through ${customer.goodThrough}`}</Fact>
+                {/* No "Price good for 30 days" (Alan, 2026-12-01: "just remove that"). */}
+                {expired ? <Fact dark icon={Eye} label="Quoted price ended">{customer.goodThrough}</Fact> : null}
                 <Fact dark icon={MapPin} label="Property" wide>{tidyAddress(customer.address)}</Fact>
               </div>
               {customer.sides.length ? (
@@ -948,7 +949,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
           <Fact icon={UserRound} label="Prepared for">{customer.name}</Fact>
           <Fact icon={Calendar} label="Date">{customer.date}</Fact>
           <Fact icon={MapPin} label="Property" wide>{tidyAddress(customer.address)}</Fact>
-          <Fact icon={Eye} wide label={expired ? "Quoted price ended" : `Price good for ${customer.priceDays} days`}>{expired ? customer.goodThrough : `Through ${customer.goodThrough}`}</Fact>
+          {expired ? <Fact icon={Eye} wide label="Quoted price ended">{customer.goodThrough}</Fact> : null}
         </section>
         </>}
         {expired && !reserved ? (
@@ -1436,12 +1437,14 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
           {/* The 20% off ends with the month and the price goes back up. Booking
               now locks it even if the job happens later; paying over time is
               how someone does that without the cash today (Alan, 2026-10-10). */}
+          {/* The "good for 30 days" line is gone (Alan, 2026-12-01); only an
+              ended price still says so, since the prices really change. */}
+          {expired ? (
           <div className="mb-3 flex items-start gap-2.5 rounded-xl bg-[#F8F3E7] px-3 py-2.5 ring-1 ring-[#C9972F]/50">
             <Calendar className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#8C6224" }} />
-            {expired
-              ? <p className="text-sm leading-snug"><span className="font-bold">Your quoted price ended {customer.goodThrough}.</span> These are our regular prices. Call or text us with any questions.</p>
-              : <p className="text-sm leading-snug"><span className="font-bold">Your price is good for {customer.priceDays} days, through {customer.goodThrough}.</span> Book by then and it's locked, even if we do the job next month. Paying over time means you don't need the money today.</p>}
+            <p className="text-sm leading-snug"><span className="font-bold">Your quoted price ended {customer.goodThrough}.</span> These are our regular prices. Call or text us with any questions.</p>
           </div>
+          ) : null}
           {!chosen && !reserved ? (
             <div className="mb-3 flex items-center gap-3 rounded-xl bg-amber-50 px-3 py-3 ring-2 ring-amber-400">
               <p className="min-w-0 flex-1 text-[16px] font-bold leading-snug text-amber-950">You haven't picked a package yet.</p>
@@ -1717,7 +1720,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
               <TermsBody />
               {expired
                 ? <p><span className="font-bold">Your price</span> was good for {customer.priceDays} days, through {customer.goodThrough}. That has ended, so our regular prices apply.</p>
-                : <p><span className="font-bold">Your price</span> is good for {customer.priceDays} days, through {customer.goodThrough}. After that, our regular prices apply.</p>}
+                : null}
             </div>
             <button type="button" onClick={() => setTerms(false)} className="mt-4 h-12 w-full rounded-xl text-base font-bold text-[#15130F]" style={{ background: GOLD }}>Got it</button>
           </div>
