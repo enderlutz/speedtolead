@@ -224,7 +224,10 @@ function ReviewCard({ author, photo, text, when, photos, phone }: { author: stri
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState<number | null>(null);
   const long = text.length > 220;
-  const pics = (photos || []).slice(0, 3);
+  // A photo Google stopped serving drops out instead of showing a broken
+  // box (Alan, 2026-12-01: the Oct 13 links all went 403).
+  const [dead, setDead] = useState<string[]>([]);
+  const pics = (photos || []).filter((p) => !dead.includes(p)).slice(0, 3);
   return (
     <blockquote onClick={() => long && setOpen((v) => !v)} className={cn("rounded-2xl bg-[#F8F3E7] p-3 ring-1 ring-[#15130F]/10", phone && "w-[82%] shrink-0 snap-start", long && "cursor-pointer")}>
       <div className="flex items-center gap-2">
@@ -243,7 +246,7 @@ function ReviewCard({ author, photo, text, when, photos, phone }: { author: stri
           {pics.map((src, i) => (
             <button key={src} type="button" onClick={(e) => { e.stopPropagation(); setShown(i); }} aria-label="See the photo bigger"
               className="block w-full overflow-hidden rounded-lg ring-1 ring-[#15130F]/10">
-              <img src={thumb(src)} alt="" loading="lazy" className={cn("w-full object-cover", pics.length === 1 ? "aspect-[4/3]" : "aspect-square")} draggable={false} />
+              <img src={thumb(src)} alt="" loading="lazy" onError={() => setDead((d) => (d.includes(src) ? d : [...d, src]))} className={cn("w-full object-cover", pics.length === 1 ? "aspect-[4/3]" : "aspect-square")} draggable={false} />
             </button>
           ))}
         </div>
@@ -298,7 +301,7 @@ const INCLUDES_V2 = ["Cleaning", "2 coats of stain", "Loose boards screwed in"];
 // gets the estimate and still sees the deal and how many days are left. The
 // banner and the "FREE" chip go away on their own after the last day.
 // Mockup first; true = on the customer's page too.
-const SECOND_COAT_LIVE = false;
+const SECOND_COAT_LIVE = true;   // live 2026-12-01
 const SECOND_COAT_LAST_DAY = "2026-12-25";   // Friday, December 25
 /** Days left in the free second coat, counting today (Houston). Null once it's over. */
 function secondCoatDaysLeft(): number | null {

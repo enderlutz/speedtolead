@@ -10,6 +10,9 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-01", title: "Free second coat, with the days left",
+    what: "Right under \"Choose a package\" every estimate shows a gold box: \"Second coat FREE until Christmas\", \"We usually put on one coat of stain. Book by Friday, December 25 and we put on a second coat for free. Two coats look more even and last longer.\" A red pill counts the days left (\"Last day today\" on the 25th). The Includes chip reads \"2 coats (2nd FREE)\". Both go away on their own after Dec 25. Review photos Google stopped serving now drop out instead of showing an empty box. On every proposal, sent ones too.",
+    open: { label: "See it", to: "/new-proposal/mockup" } },
   { date: "2026-12-01", title: "No more \"Price good for 30 days\"",
     what: "The estimate no longer says how long the price is good for: gone from the cover (next to Date), from the box over the pay button (\"Your price is good for 30 days, through ... Book by then and it's locked\") and from the fine print. An estimate whose price has really ended still says \"Quoted price ended\" and shows the regular prices. On every proposal, sent ones too.",
     open: { label: "See it", to: "/new-proposal/mockup" } },
