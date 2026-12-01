@@ -25,7 +25,7 @@ from sqlalchemy.orm import defer
 from api.auth import require_staff
 from api.proposal_live import COLOR_IN_PERSON, NAMES, TIERS, _booking_draft, _lead_url, _paid_link, _open_link, booking_pair, package_label
 from api.proposal_preview import preview_payload
-from api.proposals import _is_bot_view, _is_internal_user
+from api.proposals import _is_bot_view, _is_internal_user, team_viewer
 from api.stripe_pay import DEPOSIT_CENTS
 from config import proposal_base
 from database import get_db, Booking, Estimate, Lead, PayLink, Proposal
@@ -988,16 +988,23 @@ def booking_page(token: str, request: Request, preview: int = 0):
     db = get_db()
     try:
         b, lead = _public_booking(db, token)
-        if (preview != 1 and b.status != "cancelled" and not _is_internal_user(request)
-                and not _is_bot_view(request.headers.get("user-agent", ""))):
+        ua = request.headers.get("user-agent", "")
+        team = team_viewer(request) if preview != 1 else ""
+        if team and b.status != "cancelled":
+            # Logged so "was that open me?" has an answer (2026-11-30).
+            log_event(lead.id, "booking_team_view", f"{team} opened it (team, not counted) · {ua[:200]}")
+        elif preview != 1 and b.status != "cancelled" and not _is_bot_view(ua):
             now = _now().isoformat()
             first = b.first_viewed_at is None
             b.first_viewed_at = b.first_viewed_at or now
             b.last_viewed_at = now
             b.view_count = (b.view_count or 0) + 1
             db.commit()
+            # Every customer open keeps its phone and browser, like the pay page.
             if first:
-                log_event(lead.id, "booking_opened", b.date or "no date")
+                log_event(lead.id, "booking_opened", f"{b.date or 'no date'} · {ua[:300]}")
+            else:
+                log_event(lead.id, "booking_viewed", f"open #{b.view_count} · {ua[:300]}")
         paid = _confirmed(db, lead)
         try:
             fd = json.loads(lead.form_data or "{}")

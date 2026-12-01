@@ -78,23 +78,44 @@ def _is_bot_view(user_agent: str) -> bool:
     return any(pattern in ua for pattern in _BOT_UA_PATTERNS)
 
 
-def _is_internal_user(request: Request) -> bool:
-    """Return True if the request is from a logged-in dashboard user.
-    Internal previews shouldn't count toward 'customer viewed' tracking."""
+def team_viewer(request: Request) -> str:
+    """Who on the team is opening a customer page, or "" for a customer.
+
+    A live dashboard login counts, and so does a team device: any phone or
+    browser that has ever logged in keeps a copy of its login in a long-lived
+    cookie (frontend lib/staffView.ts) and sends it as X-Team-Device. That copy
+    is checked for our signature but not for expiry, so Alan tapping a link
+    after his session ran out still isn't the customer (2026-11-30: a 3:19 PM
+    booking open right after a call was probably him). Customers never logged
+    in, so they never carry one."""
+    secret = get_settings().auth_secret
     cookie = request.cookies.get("at_auth")
     if not cookie:
-        # Also check Authorization header (in case dashboard sends it that way)
         auth_header = request.headers.get("authorization", "")
         if auth_header.lower().startswith("bearer "):
             cookie = auth_header.split(" ", 1)[1]
-    if not cookie:
-        return False
-    try:
-        settings = get_settings()
-        jwt.decode(cookie, settings.auth_secret, algorithms=["HS256"])
-        return True
-    except (JWTError, Exception):
-        return False
+    if cookie:
+        try:
+            claims = jwt.decode(cookie, secret, algorithms=["HS256"])
+            return str(claims.get("name") or claims.get("sub") or "Team")
+        except (JWTError, Exception):
+            pass
+    device = request.headers.get("x-team-device", "")
+    if device:
+        try:
+            claims = jwt.decode(device, secret, algorithms=["HS256"], options={"verify_exp": False})
+            # Only a dashboard login copy, never another kind of signed token.
+            if claims.get("sub") and claims.get("role"):
+                return str(claims.get("name") or claims.get("sub"))
+        except (JWTError, Exception):
+            pass
+    return ""
+
+
+def _is_internal_user(request: Request) -> bool:
+    """Return True if a team member (logged in now, or on a team device) is
+    opening the page. Team views never count as the customer's."""
+    return bool(team_viewer(request))
 
 
 _INSIDE_ALL = {"Inside Front", "Inside Left", "Inside Back", "Inside Right"}

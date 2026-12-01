@@ -86,6 +86,28 @@ def test_views_count_customers_only(db, ghl):
     assert bk.get_booking(lead.id, STAFF)["booking"]["view_count"] == 1
 
 
+def test_a_team_device_never_counts_even_after_its_login_expired(db, ghl, monkeypatch):
+    from jose import jwt
+    from config import get_settings
+    logged = []
+    monkeypatch.setattr(bk, "log_event", lambda lid, kind, detail, *a, **k: logged.append((kind, detail)))
+    secret = get_settings().auth_secret
+    expired = jwt.encode({"sub": "alan", "name": "Alan", "role": "admin",
+                          "exp": datetime.now(timezone.utc) - timedelta(days=30)}, secret, algorithm="HS256")
+    lead, _ = _ready(db)
+    token = bk.send_booking(lead.id, bk.SendBody(), STAFF)["booking"]["token"]
+    team = _Req()
+    team.headers["x-team-device"] = expired
+    bk.booking_page(token, team)
+    forged = _Req()
+    forged.headers["x-team-device"] = jwt.encode({"sub": "alan", "role": "admin"}, "not-our-secret", algorithm="HS256")
+    bk.booking_page(token, forged)
+    assert bk.get_booking(lead.id, STAFF)["booking"]["view_count"] == 1
+    views = [(k, d) for k, d in logged if k.startswith("booking_") and k != "booking_sent"]
+    assert [k for k, _ in views] == ["booking_team_view", "booking_opened"]
+    assert views[0][1].startswith("Alan opened it (team, not counted)") and "iPhone" in views[1][1]
+
+
 def test_the_link_has_to_stay_in_the_text_and_cancel_and_clear_work(db, ghl):
     lead, _ = _ready(db)
     with pytest.raises(HTTPException):

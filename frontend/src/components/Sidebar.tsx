@@ -366,7 +366,9 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 `flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-[13px] transition-all duration-150 ${
                   isActive
                     ? "bg-gradient-to-r from-gold to-bronze text-ink font-semibold shadow-md shadow-gold/25"
-                    : "text-sidebar-foreground/60 hover:bg-sidebar-accent hover:text-sidebar-foreground"
+                    // Hover lights the tab up gold so you can see which one
+                    // you're on before you click (Alan, 2026-12-01).
+                    : "text-sidebar-foreground/60 hover:bg-gradient-to-r hover:from-gold-light hover:to-gold hover:text-ink hover:shadow-lg hover:shadow-gold/40 hover:ring-1 hover:ring-gold-light hover:translate-x-1"
                 }`
               }
             >

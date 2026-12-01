@@ -3,6 +3,7 @@ import type { CommandCenter as CommandCenterData } from "@/components/command/ty
 
 import { API_BASE } from "@/lib/apiBase";
 import { sendCrewLocation } from "@/lib/crewLocation";
+import { markTeamDevice } from "@/lib/staffView";
 
 const BASE = API_BASE;
 
@@ -55,7 +56,10 @@ function getToken(): string | null {
 
 export function setToken(token: string) {
   document.cookie = `at_auth=${encodeURIComponent(token)}; path=/; max-age=604800; SameSite=Lax`;
+  markTeamDevice(token);
 }
+// A device already logged in gets its team mark the next time the dashboard loads.
+markTeamDevice(getToken());
 
 export function clearToken() {
   document.cookie = "at_auth=; max-age=0; path=/";
