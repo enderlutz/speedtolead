@@ -16,7 +16,7 @@ import { TermsBody } from "@/components/proposal/TermsBody";
 import {
   Phone, Check, Shield, Droplets, Sparkles, Paintbrush, Sun, Star, Hammer, Minus, Plus,
   FileText, MapPin, Calendar, UserRound, Leaf, Home, Smartphone, Monitor,
-  Users, Lightbulb, ArrowLeft, Eye, MessageSquare, CreditCard, Lock, ChevronDown, Gem, X, ChevronLeft, ChevronRight, Share2, Link2, Wrench,
+  Users, Lightbulb, ArrowLeft, Eye, MessageSquare, CreditCard, Lock, ChevronDown, Gem, X, ChevronLeft, ChevronRight, Share2, Link2, Wrench, Gift,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { PayPageMock } from "@/components/proposal/PayPageMock";
@@ -293,6 +293,40 @@ const BBB_BADGE_LIVE = false;
 const REVIEW_COUNT_LIVE = false;
 const LASTS_V2: Record<PkgKey, string> = { essential: "2–3 yrs", signature: "4–5 yrs", legacy: "5–8 yrs" };
 const INCLUDES_V2 = ["Cleaning", "2 coats of stain", "Loose boards screwed in"];
+// The free second coat (Alan, 2026-12-01): we usually put on one coat; through
+// Christmas the second one is free. A customer who never picks up our call
+// gets the estimate and still sees the deal and how many days are left. The
+// banner and the "FREE" chip go away on their own after the last day.
+// Mockup first; true = on the customer's page too.
+const SECOND_COAT_LIVE = false;
+const SECOND_COAT_LAST_DAY = "2026-12-25";   // Friday, December 25
+/** Days left in the free second coat, counting today (Houston). Null once it's over. */
+function secondCoatDaysLeft(): number | null {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+  const ms = Date.parse(`${SECOND_COAT_LAST_DAY}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`);
+  const days = Math.round(ms / 86400000) + 1;
+  return days >= 1 ? days : null;
+}
+/** The deal, on the wood above the packages. */
+function SecondCoatBanner({ daysLeft, wood }: { daysLeft: number; wood: boolean }) {
+  return (
+    <div className={cn("mb-4 flex items-start gap-3 rounded-2xl p-3.5 ring-2",
+      wood ? "bg-[#E3BE63] text-[#15130F] ring-[#F8F3E7]/60 shadow-lg shadow-black/30" : "bg-[#FBF3DF] text-[#15130F] ring-[#C9A24A]")}>
+      <Gift className="mt-0.5 h-7 w-7 shrink-0 text-[#7A1F1F]" />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <p className="text-[18px] font-extrabold leading-tight">Second coat FREE until Christmas</p>
+          <span className="rounded-full bg-[#7A1F1F] px-2.5 py-1 text-[13px] font-bold leading-none text-white">
+            {daysLeft === 1 ? "Last day today" : `${daysLeft} days left`}
+          </span>
+        </div>
+        <p className="mt-1 text-[15px] leading-snug">
+          We usually put on one coat of stain. Book by <b>Friday, December 25</b> and we put on a second coat for free. Two coats look more even and last longer.
+        </p>
+      </div>
+    </div>
+  );
+}
 
 const PACKAGES: {
   key: PkgKey; name: string; short: string; tag: string; lasts: string; photos: string[]; captions?: string[];
@@ -630,6 +664,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
   const expired = !!live?.expired;
   const discount = !expired;
   const copyV2 = PACKAGE_COPY_V2_LIVE || !dressed;
+  const coatDaysLeft = SECOND_COAT_LIVE || !dressed ? secondCoatDaysLeft() : null;
   const repairPriceList = REPAIRS_PRICE_LIST_LIVE || !dressed;
   const showBbb = BBB_BADGE_LIVE || !dressed;
   const packages = useMemo(() => PACKAGES.map((base) => {
@@ -990,10 +1025,11 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
             {copyV2 ? (
               <>
                 <SectionTitle title="Choose a package" dark={wood} />
+                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} />}
                 {/* "Includes" and three small chips on one line (2026-11-01). */}
                 <div className="-mt-1 mb-4 flex flex-wrap items-center gap-1.5">
                   <span className={cn("mr-0.5 text-[15px] font-bold", wood ? "text-[#F8F3E7]" : "text-[#15130F]")}>Includes:</span>
-                  {INCLUDES_V2.map((t) => (
+                  {INCLUDES_V2.map((t) => coatDaysLeft != null && t === "2 coats of stain" ? "2 coats (2nd FREE)" : t).map((t) => (
                     <span key={t} className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[14px] font-semibold leading-none ring-1",
                       wood ? "bg-[#F8F3E7]/10 text-[#F8F3E7] ring-[#E3BE63]/50" : "bg-[#2F5137]/5 text-[#15130F] ring-[#2F5137]/30")}>
                       <Check className="h-3.5 w-3.5 shrink-0" style={{ color: wood ? "#E3BE63" : "#2F5137" }} />{t}
@@ -1004,6 +1040,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
             ) : (
               <>
                 <SectionTitle title="Choose 1 of these 3" sub="Higher ones last longer." dark={wood} />
+                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} />}
                 {/* The things people ask about before they pick, in one line each
                     (Alan, 2026-10-28: "the main three things people want to know
                     that it's included"), plus tax. */}
