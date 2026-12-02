@@ -380,8 +380,13 @@ def _send_message(
     attachments: list[str] | None = None,
     scheduled_at: int | None = None,
     from_number: str | None = None,
+    idempotency_key: str | None = None,
 ) -> bool:
     """Send a message via GHL with retry logic. msg_type: 'SMS' or 'WhatsApp'.
+
+    idempotency_key: pass a stable key (the follow-up engine uses
+    "<run_id>:<step_index>") so a retried logical send is deduped by GHL.
+    None = a fresh random key per call (the old behaviour).
 
     from_number (E.164, one of the location's numbers) picks which of our
     lines the text comes from; GHL's default line otherwise.
@@ -420,7 +425,7 @@ def _send_message(
     # timed out — they dedupe instead of double-sending. Removes the
     # "did the first attempt actually succeed?" ambiguity that drives
     # accidental customer double-texts.
-    idem_key = str(_uuid.uuid4())
+    idem_key = idempotency_key or str(_uuid.uuid4())
     headers = {**_headers(location_id), "Idempotency-Key": idem_key}
 
     final_status: int | None = None
@@ -534,12 +539,17 @@ def send_sms(
     attachments: list[str] | None = None,
     scheduled_at: int | None = None,
     from_number: str | None = None,
+    idempotency_key: str | None = None,
 ) -> bool:
     """Send an SMS to a contact via GHL. Retries up to 3 times on failure.
     On failure, callers can call ghl.last_send_error() to retrieve the
     actual HTTP status + response body for forensics + alerting.
 
     Pass `attachments` (public image URLs) to send it as an MMS instead."""
+    if idempotency_key:
+        return _send_message("SMS", contact_id, message, location_id, attachments=attachments,
+                             scheduled_at=scheduled_at, from_number=from_number,
+                             idempotency_key=idempotency_key)
     return _send_message("SMS", contact_id, message, location_id, attachments=attachments,
                          scheduled_at=scheduled_at, from_number=from_number)
 
@@ -551,6 +561,7 @@ def send_via_provider(
     location_id: str | None = None,
     max_retries: int = 3,
     attachments: list[str] | None = None,
+    idempotency_key: str | None = None,
 ) -> tuple[bool, str, str]:
     """Send a message through a GHL Custom Conversation Provider.
 
@@ -591,7 +602,7 @@ def send_via_provider(
     }
     # T2.3: one idempotency key per logical send (shared across retries
     # within this call). See _send_message for full rationale.
-    idem_key = str(_uuid.uuid4())
+    idem_key = idempotency_key or str(_uuid.uuid4())
     headers = {**_headers(location_id), "Idempotency-Key": idem_key}
 
     last_err = ""
@@ -648,6 +659,7 @@ def send_email(
     location_id: str | None = None,
     attachments: list[str] | None = None,
     max_retries: int = 3,
+    idempotency_key: str | None = None,
 ) -> bool:
     """Send an email to a contact via GHL's Conversations API.
 
@@ -678,7 +690,7 @@ def send_email(
     if atts:
         payload["attachments"] = atts
     # T2.3: idempotency key shared across retries within this call.
-    headers = {**_headers(location_id), "Idempotency-Key": str(_uuid.uuid4())}
+    headers = {**_headers(location_id), "Idempotency-Key": idempotency_key or str(_uuid.uuid4())}
 
     for attempt in range(max_retries):
         try:

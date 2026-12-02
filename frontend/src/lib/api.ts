@@ -6998,3 +6998,334 @@ export interface JobMargins {
 
 // Shared signed-in request for feature modules (fleetApi.ts, 2026-11-29).
 export { request as apiRequest };
+
+// ── Sales workspace (sprint 2026-12-01, docs/audits/sprint-contracts.md) ──
+// Closers (Alan + Amy, equal), the follow-up queue (Gioconda "Lily"), the
+// A/B sequence editor, the sales switches and the 5-stage sales board. The
+// backends land in parallel: every screen treats a 404/405 as "not live yet"
+// (see isNotLive). Field names the contract doesn't spell out are read
+// defensively by the normalisers below.
+
+/** True when the endpoint isn't on the server yet (404 / 405). */
+export function isNotLive(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return /^(404|405)\b/.test(m);
+}
+
+/** True when the server refused because someone else got there first. */
+export function isConflict(e: unknown): boolean {
+  const m = e instanceof Error ? e.message : String(e ?? "");
+  return /^409\b/.test(m);
+}
+
+export type CloserAvailability = "available" | "on_call" | "off";
+
+export interface Closer {
+  username: string;
+  name: string;
+  availability: CloserAvailability;
+  availability_at: string;
+  /** Open new-lead / hand-back tasks (if the server sends it). */
+  open_tasks?: number;
+}
+
+/** Olga texts customers as Amy; the closers' screens say Amy too. */
+export function closerName(username: string, name?: string): string {
+  const u = (username || "").toLowerCase();
+  if (u === "olga") return "Amy";
+  if (u === "alanbonner") return "Alan";
+  return name || username || "Someone";
+}
+
+function normAvailability(v: unknown): CloserAvailability {
+  const s = String(v || "").toLowerCase().replace(/[\s-]+/g, "_");
+  if (s === "available") return "available";
+  if (s === "on_call" || s === "on_a_call" || s === "busy") return "on_call";
+  return "off";
+}
+
+function normCloser(r: Record<string, unknown>): Closer {
+  const username = String(r.username ?? r.user ?? "");
+  return {
+    username,
+    name: String(r.name ?? r.display_name ?? username),
+    availability: normAvailability(r.availability),
+    availability_at: String(r.availability_at ?? ""),
+    open_tasks: typeof r.open_tasks === "number" ? r.open_tasks : undefined,
+  };
+}
+
+export interface ClaimResult { ok: boolean; claimed_by: string; claimed_by_name?: string }
+
+/** A lead on the On call queue, with the claim lock when the server sends it. */
+export type ClaimableLead = OnCallLead & { claimed_by?: string; claimed_by_name?: string };
+
+export type SalesTaskOutcome = "no_answer" | "talked_not_now" | "ready_to_close" | "deferred" | "stop" | "done";
+
+export type ReadyToCloseReason = "wants_to_book" | "price_or_discount" | "choosing_package" | "financing" | "color_or_hoa_decided";
+
+export const READY_TO_CLOSE_REASONS: { key: ReadyToCloseReason; label: string }[] = [
+  { key: "wants_to_book", label: "Wants to book" },
+  { key: "price_or_discount", label: "Price or discount question" },
+  { key: "choosing_package", label: "Choosing a package" },
+  { key: "financing", label: "Financing" },
+  { key: "color_or_hoa_decided", label: "Color or HOA decided" },
+];
+
+export interface SalesTask {
+  id: string;
+  lead_id: string;
+  kind: string;                 // new_lead | closer_handback | promised_callback | followup_touch
+  due_at: string;
+  all_day: boolean;
+  note: string;
+  status: string;
+  assigned_to: string;
+  run_id: string;
+  step_index: number | null;
+  contact_name: string;
+  address: string;
+  phone: string;
+  family: string;               // "A" | "B" | ""
+  sequence_name: string;
+  day_offset: number | null;
+  script: string;
+  last_interaction: string;
+  last_interaction_at: string;
+  overdue: boolean;
+}
+
+function str(v: unknown): string { return v == null ? "" : String(v); }
+function numOrNull(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normSalesTask(r: Record<string, unknown>): SalesTask {
+  const lead = (r.lead && typeof r.lead === "object" ? r.lead : {}) as Record<string, unknown>;
+  const step = (r.step && typeof r.step === "object" ? r.step : {}) as Record<string, unknown>;
+  const last = r.last_interaction;
+  const lastObj = (last && typeof last === "object" ? last : {}) as Record<string, unknown>;
+  const due = str(r.due_at);
+  return {
+    id: str(r.id),
+    lead_id: str(r.lead_id ?? lead.id),
+    kind: str(r.kind || "followup_touch"),
+    due_at: due,
+    all_day: !!r.all_day,
+    note: str(r.note),
+    status: str(r.status || "pending"),
+    assigned_to: str(r.assigned_to),
+    run_id: str(r.run_id),
+    step_index: numOrNull(r.step_index),
+    contact_name: str(r.contact_name ?? r.name ?? lead.contact_name ?? lead.name),
+    address: str(r.address ?? lead.address),
+    phone: str(r.phone ?? r.contact_phone ?? lead.contact_phone ?? lead.phone),
+    family: str(r.family ?? r.sequence_family ?? step.family).toUpperCase(),
+    sequence_name: str(r.sequence_name ?? r.sequence ?? step.sequence_name),
+    day_offset: numOrNull(r.day_offset ?? step.day_offset),
+    script: str(r.script ?? r.script_note ?? step.text ?? step.message_template),
+    last_interaction: typeof last === "string" ? last : str(lastObj.summary ?? lastObj.text ?? lastObj.body),
+    last_interaction_at: str(r.last_interaction_at ?? lastObj.at ?? lastObj.created_at),
+    overdue: typeof r.overdue === "boolean" ? r.overdue : (!!due && new Date(due).getTime() < Date.now()),
+  };
+}
+
+export type SequenceFamily = "A" | "B";
+
+export interface SalesSequenceStep {
+  id: string;
+  sequence_id: string;
+  sequence_name: string;
+  position: number;
+  day_offset: number | null;
+  kind: string;                 // sms | email | call_task | mail
+  text: string;
+  enabled: boolean;
+  approved_at: string;
+  approved_by: string;
+}
+
+function normStep(r: Record<string, unknown>, seqName = ""): SalesSequenceStep {
+  return {
+    id: str(r.id),
+    sequence_id: str(r.sequence_id),
+    sequence_name: str(r.sequence_name || seqName),
+    position: Number(r.position ?? 0) || 0,
+    day_offset: numOrNull(r.day_offset),
+    kind: str(r.kind || r.channel || "sms"),
+    text: str(r.text ?? r.script ?? r.message_template),
+    enabled: r.enabled === undefined ? true : !!r.enabled,
+    approved_at: str(r.approved_at),
+    approved_by: str(r.approved_by),
+  };
+}
+
+export interface ShadowRow {
+  date: string;                 // YYYY-MM-DD (Houston)
+  at: string;
+  lead_id: string;
+  name: string;
+  family: string;
+  step: string;
+  kind: string;
+  text: string;
+  /** Why it would NOT have gone out (eligibility reason code), "" = would send. */
+  blocked: string;
+}
+export interface ShadowDay { date: string; rows: ShadowRow[]; would_send: number; blocked: number }
+
+function normShadowRow(r: Record<string, unknown>, date = ""): ShadowRow {
+  const at = str(r.at ?? r.would_send_at ?? r.created_at ?? r.due_at);
+  const d = str(r.date || date) || (at ? new Date(at).toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) : "");
+  const reason = str(r.blocked_reason ?? r.reason ?? r.eligibility);
+  const blocked = r.would_send === false || r.blocked === true ? (reason && reason !== "ok" ? reason : "blocked") : (reason && reason !== "ok" ? reason : "");
+  return {
+    date: d, at,
+    lead_id: str(r.lead_id),
+    name: str(r.name ?? r.contact_name),
+    family: str(r.family).toUpperCase(),
+    step: str(r.step ?? r.step_label ?? (r.step_index != null ? `step ${Number(r.step_index) + 1}` : "")),
+    kind: str(r.kind ?? r.channel),
+    text: str(r.text ?? r.body),
+    blocked,
+  };
+}
+
+export const SALES_FLAG_KEYS = [
+  "closer_routing_on", "dashboard_owns_new_leads", "followup_shadow",
+  "historical_recovery_on", "meta_capi_on", "followup_master_on",
+] as const;
+export type SalesFlagKey = typeof SALES_FLAG_KEYS[number];
+
+function normFlags(r: unknown): Record<string, boolean> {
+  const o = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+  const src = (o.flags && typeof o.flags === "object" ? o.flags : o) as Record<string, unknown>;
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string") out[k] = ["1", "true", "on", "yes"].includes(v.toLowerCase());
+    else if (typeof v === "number") out[k] = v !== 0;
+  }
+  return out;
+}
+
+export type SalesStage = "new_lead" | "info_needed" | "estimate_sent" | "won" | "closed";
+export const SALES_STAGES: { key: SalesStage; label: string }[] = [
+  { key: "new_lead", label: "New lead" },
+  { key: "info_needed", label: "Info needed" },
+  { key: "estimate_sent", label: "Estimate sent" },
+  { key: "won", label: "Won" },
+  { key: "closed", label: "Closed" },
+];
+
+export interface SalesBoardCard {
+  lead_id: string;
+  name: string;
+  address: string;
+  amount: number | null;
+  stage_at: string;
+  owner: string;
+  note: string;
+}
+export interface SalesBoardColumn { key: SalesStage; label: string; count: number; money: number; leads: SalesBoardCard[] }
+
+function normBoard(r: unknown): SalesBoardColumn[] {
+  const o = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+  const raw = o.columns;
+  const list: Record<string, unknown>[] = Array.isArray(raw)
+    ? raw as Record<string, unknown>[]
+    : raw && typeof raw === "object"
+      ? Object.entries(raw as Record<string, unknown>).map(([k, v]) => ({ key: k, ...(v as Record<string, unknown>) }))
+      : [];
+  return SALES_STAGES.map(({ key, label }) => {
+    const c = list.find((x) => str(x.key ?? x.stage) === key) || {};
+    const leadsRaw = (Array.isArray(c.leads) ? c.leads : Array.isArray(c.cards) ? c.cards : []) as Record<string, unknown>[];
+    const leads = leadsRaw.map((l) => ({
+      lead_id: str(l.lead_id ?? l.id),
+      name: str(l.name ?? l.contact_name),
+      address: str(l.address),
+      amount: numOrNull(l.amount ?? l.money ?? l.value ?? l.estimate_total),
+      stage_at: str(l.stage_at ?? l.sales_stage_at),
+      owner: str(l.owner ?? l.deal_owner ?? l.claimed_by),
+      note: str(l.note ?? l.reason),
+    }));
+    return {
+      key, label: str(c.label) || label,
+      count: Number(c.count ?? leads.length) || 0,
+      money: Number(c.money ?? c.total ?? leads.reduce((s, l) => s + (l.amount || 0), 0)) || 0,
+      leads,
+    };
+  });
+}
+
+export const salesApi = {
+  // BE1: closers + claims
+  closers: async (): Promise<Closer[]> => {
+    const r = await request<unknown>("/api/closers");
+    const list = Array.isArray(r) ? r : ((r as { closers?: unknown[] })?.closers ?? []);
+    return (list as Record<string, unknown>[]).map(normCloser);
+  },
+  setMyAvailability: (availability: CloserAvailability) =>
+    request<Record<string, unknown>>("/api/closers/me/availability", { method: "POST", body: JSON.stringify({ availability }) }),
+  claimLead: async (leadId: string): Promise<ClaimResult> => {
+    const r = await request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/claim`, { method: "POST" });
+    return { ok: r?.ok !== false, claimed_by: str(r?.claimed_by), claimed_by_name: r?.claimed_by_name ? str(r.claimed_by_name) : undefined };
+  },
+  // BE1: tasks
+  myTasks: async (): Promise<{ tasks: SalesTask[]; overdue: number }> => {
+    const r = await request<unknown>("/api/sales-tasks/mine");
+    const list = Array.isArray(r) ? r : ((r as { tasks?: unknown[] })?.tasks ?? []);
+    const tasks = (list as Record<string, unknown>[]).map(normSalesTask)
+      .sort((a, b) => (a.due_at || "9999").localeCompare(b.due_at || "9999"));
+    const od = (r as { overdue?: unknown })?.overdue;
+    return { tasks, overdue: typeof od === "number" ? od : tasks.filter((t) => t.overdue).length };
+  },
+  taskOutcome: (taskId: string, body: { outcome: SalesTaskOutcome; note?: string; defer_until?: string; reason?: ReadyToCloseReason }) =>
+    request<Record<string, unknown>>(`/api/sales-tasks/${encodeURIComponent(taskId)}/outcome`, {
+      method: "POST", body: JSON.stringify({ note: "", ...body }),
+    }),
+  readyToClose: (leadId: string, reason: ReadyToCloseReason) =>
+    request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/ready-to-close`, { method: "POST", body: JSON.stringify({ reason }) }),
+  // BE2: sequences, shadow report, switches
+  sequenceSteps: async (family: SequenceFamily): Promise<SalesSequenceStep[]> => {
+    const r = await request<Record<string, unknown>>(`/api/followups/sequences?family=${family}`);
+    if (Array.isArray(r?.steps)) return (r.steps as Record<string, unknown>[]).map((s) => normStep(s)).sort((a, b) => (a.day_offset ?? 0) - (b.day_offset ?? 0) || a.position - b.position);
+    const seqs = (Array.isArray(r?.sequences) ? r.sequences : []) as Record<string, unknown>[];
+    const nested = seqs.filter((s) => Array.isArray(s.steps));
+    // The old list (no family filter, no steps) means the new endpoint isn't live.
+    if (!nested.length) throw new Error("404: sequence steps not live yet");
+    return nested.flatMap((s) => (s.steps as Record<string, unknown>[]).map((x) => normStep(x, str(s.name))))
+      .sort((a, b) => (a.day_offset ?? 0) - (b.day_offset ?? 0) || a.position - b.position);
+  },
+  approveStep: (stepId: string) =>
+    request<Record<string, unknown>>(`/api/followups/steps/${encodeURIComponent(stepId)}/approve`, { method: "POST" }),
+  disableStep: (stepId: string) =>
+    request<Record<string, unknown>>(`/api/followups/steps/${encodeURIComponent(stepId)}/disable`, { method: "POST" }),
+  shadowReport: async (days = 30): Promise<ShadowDay[]> => {
+    const r = await request<Record<string, unknown>>(`/api/followups/shadow-report?days=${days}`);
+    let rows: ShadowRow[] = [];
+    const byDay = r?.by_day ?? (Array.isArray(r?.days) ? r.days : null);
+    if (Array.isArray(byDay)) {
+      for (const d of byDay as Record<string, unknown>[]) {
+        const items = (Array.isArray(d.rows) ? d.rows : Array.isArray(d.items) ? d.items : []) as Record<string, unknown>[];
+        rows.push(...items.map((x) => normShadowRow(x, str(d.date))));
+      }
+    } else {
+      const flat = (Array.isArray(r?.rows) ? r.rows : Array.isArray(r?.events) ? r.events : Array.isArray(r) ? r : []) as Record<string, unknown>[];
+      rows = flat.map((x) => normShadowRow(x));
+    }
+    const m = new Map<string, ShadowRow[]>();
+    for (const x of rows) { const k = x.date || "Unknown day"; if (!m.has(k)) m.set(k, []); m.get(k)!.push(x); }
+    return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([date, rs]) => ({ date, rows: rs, would_send: rs.filter((x) => !x.blocked).length, blocked: rs.filter((x) => !!x.blocked).length }));
+  },
+  salesFlags: async (): Promise<Record<string, boolean>> => normFlags(await request<unknown>("/api/sales-flags")),
+  setSalesFlag: async (key: SalesFlagKey, on: boolean): Promise<Record<string, boolean>> =>
+    normFlags(await request<unknown>("/api/sales-flags", { method: "POST", body: JSON.stringify({ key, on }) })),
+  // BE3: sales board
+  salesBoard: async (): Promise<SalesBoardColumn[]> => normBoard(await request<unknown>("/api/sales-board")),
+  setSalesStage: (leadId: string, to: SalesStage, reason = "") =>
+    request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/sales-stage`, { method: "POST", body: JSON.stringify({ to, reason }) }),
+};

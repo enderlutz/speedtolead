@@ -335,3 +335,24 @@ def notify_correction_requested(lead: dict, request_text: str):
     if settings.fragne_ghl_contact_id:
         ok = send_sms(settings.fragne_ghl_contact_id, msg)
         _log_notification(lead_id, "ghl_sms", "fragne", "correction_requested", msg if ok else f"FAILED: {msg}")
+
+
+def notify_closers(text: str, lead_id: str = "", event: str = "closer_alert") -> bool:
+    """Closer alerts to BOTH closers (sprint 2026-12-01, WS-BE1): payment,
+    close-now, hand-back. Only with sales_flags closer_routing_on; returns
+    False when the switch is off (or nothing could be sent) so the caller
+    keeps its own Alan-only alert, exactly as today."""
+    db = get_db()
+    try:
+        from services import on_call as oc
+        if not oc.routing_on(db):
+            return False
+        n = oc.alert_closers(db, text)
+        db.commit()
+        _log_notification(lead_id, "closers", "closers", event, text if n else f"FAILED: {text}")
+        return bool(n)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("closer alert failed: %s", e)
+        return False
+    finally:
+        db.close()

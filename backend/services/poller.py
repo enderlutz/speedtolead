@@ -67,6 +67,7 @@ class _PipelineCfg:
     estimate_sent_order: int       # index of the "estimate sent" stage
     stage_name_by_id: dict         # id -> name, for log messages
     division: str = "fence"        # company division these leads belong to (fence | brick)
+    pipeline_id: str = ""          # exact GHL pipeline id; when set it wins over the name match
 
 
 _CFG_A = _PipelineCfg(
@@ -81,6 +82,41 @@ _CFG_B = _PipelineCfg(
     board_label="Sterling Leads B", stage_order=_STAGE_ORDER_B,
     estimate_sent_order=_ESTIMATE_SENT_ORDER_B, stage_name_by_id=STAGE_NAME_BY_ID_B,
 )
+# TOTAL (sales sprint 2026-12-01, WS-BE3) — the one 5-stage sales board.
+# Matched by its exact pipeline id, so the name "TOTAL" can never be confused
+# with A ("fence staining new automation flow") or B (name contains
+# "sterling"). Leads created from TOTAL cards are pipeline_version "v3".
+from services.pipeline_stages import (  # noqa: E402
+    TOTAL_PIPELINE_ID, TOTAL_PIPELINE_NAME, TOTAL_STAGE_IDS_IN_ORDER,
+    TOTAL_STAGE_NAME_BY_ID, PIPELINE_VERSION_TOTAL, TOTAL_STAGE_ESTIMATE_SENT,
+)
+_STAGE_ORDER_TOTAL: dict[str, int] = {sid: i for i, (sid, _) in enumerate(TOTAL_STAGE_IDS_IN_ORDER)}
+_CFG_TOTAL = _PipelineCfg(
+    name=TOTAL_PIPELINE_NAME, version=PIPELINE_VERSION_TOTAL, brand="sterling",
+    board_label="Sales board (TOTAL)", stage_order=_STAGE_ORDER_TOTAL,
+    estimate_sent_order=_STAGE_ORDER_TOTAL.get(TOTAL_STAGE_ESTIMATE_SENT, 2),
+    stage_name_by_id=TOTAL_STAGE_NAME_BY_ID, pipeline_id=TOTAL_PIPELINE_ID,
+)
+# Leads that belong to one board and must never be touched by another pass.
+_BOARD_VERSIONS = ("v2", "v2b", PIPELINE_VERSION_TOTAL)
+
+
+def _total_sync_on() -> bool:
+    """The TOTAL pass runs only once the dashboard owns leads (or the
+    `total_pipeline_sync_on` system_config switch is on), so with every
+    switch off the poller makes exactly today's GHL calls."""
+    from database import SystemConfig
+    db = get_db()
+    try:
+        from services import sales_flags
+        if sales_flags.is_on(db, sales_flags.DASHBOARD_OWNS_NEW_LEADS):
+            return True
+        raw = SystemConfig.get(db, "total_pipeline_sync_on", "false")
+        return str(raw or "").strip().lower() in ("1", "true", "on", "yes")
+    except Exception:  # noqa: BLE001 - fail safe: no extra pass
+        return False
+    finally:
+        db.close()
 
 
 def _is_backward_across_send(current_stage_id: str, incoming_stage_id: str, cfg: "_PipelineCfg" = _CFG_A) -> bool:
@@ -126,7 +162,7 @@ def _find_pipeline_and_stages(location_id: str, cfg: "_PipelineCfg" = _CFG_A) ->
 
     for p in pipelines:
         name = (p.get("name") or "").lower().strip()
-        if cfg.name in name:
+        if (p.get("id") == cfg.pipeline_id) if cfg.pipeline_id else (cfg.name in name):
             pipeline_id = p.get("id", "")
             stages = p.get("stages", [])
             # Return ALL stages so existing leads get their stage re-synced
@@ -220,7 +256,7 @@ def _sync_location(location_id: str, label: str, cfg: "_PipelineCfg" = _CFG_A,
                     # the contact first, so the two passes can't fight over a
                     # contact that sits in both GHL pipelines. (v1/legacy handling
                     # is unchanged.)
-                    if existing and existing.pipeline_version in ("v2", "v2b") and existing.pipeline_version != cfg.version:
+                    if existing and existing.pipeline_version in _BOARD_VERSIONS and existing.pipeline_version != cfg.version:
                         continue
 
                     # A placeholder row the contact mirror made, which this
@@ -588,6 +624,16 @@ def _sync_location(location_id: str, label: str, cfg: "_PipelineCfg" = _CFG_A,
                     else:
                         lead = Lead(id=lead_id, created_at=ghl_created, price_uplift_pct=uplift_pct, **fields)
                         db.add(lead)
+                    # Sales sprint (WS-BE3): with dashboard_owns_new_leads on,
+                    # a real new lead (intake stage, no estimate yet) is owned
+                    # by the dashboard from the start. Off = nothing changes.
+                    stamped = False
+                    if is_target_stage and not already_sent:
+                        try:
+                            from services.sales_stage import stamp_new_lead
+                            stamped = stamp_new_lead(db, lead, actor="poller")
+                        except Exception as e:  # noqa: BLE001
+                            logger.warning(f"Poller: sales owner stamp failed for {lead_id}: {e}")
 
                     estimate = Estimate(
                         id=str(uuid.uuid4()),
@@ -606,6 +652,12 @@ def _sync_location(location_id: str, label: str, cfg: "_PipelineCfg" = _CFG_A,
                     db.add(estimate)
                     db.commit()
                     new_count += 1
+                    if stamped:
+                        try:
+                            from services.sales_stage import after_new_lead_committed
+                            after_new_lead_committed(db, lead, actor="poller")
+                        except Exception as e:  # noqa: BLE001
+                            logger.warning(f"Poller: TOTAL card for {lead_id} failed: {e}")
 
                     # Pin the dashboard-link note for EVERY created lead, even
                     # ones created past the intake stage (hot / manual / estimate
@@ -672,8 +724,9 @@ def poll_one_contact(contact_id: str) -> None:
     """Pull one person's opportunity from both Sterling pipelines, for a form
     fill we were just told about. Two cheap GHL calls per pipeline."""
     settings = get_settings()
+    cfgs = (_CFG_A, _CFG_B) + ((_CFG_TOTAL,) if _total_sync_on() else ())
     with _POLL_LOCK:
-        for cfg in (_CFG_A, _CFG_B):
+        for cfg in cfgs:
             _sync_location(settings.ghl_location_id, settings.ghl_location_1_label, cfg,
                            only_contact=contact_id)
 
@@ -686,6 +739,12 @@ def _poll_ghl_contacts():
     # Sequential pass (paced by the shared GHL rate-limit bucket).
     time.sleep(2)
     _sync_location(settings.ghl_location_id, settings.ghl_location_1_label, _CFG_B)
+
+    # TOTAL — the 5-stage sales board (sales sprint). Off until the dashboard
+    # owns leads, so today's GHL call budget is unchanged.
+    if _total_sync_on():
+        time.sleep(2)
+        _sync_location(settings.ghl_location_id, settings.ghl_location_1_label, _CFG_TOTAL)
 
     # Brick Staining division — off until a brick pipeline name is configured.
     # Stage-agnostic: leads are created for every stage (1:1 GHL mirror) and
@@ -789,6 +848,7 @@ def _sync_messages_for_lead(db, lead) -> int:
     location_id = lead.ghl_location_id or None
     added = 0
     newest_inbound: tuple[str, str] | None = None     # (created_at, body)
+    new_inbound: list[tuple[str, str, str]] = []      # (created_at, body, ghl id)
     if ghl_api.loc2_pulls_paused(location_id):
         return 0   # Thomas's Woodlands account: no pulls (2026-11-13)
 
@@ -836,6 +896,8 @@ def _sync_messages_for_lead(db, lead) -> int:
             # A photo with no caption is still the customer answering us.
             # Requiring a non-empty body here is what made every MMS look
             # like silence.
+            if direction == "inbound" and body.strip():
+                new_inbound.append((str(created), body, ghl_id))
             if direction == "inbound" and (body.strip() or attachments):
                 if newest_inbound is None or created > newest_inbound[0]:
                     label = body.strip() or f"[sent {len(attachments)} attachment(s)]"
@@ -855,4 +917,19 @@ def _sync_messages_for_lead(db, lead) -> int:
                 "contact_name": lead.contact_name,
                 "body": body[:200],
             })
+    # Sales sprint (WS-BE3): each newly stored, recent customer text goes
+    # through the engine's on_inbound_message (STOP check for every lead; the
+    # reply task only for dashboard-owned leads). Same two-day window as the
+    # toast above, so a first backfill of months of history doesn't replay.
+    if new_inbound:
+        since = clock.add_days_iso(clock.today_ct_iso(), -2)
+        recent = sorted(m for m in new_inbound if m[0][:10] >= since)
+        if recent:
+            try:
+                db.flush()
+                from services.sales_stage import on_inbound
+                for _created, text, mid in recent:
+                    on_inbound(db, lead, text, message_id=mid)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"on_inbound_message from message sync failed for {lead.id}: {e}")
     return added

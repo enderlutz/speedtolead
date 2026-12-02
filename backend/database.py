@@ -284,6 +284,19 @@ class Lead(Base):
     video_capture_token = Column(Text, default="", index=True)
     video_capture_activity_json = Column(Text, default="{}")
 
+    # Sales pipeline (sprint 2026-12-01, docs/audits/sprint-72h-plan-2026-12-01.md
+    # M1). Blank = not on the 5-stage board yet. sales_stage is one of
+    # new_lead | info_needed | estimate_sent | won | closed. sales_owner says who
+    # drives the stage: 'ghl' (today's behaviour) until a lead is cut over.
+    sales_stage = Column(Text, default="")
+    sales_stage_at = Column(Text, default="")
+    closed_reason = Column(Text, default="")
+    sales_owner = Column(Text, default="ghl")
+    deal_owner = Column(Text, default="")       # closer credited with the deal
+    claimed_by = Column(Text, default="")       # claim lock: who is working it now
+    claimed_at = Column(Text, default="")
+    meta_lead_id = Column(Text, default="")     # Meta lead-form id (CAPI key)
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -554,6 +567,9 @@ class Message(Base):
     # Inbound emails only: when the customer's own words were fetched from
     # the full email (services/email_replies.py). Empty = not yet.
     email_checked_at = Column(Text, default="")
+    # Delivery tracking (sprint 2026-12-01, M8). Blank = not tracked.
+    delivery_status = Column(Text, default="")
+    provider_id = Column(Text, default="")
 
 
 class Contact(Base):
@@ -755,6 +771,12 @@ class User(Base):
     ghl_user_id = Column(Text, default="")         # GHL user: leads get assigned to them in GHL
     ghl_contact_id = Column(Text, default="")      # their own GHL contact, used to message them
     created_at = Column(Text, default="")
+    # Sales roles + availability routing (sprint 2026-12-01, M2). Off by
+    # default so nobody is routed anything until switched on.
+    closer = Column(Boolean, default=False)
+    followup_specialist = Column(Boolean, default=False)
+    availability = Column(Text, default="off")
+    availability_at = Column(Text, default="")
 
 
 class OnCallShift(Base):
@@ -1779,6 +1801,11 @@ class TaskFollowUp(Base):
         Index("idx_task_follow_ups_lead", "lead_id"),
         Index("idx_task_follow_ups_due", "due_at"),
         Index("idx_task_follow_ups_status", "status"),
+        # One pending task per (lead, kind) (sprint 2026-12-01, M7). Also
+        # created by _run_migrations() for databases that predate it.
+        Index("uq_task_follow_ups_pending_kind", "lead_id", "kind", unique=True,
+              sqlite_where=text("status = 'pending'"),
+              postgresql_where=text("status = 'pending'")),
     )
 
     id = Column(Text, primary_key=True)
@@ -1791,6 +1818,13 @@ class TaskFollowUp(Base):
     created_at = Column(Text, default="")
     created_by = Column(Text, default="")
     completed_at = Column(Text, nullable=True)
+    # Sprint 2026-12-01 (M7). kind: manual (today's VA reminder) | new_lead |
+    # closer_handback | promised_callback | followup_touch.
+    kind = Column(Text, default="manual")
+    assigned_to = Column(Text, default="")
+    run_id = Column(Text, default="")          # FollowUpRun that made it, if any
+    step_index = Column(Integer, nullable=True)
+    outcome = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
@@ -1804,6 +1838,11 @@ class TaskFollowUp(Base):
             "created_at": self.created_at or "",
             "created_by": self.created_by or "",
             "completed_at": self.completed_at,
+            "kind": self.kind or "manual",
+            "assigned_to": self.assigned_to or "",
+            "run_id": self.run_id or "",
+            "step_index": self.step_index,
+            "outcome": self.outcome or "",
         }
 
 
@@ -4051,6 +4090,9 @@ class FollowUpSequence(Base):
     created_at = Column(Text, default="")
     updated_at = Column(Text, default="")
     created_by = Column(Text, default="")
+    # Sequence family (sprint 2026-12-01, M3): 'A' | 'B'. A lead has at most
+    # one active run per family. Blank = not in a family (today's sequences).
+    family = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
@@ -4067,6 +4109,7 @@ class FollowUpSequence(Base):
             "created_at": self.created_at or "",
             "updated_at": self.updated_at or "",
             "created_by": self.created_by or "",
+            "family": self.family or "",
         }
 
 
@@ -4129,6 +4172,14 @@ class FollowUpStep(Base):
     skip_if_conditions = Column(Text, default="{}")
     created_at = Column(Text, default="")
     updated_at = Column(Text, default="")
+    # Sprint 2026-12-01 (M4): day-based cadence + script approval gate.
+    # day_offset NULL = use delay_hours/wait_kind as today. enabled defaults
+    # TRUE so existing steps keep firing exactly as before.
+    day_offset = Column(Float, nullable=True)
+    kind = Column(Text, default="")            # sms | email | call_task | mail
+    approved_at = Column(Text, default="")
+    approved_by = Column(Text, default="")
+    enabled = Column(Boolean, default=True)
 
     def to_dict(self) -> dict:
         return {
@@ -4153,6 +4204,11 @@ class FollowUpStep(Base):
             "skip_if_conditions": _j(self.skip_if_conditions) if self.skip_if_conditions else {},
             "created_at": self.created_at or "",
             "updated_at": self.updated_at or "",
+            "day_offset": self.day_offset,
+            "kind": self.kind or "",
+            "approved_at": self.approved_at or "",
+            "approved_by": self.approved_by or "",
+            "enabled": True if self.enabled is None else bool(self.enabled),
         }
 
 
@@ -4167,6 +4223,12 @@ class FollowUpRun(Base):
         Index("idx_fu_run_lead", "lead_id"),
         Index("idx_fu_run_due", "status", "next_due_at"),
         Index("idx_fu_run_seq", "sequence_id"),
+        # No double enrollment (sprint 2026-12-01, M5): one active/deferred
+        # run per (lead, family). Blank family = legacy runs, not covered.
+        # Also created by _run_migrations() for databases that predate it.
+        Index("uq_followup_runs_active_family", "lead_id", "family", unique=True,
+              sqlite_where=text("family <> '' AND status IN ('active','deferred')"),
+              postgresql_where=text("family <> '' AND status IN ('active','deferred')")),
     )
 
     id = Column(Text, primary_key=True)
@@ -4182,6 +4244,16 @@ class FollowUpRun(Base):
     started_by = Column(Text, default="")        # "trigger:<event>" | "manual:<username>"
     completed_at = Column(Text, default="")
     test_mode = Column(Boolean, default=False)   # admin-initiated test run
+    # Sprint 2026-12-01 (M5). family copies the sequence's family at enroll
+    # time so the unique index above can see it. classification 1/2/3,
+    # cohort pilot/new/recovery-1..4, mode 'shadow' | 'live'.
+    family = Column(Text, default="")
+    anchor_at = Column(Text, default="")
+    classification = Column(Integer, nullable=True)
+    deferred_until = Column(Text, default="")
+    deferral_reason = Column(Text, default="")
+    cohort = Column(Text, default="")
+    mode = Column(Text, default="live")
 
     def to_dict(self) -> dict:
         return {
@@ -4197,6 +4269,13 @@ class FollowUpRun(Base):
             "started_by": self.started_by or "",
             "completed_at": self.completed_at or "",
             "test_mode": bool(self.test_mode),
+            "family": self.family or "",
+            "anchor_at": self.anchor_at or "",
+            "classification": self.classification,
+            "deferred_until": self.deferred_until or "",
+            "deferral_reason": self.deferral_reason or "",
+            "cohort": self.cohort or "",
+            "mode": self.mode or "live",
         }
 
 
@@ -4210,6 +4289,9 @@ class FollowUpEvent(Base):
     __table_args__ = (
         Index("idx_fu_event_run", "run_id"),
         Index("idx_fu_event_run_created", "run_id", "created_at"),
+        # Idempotent sending (sprint 2026-12-01, M6). NULLs never collide, so
+        # rows written before the column existed are untouched.
+        Index("uq_followup_events_idempotency_key", "idempotency_key", unique=True),
     )
 
     id = Column(Text, primary_key=True)
@@ -4226,6 +4308,11 @@ class FollowUpEvent(Base):
     payload = Column(Text, default="{}")
     actor = Column(Text, default="ai")           # "ai" | "admin:<username>"
     created_at = Column(Text, default="", nullable=False)
+    # Sprint 2026-12-01 (M6). idempotency_key = "<run_id>:<step_index>".
+    # outcome: sent | skipped_missed | blocked_ineligible | blocked_unapproved
+    # | failed | shadow.
+    idempotency_key = Column(Text, nullable=True)
+    outcome = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
@@ -4235,7 +4322,28 @@ class FollowUpEvent(Base):
             "payload": _j(self.payload) if self.payload else {},
             "actor": self.actor or "ai",
             "created_at": self.created_at,
+            "idempotency_key": self.idempotency_key,
+            "outcome": self.outcome or "",
         }
+
+
+class SalesAuditLog(Base):
+    """Append-only trail of sales stage / claim / hand-off changes (sprint
+    2026-12-01, M9). from_value/to_value hold the before/after; never updated
+    after insert."""
+    __tablename__ = "sales_audit_log"
+    __table_args__ = (
+        Index("idx_sales_audit_log_lead", "lead_id"),
+    )
+
+    id = Column(Text, primary_key=True)
+    lead_id = Column(Text, default="")
+    actor = Column(Text, default="")
+    event = Column(Text, default="")
+    from_value = Column(Text, default="")
+    to_value = Column(Text, default="")
+    reason = Column(Text, default="")
+    at = Column(Text, default="")
 
 
 class AIThought(Base):
@@ -5950,6 +6058,122 @@ def _run_migrations():
 # Capped so a cold boot can't outrun Railway's 30s healthcheck. Whatever is
 # left is picked up on the next boot, and services/identity.py recomputes a
 # missing key on read — so a slow or interrupted backfill degrades to
+    _migrate_sales_sprint(inspector)
+
+
+# Sales-infrastructure sprint, 2026-12-01 (docs/audits/sprint-72h-plan-2026-12-01.md
+# §2, M1-M9). Additive only: every default keeps today's behaviour, nothing is
+# dropped, renamed or rewritten. sales_audit_log (M9) is a new table, so
+# create_all() makes it; this only adds columns + indexes to existing tables.
+_SALES_SPRINT_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "leads": (                                           # M1
+        ("sales_stage", "TEXT DEFAULT ''"),
+        ("sales_stage_at", "TEXT DEFAULT ''"),
+        ("closed_reason", "TEXT DEFAULT ''"),
+        ("sales_owner", "TEXT DEFAULT 'ghl'"),
+        ("deal_owner", "TEXT DEFAULT ''"),
+        ("claimed_by", "TEXT DEFAULT ''"),
+        ("claimed_at", "TEXT DEFAULT ''"),
+        ("meta_lead_id", "TEXT DEFAULT ''"),
+    ),
+    "users": (                                           # M2
+        ("closer", "BOOLEAN DEFAULT {false}"),
+        ("followup_specialist", "BOOLEAN DEFAULT {false}"),
+        ("availability", "TEXT DEFAULT 'off'"),
+        ("availability_at", "TEXT DEFAULT ''"),
+    ),
+    "followup_sequences": (                              # M3 (version already exists)
+        ("family", "TEXT DEFAULT ''"),
+        ("version", "INTEGER DEFAULT 1"),
+    ),
+    "followup_steps": (                                  # M4
+        ("day_offset", "{real}"),
+        ("kind", "TEXT DEFAULT ''"),
+        ("approved_at", "TEXT DEFAULT ''"),
+        ("approved_by", "TEXT DEFAULT ''"),
+        ("enabled", "BOOLEAN DEFAULT {true}"),
+    ),
+    "followup_runs": (                                   # M5
+        ("family", "TEXT DEFAULT ''"),
+        ("anchor_at", "TEXT DEFAULT ''"),
+        ("classification", "INTEGER"),
+        ("deferred_until", "TEXT DEFAULT ''"),
+        ("deferral_reason", "TEXT DEFAULT ''"),
+        ("cohort", "TEXT DEFAULT ''"),
+        ("mode", "TEXT DEFAULT 'live'"),
+    ),
+    "followup_events": (                                 # M6
+        ("idempotency_key", "TEXT"),
+        ("outcome", "TEXT DEFAULT ''"),
+    ),
+    "task_follow_ups": (                                 # M7
+        ("kind", "TEXT DEFAULT 'manual'"),
+        ("assigned_to", "TEXT DEFAULT ''"),
+        ("run_id", "TEXT DEFAULT ''"),
+        ("step_index", "INTEGER"),
+        ("outcome", "TEXT DEFAULT ''"),
+    ),
+    "messages": (                                        # M8
+        ("delivery_status", "TEXT DEFAULT ''"),
+        ("provider_id", "TEXT DEFAULT ''"),
+    ),
+}
+
+# Partial unique indexes. Same SQL on SQLite (3.8+) and Postgres. Names match
+# the Index() declarations on the models, so a fresh create_all() database
+# and an ALTERed production one end up identical.
+_SALES_SPRINT_INDEXES: tuple[tuple[str, str, str], ...] = (
+    ("followup_runs", "uq_followup_runs_active_family",
+     "CREATE UNIQUE INDEX IF NOT EXISTS uq_followup_runs_active_family "
+     "ON followup_runs (lead_id, family) "
+     "WHERE family <> '' AND status IN ('active','deferred')"),
+    ("followup_events", "uq_followup_events_idempotency_key",
+     "CREATE UNIQUE INDEX IF NOT EXISTS uq_followup_events_idempotency_key "
+     "ON followup_events (idempotency_key)"),
+    ("task_follow_ups", "uq_task_follow_ups_pending_kind",
+     "CREATE UNIQUE INDEX IF NOT EXISTS uq_task_follow_ups_pending_kind "
+     "ON task_follow_ups (lead_id, kind) WHERE status = 'pending'"),
+    ("sales_audit_log", "idx_sales_audit_log_lead",
+     "CREATE INDEX IF NOT EXISTS idx_sales_audit_log_lead ON sales_audit_log (lead_id)"),
+)
+
+
+def _migrate_sales_sprint(inspector=None) -> None:
+    """Idempotent: safe to run on every boot, any number of times."""
+    if inspector is None:
+        inspector = inspect(_engine)
+    pg = _engine.dialect.name == "postgresql"
+    subs = {
+        "true": "TRUE" if pg else "1",
+        "false": "FALSE" if pg else "0",
+        "real": "DOUBLE PRECISION" if pg else "REAL",
+    }
+    for table, cols in _SALES_SPRINT_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        have = {c["name"] for c in inspector.get_columns(table)}
+        for col, ddl in cols:
+            if col in have:
+                continue
+            with _engine.begin() as conn:
+                if _engine.dialect.name == "postgresql":
+                    # Never queue behind the old container's open transaction
+                    # long enough to miss the deploy health check.
+                    conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {ddl.format(**subs)}"))
+            logger.info(f"Migration: added {table}.{col}")
+    for table, name, ddl in _SALES_SPRINT_INDEXES:
+        if not inspector.has_table(table):
+            continue
+        # A unique index can't build over rows that already break it (e.g. two
+        # pending task_follow_ups on one lead from an old race). Log and carry
+        # on rather than block boot; the app keeps working without the index.
+        try:
+            with _engine.begin() as conn:
+                conn.execute(text(ddl))
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Migration: index {name} not created: {e}")
+
 # "slightly slower", never to "customer can't be found".
 _IDENTITY_BACKFILL_BATCH = 500
 _IDENTITY_BACKFILL_MAX_PER_BOOT = 5000

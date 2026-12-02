@@ -425,6 +425,49 @@ def _to_alan(message: str, scheduled_at: int | None = None) -> bool:
     return to_alan(message, scheduled_at=scheduled_at)
 
 
+# ── Closer routing (sprint 2026-12-01, WS-BE1) ──────────────────────────
+# With sales_flags closer_routing_on, a call-back is the promiser's: when the
+# person who made the call is a closer (Alan or Amy), Stella's reminder and
+# its "call-back set" note go to them, and a promised_callback task is made
+# for them. Anyone else's call (the follow-up specialist) stays with Alan.
+
+def _routing_on(db) -> bool:
+    try:
+        from services.on_call import routing_on
+        return routing_on(db)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _promiser(db, recording):
+    """The closer who made this call, or None."""
+    from database import User
+    from services.on_call import _is_closer
+    uid = (recording.recorded_by or "").strip()
+    if not uid:
+        return None
+    u = db.query(User).filter(User.ghl_user_id == uid).first()
+    if u is None or u.disabled or not _is_closer(u):
+        return None
+    return u
+
+
+def _to_promiser(db, user, message: str, scheduled_at: int | None = None) -> bool:
+    """Stella's text to the closer who promised the call. Alan keeps his own
+    line; anyone else gets an SMS on their GHL contact (WhatsApp can't be
+    scheduled)."""
+    from services.on_call import _is_owner, ensure_contact
+    if _is_owner(user):
+        return _to_alan(message, scheduled_at=scheduled_at)
+    from services import ghl
+    from services.stella import from_number
+    cid = ensure_contact(db, user)
+    if not cid:
+        logger.warning("Stella: %s has no GHL contact; call-back reminder goes to Alan", user.username)
+        return _to_alan(message, scheduled_at=scheduled_at)
+    return bool(ghl.send_sms(cid, message[:1100], scheduled_at=scheduled_at, from_number=from_number() or None))
+
+
 # The poller (right after transcribing) and Stella's catch-up can reach the
 # same call within seconds of each other; both passed the "already handled"
 # check before either saved, so Alan and the VA got two different reviews of
@@ -530,7 +573,17 @@ def _run_for_recording(db, recording, transcript_text: str) -> dict:
     # A customer who was close on a VA's call gets Alan on the phone within
     # minutes, not at the next window (Alan, 2026-11-08: "Alan, call this
     # customer now"). Only while the call is fresh and it's a time he may call.
-    if (not voicemail and out.get("close_now") and caller.lower() != "alan"
+    routing = _routing_on(db)
+    promiser = _promiser(db, recording) if routing else None
+    if (routing and not voicemail and out.get("close_now") and promiser is None
+            and minutes_since_end(recording) <= CLOSE_NOW_MINUTES and callable_now(now_ct(), older)):
+        # Both closers hear it; whoever is free calls (equal closers).
+        why = (out.get("close_now_why") or out.get("why") or "").strip()
+        from services.on_call import alert_closers
+        if alert_closers(db, f"🔥 CALL THIS CUSTOMER NOW ❗❗❗\n\n👤 {lead.contact_name}\n{why}\n\n"
+                             f"They were close on {caller}'s call. Call before they get the other quote."[:600]):
+            record["close_now_sent"] = True
+    elif (not routing and not voicemail and out.get("close_now") and caller.lower() != "alan"
             and minutes_since_end(recording) <= CLOSE_NOW_MINUTES and callable_now(now_ct(), older)):
         why = (out.get("close_now_why") or out.get("why") or "").strip()
         if _to_alan(f"🔥 CALL THIS CUSTOMER NOW ❗❗❗\n\n👤 {lead.contact_name}\n{why}\n\nThey were close on {caller}'s call. Call before they get the other quote."[:600]):
@@ -608,9 +661,23 @@ def _run_for_recording(db, recording, transcript_text: str) -> dict:
             fd = json.loads(lead.form_data or "{}")
             done = fd.get(DONE_KEY) or []
             record["replaced"] = replaced
-        ok = _to_alan(out["reminder"].strip()[:1100], scheduled_at=int(slot.timestamp()))
+        if promiser is not None:
+            ok = _to_promiser(db, promiser, out["reminder"].strip()[:1100], scheduled_at=int(slot.timestamp()))
+            record["promiser"] = promiser.username
+        else:
+            ok = _to_alan(out["reminder"].strip()[:1100], scheduled_at=int(slot.timestamp()))
         record.update({"when": slot.isoformat(), "scheduled": bool(ok),
                        "ghl_message_id": ghl.last_message_id() if ok else ""})
+        if promiser is not None:
+            try:
+                from services.sales_tasks import create_task
+                t = create_task(db, lead.id, "promised_callback", assigned_to=promiser.username,
+                                due_at=slot.astimezone(timezone.utc).isoformat(),
+                                note=(out.get("why") or "").strip()[:300])
+                t.assigned_to = promiser.username
+                t.due_at = slot.astimezone(timezone.utc).isoformat()
+            except Exception as e:  # noqa: BLE001
+                logger.warning("promised_callback task failed for %s: %s", lead.id, e)
         # Tell Alan right away that it's handled (Alan, 2026-11-06: he
         # couldn't see a reminder that only arrives on the call-back day).
         if ok:
@@ -618,10 +685,14 @@ def _run_for_recording(db, recording, transcript_text: str) -> dict:
             # (Alan, 2026-11-07), so a date outside this year says the year.
             when_txt = (slot.strftime("%a %b %-d, %Y %-I:%M %p") if slot.year != now.year
                         else slot.strftime("%a %-m/%-d %-I:%M %p"))
-            _to_alan(f"✅ Stella: {lead.contact_name} call-back set for {when_txt}. {(out.get('why') or '').strip()}"[:600])
+            note = f"✅ Stella: {lead.contact_name} call-back set for {when_txt}. {(out.get('why') or '').strip()}"[:600]
+            if promiser is not None:
+                _to_promiser(db, promiser, note)
+            else:
+                _to_alan(note)
             # The VA hears it too, for her own calls (Alan, 2026-11-09:
             # "tell her when the callback is scheduled").
-            va = _va_for(db, recording)
+            va = _va_for(db, recording) if promiser is None else None
             if va is not None:
                 try:
                     from services.on_call import message_person

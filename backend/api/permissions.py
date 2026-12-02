@@ -149,6 +149,39 @@ def perms_for_user(db, user: User) -> list[str]:
     return granted_keys(user.role, user.permissions, _role_override_raw(db, user.role))
 
 
+# ── Closers: equal pricing authority (sprint 2026-12-01, WS-BE1) ────────
+# Alan and Amy are equal closers: a closer gets every SALES key Alan has
+# (prices, pricing, estimates/estimator, leads, calls, calendar, invoices,
+# mark paid) as per-account overrides. Never manage_users and never the
+# admin role: owner/admin tools stay Alan's. There are no separate
+# estimate-send/edit/discount keys in the catalog; those endpoints are
+# require_staff and price visibility rides on see_prices.
+CLOSER_SALES_KEYS: tuple[str, ...] = (
+    "dashboard", "leads", "analytics", "calls", "training", "calendar",
+    "estimator", "invoice_queue", "pricing",
+    "see_prices", "mark_paid",
+)
+
+
+def apply_closer_permissions(db, username: str) -> dict[str, bool]:
+    """Give a user flagged `closer` the same sales permission keys as Alan.
+    Leaves the role (va) alone, never grants manage_users. Returns the new
+    override map. The caller commits. Do not run against production without
+    Alan's OK."""
+    u = db.query(User).filter(User.username == username).first()
+    if u is None:
+        raise ValueError(f"No user {username!r}")
+    if not bool(getattr(u, "closer", False)):
+        raise ValueError(f"{username} is not flagged as a closer")
+    perms = _load_overrides(u.permissions)
+    for k in CLOSER_SALES_KEYS:
+        if k in _ALL:
+            perms[k] = True
+    perms.pop("manage_users", None)
+    u.permissions = json.dumps(perms)
+    return perms
+
+
 # ── Auth dependency ──────────────────────────────────────────────────────
 
 def require_perm(key: str):

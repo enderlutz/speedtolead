@@ -555,6 +555,10 @@ def _send_customer_thank_you(job: ScheduledJob) -> bool:
 def _push_lead_to_scheduled_stage(lead: Lead) -> None:
     """Mirror the schedule action back to GHL. Move the opportunity to
     CLOSED & SCHEDULED. Updates our DB stage_id too."""
+    # Sales sprint (WS-BE3): a dashboard-owned lead's stage is the 5-stage
+    # sales_stage, and WON comes only from the payment. Leave A/B alone.
+    if (getattr(lead, "sales_owner", "") or "ghl") == "dashboard":
+        return
     if not lead.ghl_opportunity_id:
         logger.warning(f"Lead {lead.id} has no opportunity_id — can't push stage")
         return

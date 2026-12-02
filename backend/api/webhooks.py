@@ -302,7 +302,19 @@ async def ghl_webhook(request: Request, background_tasks: BackgroundTasks):
             updated_at=now,
         )
         db.add(lead)
+        # Sales sprint (WS-BE3): dashboard_owns_new_leads on = the dashboard
+        # owns this lead from the start (off by default: nothing changes).
+        try:
+            from services.sales_stage import stamp_new_lead
+            stamp_new_lead(db, lead, actor="webhook")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"sales owner stamp failed for {lead_id}: {e}")
         db.commit()
+        try:
+            from services.sales_stage import after_new_lead_committed
+            after_new_lead_committed(db, lead, actor="webhook")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"TOTAL card for {lead_id} failed: {e}")
 
         lead_data = {
             "id": lead_id,
@@ -448,6 +460,18 @@ async def ghl_message_webhook(request: Request):
                 "contact_name": lead.contact_name,
                 "body": body_text[:200],
             })
+
+            # Sales sprint (WS-BE3): every new inbound text goes through the
+            # engine's on_inbound_message — the deterministic STOP check for
+            # every lead, the reply task for dashboard-owned leads only.
+            try:
+                from services.sales_stage import on_inbound
+                on_inbound(db, lead, body_text, message_id=ghl_message_id or "")
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"on_inbound_message hook failed (non-fatal): {e}")
+            if (lead.sales_owner or "ghl") == "dashboard":
+                # No pause, no GHL-style stage moves or tags for these.
+                return {"status": "ok", "direction": direction, "lead_id": lead_id}
 
             # Follow-up engine integration:
             #   1) Run opt-out detection (keyword + Claude). If true, the

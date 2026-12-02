@@ -45,6 +45,50 @@ def _estimate_sent_tag(lead: "Lead") -> str:
     return "estimate sent sterling" if lead.pipeline_version == "v2b" else "estimate sent"
 
 
+# ── Sales sprint 2026-12-01 (WS-BE3): dashboard-owned leads ──────────────
+# Every helper below is a no-op for GHL-owned leads (sales_owner 'ghl', the
+# default), so today's sends are unchanged.
+
+def _dashboard_owned(lead) -> bool:
+    """The dashboard follows this lead up, so the GHL 'estimate sent' tag
+    (which starts GHL's P04 follow-ups) must never be added to it."""
+    return (getattr(lead, "sales_owner", "") or "ghl") == "dashboard"
+
+
+def _sales_stage_estimate_sent(db, lead, user: dict | None = None) -> None:
+    """Move a dashboard-owned lead to estimate_sent on the 5-stage board
+    (audit row + TOTAL card). Called after the send path has committed."""
+    if not _dashboard_owned(lead):
+        return
+    try:
+        from services.sales_stage import mark_estimate_sent
+        actor = ((user or {}).get("sub") or "").strip() or "system"
+        mark_estimate_sent(db, lead, actor=actor)
+    except Exception as e:  # noqa: BLE001 - the customer already has the estimate
+        logger.warning(f"sales_stage estimate_sent failed for {lead.id}: {e}")
+
+
+def _estimate_sms_block_reason(db, lead) -> str:
+    """'' when the customer estimate text may go out, else the eligibility
+    reason. GHL-owned leads always ''."""
+    if not _dashboard_owned(lead):
+        return ""
+    try:
+        from services.sales_stage import estimate_sms_allowed
+        ok, why = estimate_sms_allowed(db, lead)
+        return "" if ok else (why or "blocked")
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"eligibility check failed for {lead.id}: {e}")
+        return ""
+
+
+def _log_estimate_tag_skipped_dashboard(lead, estimate_id: str = "") -> None:
+    log_event(lead.id, "estimate_sent_tag_skipped",
+              "Dashboard follows this lead up, so the GHL 'estimate sent' tag was not added "
+              "(GHL P04 follow-ups will not start)",
+              {"estimate_id": estimate_id, "reason": "dashboard_owned"})
+
+
 def _parse_dt(iso: str | None):
     if not iso:
         return None
@@ -150,8 +194,12 @@ def _schedule_next_day_estimate_followup(lead: Lead) -> None:
         tomorrow_ct = (datetime.now(timezone.utc).astimezone(central) + timedelta(days=1))
         due_ct = tomorrow_ct.replace(hour=12, minute=0, second=0, microsecond=0)  # noon anchor
         due_utc = due_ct.astimezone(timezone.utc).isoformat()
+        # Only the hand-made follow-ups this replaces; sales-sprint task kinds
+        # (new_lead, closer_handback, promised_callback, followup_touch) stay.
+        from sqlalchemy import or_
         (db.query(TaskFollowUp)
-           .filter(TaskFollowUp.lead_id == lead.id, TaskFollowUp.status == "pending")
+           .filter(TaskFollowUp.lead_id == lead.id, TaskFollowUp.status == "pending",
+                   or_(TaskFollowUp.kind == "manual", TaskFollowUp.kind.is_(None), TaskFollowUp.kind == ""))
            .update({TaskFollowUp.status: "cancelled"}, synchronize_session=False))
         db.add(TaskFollowUp(
             id=str(uuid.uuid4()),
@@ -970,7 +1018,21 @@ def _approve_estimate_background(
             )
 
         # ── Customer SMS (immediate or queued) ────────────────────────
-        if send_sms_flag and ready and lead.ghl_contact_id and lead.contact_phone:
+        # Dashboard-owned leads pass the eligibility gate (staff send, so
+        # only do-not-contact / DND block). GHL-owned leads: unchanged.
+        sms_block = _estimate_sms_block_reason(db, lead) if (send_sms_flag and ready) else ""
+        if sms_block:
+            log_event(lead.id, "estimate_sms_blocked",
+                      f"Estimate text not sent: {sms_block}",
+                      {"token": token, "reason": sms_block})
+            _alert_team_pipeline_failure(
+                f"Estimate text not sent ({sms_block})",
+                customer_name=lead.contact_name or "(unnamed)",
+                customer_phone=lead.contact_phone or "(no phone)",
+                lead_id=lead.id,
+                proposal_url=proposal_url,
+            )
+        if send_sms_flag and ready and not sms_block and lead.ghl_contact_id and lead.contact_phone:
             customer_msg = (
                 f"Here it is!\n"
                 f"Sterling Fence Staining - Your Estimate\n\n"
@@ -989,7 +1051,7 @@ def _approve_estimate_background(
                     status="pending",
                     created_at=now,
                     # Carried so the worker can fire them WITH the estimate.
-                    apply_tag=bool(apply_tag),
+                    apply_tag=bool(apply_tag) and not _dashboard_owned(lead),
                     also_email=bool(also_email_flag),
                     estimate_id=estimate_id,
                 ))
@@ -1014,6 +1076,7 @@ def _approve_estimate_background(
                         actor_sub=sender_sub, actor_name=sender_name,
                         occurred_at=now, channel="sms",
                     )
+                    _sales_stage_estimate_sent(db, lead, {"sub": sender_sub})
                 # CRITICAL — send_sms already retries 3x internally. If it
                 # still returned False, that's a PERMANENT failure (GHL
                 # auth/contact-validation/A2P 10DLC/etc). VA already got
@@ -1075,7 +1138,9 @@ def _approve_estimate_background(
             # When VA picks "Send Without Tag", we still send the proposal +
             # update stage + log everything, but suppress this tag so the
             # GHL workflows don't kick in.
-            if apply_tag and scheduled_send_at:
+            if apply_tag and _dashboard_owned(lead):
+                _log_estimate_tag_skipped_dashboard(lead, estimate_id)
+            elif apply_tag and scheduled_send_at:
                 # Deferred to the moment the estimate actually goes out. The
                 # tag is what starts the GHL follow-up automations, and firing
                 # it now would chase a customer about an estimate they have
@@ -1221,6 +1286,7 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
             log_event(lead.id, "proposal_frozen", f"{n_opts} option{'s' if n_opts != 1 else ''} on this proposal"
                       + (f", drawing {body.scope_drawing}" if body and body.scope_drawing and n_opts == 1 else ""))
         db.commit()
+        _sales_stage_estimate_sent(db, lead, user)
 
         try:
             from services.lead_activity import record_activity
@@ -1342,6 +1408,7 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
         _mark_lead_estimate_sent(lead)
         lead.updated_at = now
         db.commit()
+        _sales_stage_estimate_sent(db, lead, user)
 
         try:
             from services.lead_activity import record_activity
@@ -1353,7 +1420,11 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
 
         # Customer SMS — identical copy to a generated estimate.
         sms_sent = False
-        if lead.ghl_contact_id and lead.contact_phone:
+        sms_block = _estimate_sms_block_reason(db, lead)
+        if sms_block:
+            log_event(lead.id, "estimate_sms_blocked", f"Custom proposal text not sent: {sms_block}",
+                      {"token": token, "reason": sms_block})
+        if lead.ghl_contact_id and lead.contact_phone and not sms_block:
             brand = "Sterling Brick Staining" if brick else "Sterling Fence Staining"
             customer_msg = (
                 f"Here it is!\n"
@@ -1388,7 +1459,10 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
             add_contact_note(lead.ghl_contact_id,
                              f"Custom proposal sent — {proposal_url}",
                              lead.ghl_location_id or None)
-            add_contact_tag(lead.ghl_contact_id, _estimate_sent_tag(lead), lead.ghl_location_id or None)
+            if _dashboard_owned(lead):
+                _log_estimate_tag_skipped_dashboard(lead, estimate_id)
+            else:
+                add_contact_tag(lead.ghl_contact_id, _estimate_sent_tag(lead), lead.ghl_location_id or None)
 
         # Team notify + activity log + SSE (same event the board listens on).
         notify_custom_proposal_sent(lead.to_dict(), proposal_url)
@@ -1849,8 +1923,13 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
                     detail="Pick at least one delivery channel — SMS or email.",
                 )
 
-            # SMS customer (when SMS channel is on)
-            if send_sms_flag and lead.ghl_contact_id and lead.contact_phone:
+            # SMS customer (when SMS channel is on). Dashboard-owned leads
+            # pass the eligibility gate first; GHL-owned: unchanged.
+            sms_block = _estimate_sms_block_reason(db, lead) if send_sms_flag else ""
+            if sms_block:
+                log_event(lead.id, "estimate_sms_blocked", f"Estimate text not sent: {sms_block}",
+                          {"reason": sms_block})
+            if send_sms_flag and not sms_block and lead.ghl_contact_id and lead.contact_phone:
                 tiers_dict = est.to_dict()["tiers"]
                 sig_price = tiers_dict.get("signature", 0)
                 first_name = (lead.contact_name or "").split()[0].title() if lead.contact_name else "there"
@@ -1893,7 +1972,10 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
             # GHL workflow vocabulary, which is what P1 Sterling Estimate
             # Sent + P04-REPLY trigger off of.
             if lead.ghl_contact_id:
-                add_contact_tag(lead.ghl_contact_id, _estimate_sent_tag(lead), lead.ghl_location_id or None)
+                if _dashboard_owned(lead):
+                    _log_estimate_tag_skipped_dashboard(lead, est.id)
+                else:
+                    add_contact_tag(lead.ghl_contact_id, _estimate_sent_tag(lead), lead.ghl_location_id or None)
                 tiers_dict = est.to_dict()["tiers"]
                 _sqft = _sqft_from_estimate(est)
                 add_contact_note(lead.ghl_contact_id,
@@ -1908,6 +1990,8 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
             publish("estimate_sent", {"lead_id": lead.id, "contact_name": lead.contact_name})
 
         db.commit()
+        if body.send:
+            _sales_stage_estimate_sent(db, lead, user)
 
         result = est.to_dict()
         result["proposal_url"] = proposal_link(token, lead.division) if body.send else None

@@ -130,6 +130,24 @@ async def read_screenshots(files: list[UploadFile] = File(...), user: dict = Dep
     return out
 
 
+def _stamp_new_lead(db, lead, actor: str) -> None:
+    """Sprint 2026-12-01: with dashboard_owns_new_leads on, the dashboard owns
+    the new lead and it starts at new_lead. Off = nothing changes."""
+    try:
+        from services.sales_stage import stamp_new_lead
+        stamp_new_lead(db, lead, actor=actor)
+    except Exception as e:  # noqa: BLE001 - the lead stands either way
+        logger.warning("manual lead sales stamp failed: %s", e)
+
+
+def _after_new_lead(db, lead, actor: str) -> None:
+    try:
+        from services.sales_stage import after_new_lead_committed
+        after_new_lead_committed(db, lead, actor=actor)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("manual lead TOTAL card failed: %s", e)
+
+
 class ManualLead(BaseModel):
     name: str
     phone: str
@@ -190,7 +208,10 @@ def create_manual_lead(body: ManualLead, user: dict = Depends(require_staff)):
             row.last_name = parts[1] if len(parts) > 1 else ""
             row.phone, row.phone_key, row.email, row.address, row.postal_code = phone, phone_key(phone), email, address, zip_code
             row.source, row.date_updated, row.lead_id = "Called Alan", now, lead.id
+        actor = (user.get("sub") or "staff")
+        _stamp_new_lead(db, lead, actor)
         db.commit()
+        _after_new_lead(db, lead, actor)
 
         # The same auto-estimate every new lead gets, from what we know.
         try:

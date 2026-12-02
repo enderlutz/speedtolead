@@ -82,7 +82,12 @@ def queue(user: dict = Depends(require_staff)):
         out = []
         for l in rows:
             fd = oc._form(l)
-            out.append({
+            # Closer routing (2026-12-01): who claimed it, so the other closer
+            # sees "Amy is on it" instead of calling too. Blank until a claim.
+            claimer = l.claimed_by or ""
+            extra = {"claimed_by": claimer, "claimed_at": l.claimed_at or "",
+                     "claimed_by_name": oc.closer_name(claimer, names.get(claimer, "")) if claimer else ""}
+            out.append({**extra,
                 "lead_id": l.id, "name": l.contact_name or "", "phone": l.contact_phone or "",
                 "ghl_contact_id": l.ghl_contact_id or "", "ghl_location_id": l.ghl_location_id or "",
                 "address": l.address or "", "clock_started": l.oncall_at or "",
@@ -105,6 +110,9 @@ def called(lead_id: str, user: dict = Depends(require_staff)):
         if not lead:
             raise HTTPException(404, "Lead not found")
         oc.record_call(db, lead, oc._iso(oc.now_utc()), user.get("sub", ""))
+        if oc.routing_on(db):
+            from services.sales_tasks import finish_pending
+            finish_pending(db, lead.id, "new_lead", "called")
         db.commit()
         return {"ok": True, "first_call_at": lead.first_call_at}
     finally:

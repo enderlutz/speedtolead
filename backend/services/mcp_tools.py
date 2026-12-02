@@ -868,6 +868,14 @@ def send_text(db, draft_id: str, alan_said: str) -> dict:
         raise ToolError("Already sent. Not sending it twice.")
     lead = _lead_or_error(db, d.get("lead", ""))
     body = d["text"]
+    # One eligibility gate for every send (sprint 2026-12-01). A text Alan
+    # asked for is not automated, so only opt-outs block it (dnc / dnd).
+    from services.eligibility import can_send
+    allowed, why = can_send(db, lead, "sms", automated=False)
+    if not allowed:
+        raise ToolError(f"Not sent. This customer can't be texted ({why}: "
+                        + ("they opted out / do not contact" if why == "dnc" else "texts are blocked (DND) in GHL")
+                        + ").")
     since = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
     dup = (db.query(Message).filter(Message.lead_id == lead.id, Message.direction == "outbound",
                                     Message.body == body, Message.created_at >= since).first())

@@ -398,9 +398,12 @@ def create_follow_up(lead_id: str, body: FollowUpBody, user: dict = Depends(requ
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         if not lead:
             raise HTTPException(404, "Lead not found")
-        # Cancel prior pending follow-ups so only the newest is "next".
+        # Cancel prior pending manual follow-ups so only the newest is "next".
+        # Only kind='manual': sales tasks (new_lead, closer_handback,
+        # promised_callback, followup_touch) are never cancelled from here.
         (db.query(TaskFollowUp)
-           .filter(TaskFollowUp.lead_id == lead_id, TaskFollowUp.status == "pending")
+           .filter(TaskFollowUp.lead_id == lead_id, TaskFollowUp.status == "pending",
+                   or_(TaskFollowUp.kind == "manual", TaskFollowUp.kind.is_(None), TaskFollowUp.kind == ""))
            .update({TaskFollowUp.status: "cancelled"}, synchronize_session=False))
         fu = TaskFollowUp(
             id=str(uuid.uuid4()),

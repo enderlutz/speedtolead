@@ -80,3 +80,74 @@ OPP_VALUE_BACKFILL_STAGE_IDS: set[str] = {
     "8e17bd4c-5181-40b9-ba1e-bbe9b0547c01",  # Responded to long term nurture
     "0ca2e2a6-2990-4a5b-8ace-608393e39b5a",  # Cold Leads (Never answered)
 }
+
+
+# ── TOTAL pipeline (sales sprint 2026-12-01, WS-BE3) ─────────────────────
+# The one 5-stage sales board. Dashboard-owned leads (lead.sales_owner ==
+# 'dashboard') have their 5-stage `sales_stage` mirrored here; A and B keep
+# working exactly as before for GHL-owned leads.
+#
+# !! RE-VERIFY BEFORE ACTIVATION: the CLOSED JOB (-> WON) and LOST (-> CLOSED)
+# ids below share a suffix and may have been transcribed wrong. Re-pull them
+# from the live API (ghl-sterling connector) before dashboard_owns_new_leads
+# is switched on. Either can be corrected without a deploy through
+# system_config `total_stage_won_id` / `total_stage_closed_id` (and any stage
+# through `total_stage_<sales_stage>_id`).
+TOTAL_PIPELINE_ID = "xZWVoIlIrV2Dtaa6FCjM"
+TOTAL_PIPELINE_NAME = "total"           # case-insensitive GHL pipeline name
+PIPELINE_VERSION_TOTAL = "v3"           # pipeline_version of leads created from TOTAL cards
+
+TOTAL_STAGE_NEW_LEAD = "a7b3a2c4-3f01-427e-b619-2bbe17633245"
+TOTAL_STAGE_INFO_NEEDED = "c3bc9eb7-7999-4ec8-a218-10f6642255ae"   # GHL name: ASKING FOR ADDRESS (-> INFO NEEDED)
+TOTAL_STAGE_ESTIMATE_SENT = "88411326-b456-4417-b11a-f9abe4363379"
+TOTAL_STAGE_TALKING = "e41ffb73-8fd1-49e3-8cd1-b7998a5662e8"       # to be archived (call outcome, not a stage)
+TOTAL_STAGE_WON = "f3b60bdd-1390-48f5-8481-13389eb244d5"           # GHL name: CLOSED JOB (-> WON)   RE-VERIFY
+TOTAL_STAGE_CLOSED = "fe75ba87-1390-48f5-8481-13389eb244d5"        # GHL name: LOST (-> CLOSED)      RE-VERIFY
+TOTAL_STAGE_NURTURE = "0ee55d48-c9cb-4c8f-9350-fa3cc5beac1b"       # to be archived (sequence state, not a stage)
+
+TOTAL_STAGE_IDS_IN_ORDER: list[tuple[str, str]] = [
+    (TOTAL_STAGE_NEW_LEAD, "NEW LEAD"),
+    (TOTAL_STAGE_INFO_NEEDED, "ASKING FOR ADDRESS"),
+    (TOTAL_STAGE_ESTIMATE_SENT, "ESTIMATE SENT"),
+    (TOTAL_STAGE_TALKING, "TALKING"),
+    (TOTAL_STAGE_WON, "CLOSED JOB"),
+    (TOTAL_STAGE_CLOSED, "LOST"),
+    (TOTAL_STAGE_NURTURE, "NURTURE"),
+]
+TOTAL_STAGE_NAME_BY_ID: dict[str, str] = {sid: name for sid, name in TOTAL_STAGE_IDS_IN_ORDER}
+
+SALES_STAGES: tuple[str, ...] = ("new_lead", "info_needed", "estimate_sent", "won", "closed")
+
+# 5-stage value -> TOTAL stage id (defaults; see total_stage_id for overrides).
+SALES_STAGE_TO_TOTAL: dict[str, str] = {
+    "new_lead": TOTAL_STAGE_NEW_LEAD,
+    "info_needed": TOTAL_STAGE_INFO_NEEDED,
+    "estimate_sent": TOTAL_STAGE_ESTIMATE_SENT,
+    "won": TOTAL_STAGE_WON,
+    "closed": TOTAL_STAGE_CLOSED,
+}
+# TOTAL stage id -> 5-stage value. TALKING and NURTURE fold into
+# estimate_sent (they are a call outcome and a sequence state).
+TOTAL_TO_SALES_STAGE: dict[str, str] = {
+    **{sid: stage for stage, sid in SALES_STAGE_TO_TOTAL.items()},
+    TOTAL_STAGE_TALKING: "estimate_sent",
+    TOTAL_STAGE_NURTURE: "estimate_sent",
+}
+
+
+def total_stage_id(db, sales_stage: str) -> str:
+    """The TOTAL stage id for a 5-stage value. system_config may override any
+    of them (`total_stage_<stage>_id`) so a mistyped id is fixed without a
+    deploy. Returns "" for an unknown stage."""
+    default = SALES_STAGE_TO_TOTAL.get(sales_stage or "", "")
+    if not default:
+        return ""
+    if db is not None:
+        try:
+            from database import SystemConfig
+            override = (SystemConfig.get(db, f"total_stage_{sales_stage}_id", "") or "").strip()
+            if override:
+                return override
+        except Exception:  # noqa: BLE001 - a broken read falls back to the constant
+            pass
+    return default

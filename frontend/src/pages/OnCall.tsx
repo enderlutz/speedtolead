@@ -8,7 +8,7 @@ import { toast } from "sonner";
 import { Check, ChevronLeft, ChevronRight, Copy, Loader2, MapPin, PhoneCall, Plus, Send, Trash2 } from "lucide-react";
 import {
   api, getCurrentUser,
-  type OnCallBreak, type OnCallCallCounts, type OnCallLead, type OnCallLogRow, type OnCallMyShift, type OnCallTodoRow, type OnCallPerson, type OnCallScore, type OnCallShift, type VaCallbackPerson,
+  type ClaimableLead, type OnCallBreak, type OnCallCallCounts, type OnCallLogRow, type OnCallMyShift, type OnCallTodoRow, type OnCallPerson, type OnCallScore, type OnCallShift, type VaCallbackPerson,
 } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,8 @@ import { errMessage } from "@/lib/utils";
 import LeadBuckets from "@/components/LeadBuckets";
 import LegacyCallbacks from "@/components/LegacyCallbacks";
 import ListenButton from "@/components/ListenButton";
+import { ClaimArea, CloserStrip } from "@/components/CloserControls";
+import { meUsername, useClosers } from "@/lib/salesClosers";
 
 type Tab = "now" | "buckets" | "schedule" | "score" | "report" | "team" | "legacy";
 
@@ -191,7 +193,7 @@ function Clock({ since, now }: { since: string; now: number }) {
 
 function NowPanel() {
   const [who, setWho] = useState<{ in_hours: boolean; on_call: OnCallPerson[]; me?: OnCallMyShift } | null>(null);
-  const [leads, setLeads] = useState<OnCallLead[] | null>(null);
+  const [leads, setLeads] = useState<ClaimableLead[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -209,6 +211,12 @@ function NowPanel() {
     try { await api.onCallCalled(id); setLeads((l) => (l || []).filter((x) => x.lead_id !== id)); toast.success("Clock stopped"); }
     catch (e) { toast.error(errMessage(e, "Couldn't save")); }
   };
+  // Closer claims (sales sprint 2026-12-01): who holds each lead, server
+  // value first, then what this phone just claimed.
+  const { closers, setClosers } = useClosers(tick);
+  const closersLive = Array.isArray(closers);
+  const [claims, setClaims] = useState<Record<string, string>>({});
+  const claimedBy = (l: ClaimableLead) => claims[l.lead_id] ?? l.claimed_by ?? "";
   const waitingNow = (leads || []).filter((l) => !l.waiting_for_morning);
   const morning = (leads || []).filter((l) => l.waiting_for_morning);
 
@@ -216,13 +224,17 @@ function NowPanel() {
     <div className="space-y-3">
       {who?.me ? <MyShift me={who.me} now={now} /> : null}
       <Breaks onCallNow={!!who?.me?.current} tick={tick} onChanged={() => setTick((x) => x + 1)} />
+      <CloserStrip closers={closers} onChanged={setClosers} />
       <div className={`rounded-xl p-3 text-sm font-semibold ${!who ? "bg-muted" : !who.in_hours ? "bg-slate-800 text-white" : who.on_call.length ? "bg-emerald-50 text-emerald-950 ring-1 ring-emerald-200" : "bg-rose-50 text-rose-900 ring-1 ring-rose-200"}`}>
         {!who ? "Loading…" : !who.in_hours ? "After hours. New leads wait for the 8 AM list."
           : who.on_call.length ? `On call now: ${who.on_call.map((p) => p.name).join(" & ")}` : "Nobody is on call right now. Add someone on the Schedule tab."}
       </div>
       {leads === null ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {leads && !leads.length ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">Every new lead has been called. 🎉</p> : null}
-      {waitingNow.map((l) => (
+      {waitingNow.map((l) => {
+        const holder = claimedBy(l);
+        const someoneElse = closersLive && !!holder && holder.toLowerCase() !== meUsername();
+        return (
         <div key={l.lead_id} className={`rounded-xl border p-3 ${l.late_alerted ? "border-rose-300 bg-rose-50/50" : "border-border bg-card"}`}>
           <div className="flex items-start gap-3">
             <div className="min-w-0 flex-1">
@@ -234,14 +246,21 @@ function NowPanel() {
             </div>
             {l.clock_started ? <Clock since={l.clock_started} now={now} /> : null}
           </div>
-          {/* Hear the name + address before dialing (2026-11-11). */}
-          <ListenButton leadId={l.lead_id} className="mt-2" />
+          {closersLive ? (
+            <ClaimArea leadId={l.lead_id} claimedBy={holder} claimedByName={l.claimed_by_name}
+              onClaimed={(u) => setClaims((c) => ({ ...c, [l.lead_id]: u }))}
+              onLost={() => setTick((x) => x + 1)} />
+          ) : null}
+          {/* Hear the name + address before dialing (2026-11-11). Hidden
+              when the other closer has it, so nobody dials twice. */}
+          {someoneElse ? null : <ListenButton leadId={l.lead_id} className="mt-2" />}
           <div className="mt-2 grid grid-cols-2 gap-2">
             <Link to={`/leads/${l.lead_id}`} className="flex min-h-11 items-center justify-center rounded-lg border text-sm font-semibold">Profile</Link>
-            <Button className="min-h-11" onClick={() => called(l.lead_id)}><Check className="mr-1 h-4 w-4" /> I called</Button>
+            <Button className="min-h-11" disabled={someoneElse} onClick={() => called(l.lead_id)}><Check className="mr-1 h-4 w-4" /> I called</Button>
           </div>
         </div>
-      ))}
+        );
+      })}
       {morning.length ? (
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm">Waiting for 8 AM ({morning.length})</CardTitle></CardHeader>

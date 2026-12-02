@@ -433,18 +433,34 @@ def _notify_intake_converted(lead: Lead, body: str) -> None:
 # Entry point
 # ---------------------------------------------------------------------------
 
-def dispatch_reply_handlers(lead_id: str, body: str) -> list[str]:
+def dispatch_reply_handlers(lead_id: str, body: str, *, message_id: str = "",
+                            inbound_handled: bool = False) -> list[str]:
     """Called from the inbound-message webhook after on_customer_reply.
 
     Runs each handler in order; returns the list of handler names that
     fired (mostly useful for tests + logs). Failures are swallowed —
     one broken handler should never short-circuit the others.
+
+    Dashboard-owned leads (sales sprint 2026-12-01) get none of the
+    GHL-style stage moves or tags: the reply goes to the follow-up engine's
+    on_inbound_message instead (skipped when the caller already did that,
+    `inbound_handled=True`).
     """
     fired: list[str] = []
     db = get_db()
     try:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         if not lead:
+            return fired
+
+        if (getattr(lead, "sales_owner", "") or "ghl") == "dashboard":
+            if not inbound_handled:
+                try:
+                    from services.sales_stage import on_inbound
+                    on_inbound(db, lead, body, message_id=message_id)
+                except Exception as e:  # noqa: BLE001
+                    logger.error(f"on_inbound_message failed for dashboard lead {lead_id}: {e}")
+            fired.append("dashboard_inbound")
             return fired
 
         # One GHL contact-fetch per inbound reply — used by P03-REPLY's

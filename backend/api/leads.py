@@ -1622,6 +1622,26 @@ def ask_for_address(lead_id: str, user: dict = Depends(get_current_user)):
         # The tag is the button's whole job, so if it doesn't land we say so
         # and leave the lead un-asked — it used to report "Tagged" and lock
         # the button even when GHL had refused.
+        # Sales sprint (WS-BE3): a dashboard-owned lead never gets the GHL tag
+        # (it would start GHL's P03). It moves to info_needed instead, which
+        # enrolls the dashboard's Sequence A to ask for the address.
+        if (lead.sales_owner or "ghl") == "dashboard":
+            from services.sales_stage import mark_info_needed
+            actor = (user or {}).get("sub") or (user or {}).get("name") or "staff"
+            moved = mark_info_needed(db, lead, actor=actor, reason="asked for address")
+            lead.kanban_column = "no_address"
+            existing_fd = lead.to_dict()["form_data"]
+            existing_fd["address_action"] = "asked_for_address"
+            existing_fd["address_asked_at"] = _now()
+            existing_fd["address_asked_by"] = (user or {}).get("name") or (user or {}).get("sub") or ""
+            lead.form_data = json.dumps(existing_fd)
+            lead.updated_at = _now()
+            db.commit()
+            log_event(lead_id, "address_requested",
+                      "Asked for address (dashboard follow-up, no GHL tag)"
+                      + ("" if moved else f" — stage stayed {lead.sales_stage or 'blank'}"))
+            return {"status": "ok", "tagged": False, "tag": "", "sales_stage": lead.sales_stage}
+
         if not lead.ghl_contact_id:
             raise HTTPException(status_code=400, detail="This lead has no GHL contact, so there's nothing to tag.")
         addr_tag = "asking for address sterling" if lead.pipeline_version == "v2b" else "asking-for-address"

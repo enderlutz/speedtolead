@@ -36,6 +36,8 @@ try:
 except ImportError:  # pragma: no cover — Python <3.9 fallback
     ZoneInfo = None  # type: ignore
 
+from sqlalchemy import or_
+
 from database import get_db, Lead, SystemConfig, FollowUpSequence, FollowUpStep, FollowUpRun, FollowUpEvent, Estimate
 from services.ghl import send_via_provider, send_sms, add_contact_tag, update_opportunity_stage
 from services.notifications import OLGA_NEW_LEADS_ONLY
@@ -349,7 +351,13 @@ def _send_step(db, run: FollowUpRun, step: FollowUpStep, lead: Lead) -> tuple[bo
         if ghl_ok:
             ok = True
             err = ""
-            msg_id = ""  # send_sms doesn't return a message ID
+            # send_sms returns a bool; the id GHL gave is kept on the module
+            # so delivery-status webhooks can still be matched to this send.
+            try:
+                from services import ghl as _ghl_mod
+                msg_id = _ghl_mod.last_message_id() or ""
+            except Exception:
+                msg_id = ""
             used_method = "ghl_sms"
             # If we just fell back from MyCRMSim, pin the lead to sms so we
             # don't keep retrying the failed channel.
@@ -386,6 +394,11 @@ def _send_step(db, run: FollowUpRun, step: FollowUpStep, lead: Lead) -> tuple[bo
 
 def _advance_run(db, run: FollowUpRun) -> None:
     """Move a single run forward by one step (if due)."""
+    if (getattr(run, "family", "") or "").strip():
+        # Sequence A / B runs (sales sprint 2026-12-01) have their own
+        # day-offset scheduler, eligibility gate and idempotent sends.
+        _advance_family_run(db, run)
+        return
     if run.status != "active":
         return
 
@@ -603,6 +616,632 @@ def _advance_run(db, run: FollowUpRun) -> None:
         run.next_due_at = _now()
 
 
+# -----------------------------------------------------------------------
+# Sequence A / B runs (sales sprint 2026-12-01)
+# -----------------------------------------------------------------------
+# A run with run.family set ('A' info needed, 'B' estimate) works by day
+# offsets from run.anchor_at rather than delay-from-previous-step:
+#   - each step is due at anchor + day_offset days, snapped into its window
+#     (step window, else sequence window; Sundays 9-5);
+#   - a step processed more than 24 h after it was due, or due before a
+#     deferral ended, is logged 'skipped_missed' and never sent (no bursts);
+#   - a disabled/unapproved step, and every mail step, is 'blocked_unapproved';
+#   - every touch passes services.eligibility.can_send first;
+#   - every step decision is written to followup_events with idempotency_key
+#     "<run_id>:<position>" BEFORE any send, so a step can only ever be acted
+#     on once, even with two workers; the same key goes to GHL;
+#   - mode 'shadow' (or the followup_shadow switch) logs outcome 'shadow'
+#     with the rendered text and sends nothing;
+#   - at most one send per run per tick.
+# Legacy runs (family '') never reach this code.
+
+FAMILY_MISSED_AFTER = timedelta(hours=24)
+FAMILY_OPEN_STATUSES = ("active", "deferred")
+FAMILY_STOP_REASONS = ("paid", "won", "closed", "dnc", "dnd")
+SMS_OPT_OUT_FOOTER = "Reply STOP to opt out"
+EMAIL_OPT_OUT_FOOTER = "If you'd rather not get these emails, reply UNSUBSCRIBE and we will stop."
+_RESCHEDULED_PREFIX = "rescheduled:"
+
+# Run ids that already sent (or created a call task) in the current tick.
+_SENT_THIS_TICK: set[str] = set()
+
+
+def _is_family_run(run) -> bool:
+    return bool((getattr(run, "family", "") or "").strip())
+
+
+def _family_shadow(db, run) -> bool:
+    if (run.mode or "").strip().lower() == "shadow":
+        return True
+    try:
+        from services import sales_flags
+        return sales_flags.is_on(db, sales_flags.FOLLOWUP_SHADOW)
+    except Exception:  # noqa: BLE001 - unreadable switch = the safe side
+        return True
+
+
+def _step_kind(step: FollowUpStep) -> str:
+    k = (getattr(step, "kind", "") or "").strip().lower()
+    if k:
+        return k
+    return "email" if (step.channel or "").lower() == "email" else "sms"
+
+
+def _family_steps(db, seq_id: str) -> list[FollowUpStep]:
+    return (db.query(FollowUpStep)
+            .filter(FollowUpStep.sequence_id == seq_id)
+            .order_by(FollowUpStep.position.asc())
+            .all())
+
+
+def _family_window(step: FollowUpStep, seq: FollowUpSequence, local_dt: datetime) -> tuple[int, int, int, int]:
+    if step.window_start_hour is not None or step.window_end_hour is not None:
+        return _effective_window(step, seq)
+    if local_dt.weekday() == 6:  # Sunday
+        return (9, 0, 17, 0)
+    ws = int(seq.send_window_start_hour) if seq.send_window_start_hour is not None else 8
+    we = int(seq.send_window_end_hour) if seq.send_window_end_hour is not None else 20
+    return (ws, 0, we, 0)
+
+
+def _family_due(run: FollowUpRun, step: FollowUpStep, seq: FollowUpSequence) -> datetime:
+    """When this step is due: anchor + day_offset days, snapped forward into
+    the step's send window. UTC."""
+    tz = _seq_tz(seq)
+    anchor = _parse_iso(run.anchor_at) or _parse_iso(run.started_at) or _now_dt()
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    if step.day_offset is not None:
+        offset_days = float(step.day_offset)
+    else:
+        offset_days = float(step.delay_hours or 0) / 24.0
+    cand = (anchor + timedelta(days=offset_days)).astimezone(tz)
+    for _ in range(9):
+        ws_h, ws_m, we_h, we_m = _family_window(step, seq, cand)
+        start = cand.replace(hour=ws_h, minute=ws_m, second=0, microsecond=0)
+        end = cand.replace(hour=we_h, minute=we_m, second=0, microsecond=0)
+        if cand < start:
+            return start.astimezone(timezone.utc)
+        if cand < end:
+            return cand.astimezone(timezone.utc)
+        cand = (cand + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return cand.astimezone(timezone.utc)  # pragma: no cover
+
+
+def family_schedule(run: FollowUpRun, steps: list[FollowUpStep], seq: FollowUpSequence) -> list[dict]:
+    """The planned due time of every step on a run (used by tests, the
+    shadow simulation and the API)."""
+    return [{"position": s.position, "kind": _step_kind(s), "day_offset": s.day_offset,
+             "due_at": _family_due(run, s, seq).isoformat()} for s in steps]
+
+
+def _reschedule_target(run: FollowUpRun, position: int) -> Optional[datetime]:
+    pr = run.paused_reason or ""
+    if not pr.startswith(_RESCHEDULED_PREFIX):
+        return None
+    try:
+        _, pos_s, iso = pr.split(":", 2)
+        if int(pos_s) != int(position):
+            return None
+        return _parse_iso(iso)
+    except Exception:
+        return None
+
+
+def _family_event(db, run: FollowUpRun, event_type: str, payload: dict, outcome: str = "",
+                  key: Optional[str] = None) -> FollowUpEvent:
+    ev = FollowUpEvent(
+        id=str(uuid.uuid4()),
+        run_id=run.id,
+        event_type=event_type,
+        payload=json.dumps(payload),
+        actor="ai",
+        created_at=_now(),
+        idempotency_key=key,
+        outcome=outcome,
+    )
+    db.add(ev)
+    return ev
+
+
+def _claim_step(db, run: FollowUpRun, step: FollowUpStep, event_type: str, payload: dict,
+                outcome: str) -> Optional[FollowUpEvent]:
+    """Write the step's one-and-only decision row (idempotency_key
+    "<run_id>:<position>") and commit it. None = another tick/worker already
+    acted on this step; the session is rolled back and the caller stops."""
+    from sqlalchemy.exc import IntegrityError
+    key = f"{run.id}:{step.position}"
+    run_id = run.id
+    try:
+        db.commit()  # what this tick decided so far (earlier skipped steps)
+        ev = _family_event(db, run, event_type, payload, outcome=outcome, key=key)
+        db.commit()
+        return ev
+    except IntegrityError:
+        db.rollback()
+        logger.info(f"Follow-up: step {key} already handled elsewhere; skipping run {run_id}")
+        return None
+
+
+def _family_advance(run: FollowUpRun, step: FollowUpStep, positions: list[int]) -> None:
+    later = [p for p in positions if p > step.position]
+    run.current_step = later[0] if later else step.position + 1
+    if (run.paused_reason or "").startswith(_RESCHEDULED_PREFIX):
+        run.paused_reason = ""
+
+
+def _family_stop(db, run: FollowUpRun, reason: str) -> None:
+    run.status = "stopped"
+    run.paused_reason = reason
+    run.completed_at = _now()
+    run.next_due_at = ""
+    _family_event(db, run, "stopped", {"reason": reason})
+
+
+def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime) -> tuple[str, str]:
+    """(subject, body). Email steps keep their subject on a first line
+    "Subject: ..."; {{greeting}} renders services.greeting.greet()."""
+    estimate = None
+    try:
+        estimate = (db.query(Estimate).filter(Estimate.lead_id == lead.id)
+                    .order_by(Estimate.created_at.desc()).first())
+    except Exception:
+        estimate = None
+    vars_ = _build_vars(lead, estimate)
+    vars_["brand"] = "Sterling Fence Staining"
+    vars_["current_offer"] = current_offer(now)
+    try:
+        from services.greeting import greet
+        vars_["greeting"] = greet(lead, now)
+    except Exception:  # noqa: BLE001
+        vars_["greeting"] = "Hi"
+    text_ = render_template(_resolve_variant(step, lead), vars_)
+    text_ = "\n".join(re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in text_.splitlines()).strip()
+    subject = ""
+    lines = text_.splitlines()
+    if lines and lines[0].lower().startswith("subject:"):
+        subject = lines[0].split(":", 1)[1].strip()
+        text_ = "\n".join(lines[1:]).strip()
+    return subject, text_
+
+
+# The offer the A/B texts may mention through {{current_offer}}. It renders
+# empty after the last day (Central), so no step ever quotes a dead offer.
+CURRENT_OFFER_TEXT = "Through Christmas we include a free second coat when you book by Friday, December 25."
+CURRENT_OFFER_LAST_DAY = (2026, 12, 25)
+
+
+def current_offer(now: Optional[datetime] = None) -> str:
+    from datetime import date as _date
+    now = now or _now_dt()
+    tz = ZoneInfo("America/Chicago") if ZoneInfo else timezone.utc
+    if now.astimezone(tz).date() <= _date(*CURRENT_OFFER_LAST_DAY):
+        return CURRENT_OFFER_TEXT
+    return ""
+
+
+def _with_footer(kind: str, body: str) -> str:
+    if kind == "sms":
+        return f"{body}\n{SMS_OPT_OUT_FOOTER}"
+    if kind == "email":
+        return f"{body}\n\n{EMAIL_OPT_OUT_FOOTER}"
+    return body
+
+
+def _family_send(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, kind: str,
+                 subject: str, body: str, key: str) -> tuple[bool, str, str, str]:
+    """Send one sms/email touch with the step's idempotency key.
+    Returns (ok, message_id, method, error)."""
+    from services import ghl as _ghl
+    if kind == "email":
+        import html as _html
+        html_body = _html.escape(body).replace("\n", "<br>")
+        ok = _ghl.send_email(lead.ghl_contact_id or "", subject or "Your fence estimate", html_body,
+                             location_id=lead.ghl_location_id or None, idempotency_key=key)
+        err = "" if ok else "GHL email send failed"
+        return (bool(ok), "", "ghl_email", err)
+
+    provider_id = get_mycrmsim_provider_id(db)
+    lead_pinned_sms = (lead.delivery_method or "unknown").lower() == "sms"
+    ok, msg_id, err, method = False, "", "", ""
+    if provider_id and not lead_pinned_sms:
+        ok, msg_id, err = _ghl.send_via_provider(
+            contact_id=lead.ghl_contact_id or "", message=body,
+            conversation_provider_id=provider_id,
+            location_id=lead.ghl_location_id or None, idempotency_key=key)
+        method = "mycrmsim"
+    if not ok:
+        prior_err = err
+        sms_key = f"{key}:sms" if method == "mycrmsim" else key
+        if _ghl.send_sms(lead.ghl_contact_id or "", body, location_id=lead.ghl_location_id or None,
+                         idempotency_key=sms_key):
+            ok, err, method = True, "", "ghl_sms"
+            # Keep the provider's message id so delivery webhooks match.
+            msg_id = _ghl.last_message_id() or ""
+            if provider_id and not lead_pinned_sms:
+                lead.delivery_method = "sms"
+        else:
+            err = prior_err or "GHL SMS send failed"
+            method = method or "ghl_sms"
+    if ok and (lead.delivery_method or "unknown") == "unknown":
+        lead.delivery_method = method
+    return (ok, msg_id, method, err)
+
+
+def _advance_family_run(db, run: FollowUpRun) -> None:
+    if run.id in _SENT_THIS_TICK:
+        return
+    now = _now_dt()
+    if run.status == "deferred":
+        du = _parse_iso(run.deferred_until)
+        if du and du > now:
+            run.next_due_at = du.astimezone(timezone.utc).isoformat()
+            return
+        run.status = "active"
+        _family_event(db, run, "resumed", {"reason": "deferral_ended",
+                                           "deferred_until": run.deferred_until or ""})
+    if run.status != "active":
+        return
+
+    seq = db.query(FollowUpSequence).filter(FollowUpSequence.id == run.sequence_id).first()
+    if not seq or not seq.active:
+        run.status = "paused"
+        run.paused_reason = "sequence_inactive"
+        _family_event(db, run, "paused", {"reason": "sequence_inactive"})
+        return
+    lead = db.query(Lead).filter(Lead.id == run.lead_id).first()
+    if not lead:
+        _family_stop(db, run, "lead_not_found")
+        return
+
+    from services import eligibility
+    shadow = _family_shadow(db, run)
+    steps = _family_steps(db, seq.id)
+    by_pos = {s.position: s for s in steps}
+    positions = sorted(by_pos)
+    deferral_end = _parse_iso(run.deferred_until)
+    run_id = run.id
+
+    for _ in range(len(positions) + 2):
+        step = by_pos.get(run.current_step)
+        if step is None:
+            later = [p for p in positions if p > (run.current_step or 0)]
+            if later:
+                run.current_step = later[0]
+                continue
+            run.status = "completed"
+            run.completed_at = _now()
+            run.next_due_at = ""
+            _family_event(db, run, "completed", {"final_step": run.current_step})
+            return
+
+        due = _family_due(run, step, seq)
+        if due > now:
+            run.next_due_at = due.isoformat()
+            return
+
+        pos = step.position
+        kind = _step_kind(step)
+        base = {"step_position": pos, "kind": kind, "due_at": due.isoformat(),
+                "mode": "shadow" if shadow else "live"}
+
+        # 1. Missed: due before a deferral ended, or more than 24 h late.
+        ref = due
+        target = _reschedule_target(run, pos)
+        if target and target > ref:
+            ref = target
+        missed_reason = ""
+        if deferral_end and due < deferral_end:
+            missed_reason = "before_deferral_end"
+        elif now - ref > FAMILY_MISSED_AFTER:
+            missed_reason = "more_than_24h_late"
+        if missed_reason:
+            if _claim_step(db, run, step, "step_skipped", {**base, "reason": missed_reason},
+                           "skipped_missed") is None:
+                return
+            _family_advance(run, step, positions)
+            continue
+
+        # 2. Script gate: disabled, unapproved and mail steps never send.
+        enabled = True if step.enabled is None else bool(step.enabled)
+        if kind == "mail" or not enabled or not (step.approved_at or "").strip():
+            why = "mail_disabled" if kind == "mail" else ("disabled" if not enabled else "unapproved")
+            if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
+                           "blocked_unapproved") is None:
+                return
+            _family_advance(run, step, positions)
+            continue
+
+        # 3. Eligibility.
+        channel = {"sms": "sms", "email": "email", "call_task": "call"}.get(kind, "sms")
+        allowed, reason = eligibility.can_send(db, lead, channel, now=now, count_shadow=shadow)
+        if not allowed:
+            outcome = f"blocked_ineligible:{reason}"
+            if reason in ("quiet_hours", "daily_cap"):
+                if reason == "quiet_hours":
+                    slot = eligibility.next_open_slot(now)
+                else:
+                    _, day_end = eligibility.central_day_bounds(now)
+                    slot = eligibility.next_open_slot(_parse_iso(day_end))
+                slot_iso = slot.astimezone(timezone.utc).isoformat()
+                run.next_due_at = slot_iso
+                run.paused_reason = f"{_RESCHEDULED_PREFIX}{pos}:{slot_iso}"
+                _family_event(db, run, "rescheduled", {**base, "reason": reason, "to": slot_iso},
+                              outcome=outcome)
+                return
+            if reason == "deferred":
+                until = eligibility.deferred_until(db, lead, now) or (now + timedelta(hours=1)).isoformat()
+                run.next_due_at = until
+                _family_event(db, run, "rescheduled", {**base, "reason": reason, "to": until},
+                              outcome=outcome)
+                return
+            if _claim_step(db, run, step, "step_blocked", {**base, "reason": reason}, outcome) is None:
+                return
+            if reason in FAMILY_STOP_REASONS:
+                _family_stop(db, run, reason)
+                return
+            _family_advance(run, step, positions)  # e.g. no_email: skip this touch only
+            continue
+
+        if kind in ("sms", "email") and not lead.ghl_contact_id and not shadow:
+            if _claim_step(db, run, step, "step_blocked", {**base, "reason": "no_ghl_contact"},
+                           "blocked_ineligible:no_ghl_contact") is None:
+                return
+            _family_advance(run, step, positions)
+            continue
+
+        # 4. Act on the step (one touch per run per tick).
+        if kind == "call_task":
+            script = (step.message_template or "").strip()
+            if shadow:
+                if _claim_step(db, run, step, "call_task_shadow", {**base, "body": script}, "shadow") is None:
+                    return
+            else:
+                try:
+                    from services import sales_tasks
+                except ImportError:
+                    run.next_due_at = (now + timedelta(hours=1)).isoformat()
+                    _family_event(db, run, "rescheduled", {**base, "reason": "sales_tasks_unavailable"})
+                    return
+                ev = _claim_step(db, run, step, "call_task_created", {**base, "note": script}, "sending")
+                if ev is None:
+                    return
+                try:
+                    task = sales_tasks.create_task(
+                        db, lead.id, "followup_touch",
+                        assigned_to=sales_tasks.followup_specialist(db),
+                        due_at=due.isoformat(), run_id=run_id, step_index=pos, note=script)
+                    ev.outcome = "task_created"
+                    ev.payload = json.dumps({**base, "note": script,
+                                             "task_id": str(getattr(task, "id", "") or "")})
+                except Exception as e:  # noqa: BLE001
+                    ev.outcome = "failed"
+                    ev.payload = json.dumps({**base, "note": script, "error": str(e)[:240]})
+            _family_advance(run, step, positions)
+            _SENT_THIS_TICK.add(run_id)
+            return
+
+        subject, body = _family_render(db, lead, step, now)
+        body = _with_footer(kind, body)
+        if shadow:
+            if _claim_step(db, run, step, "step_shadow",
+                           {**base, "subject": subject, "body": body}, "shadow") is None:
+                return
+            _family_advance(run, step, positions)
+            run.last_sent_at = _now()
+            _SENT_THIS_TICK.add(run_id)
+            return
+
+        ev = _claim_step(db, run, step, "step_sent", {**base, "subject": subject, "body": body}, "sending")
+        if ev is None:
+            return
+        key = ev.idempotency_key
+        ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key)
+        ev.outcome = "sent" if ok else "failed"
+        ev.event_type = "step_sent" if ok else "step_failed"
+        ev.payload = json.dumps({**base, "subject": subject, "body": body, "method": method,
+                                 "ghl_message_id": msg_id, "error": err})
+        if ok:
+            run.last_sent_at = _now()
+        else:
+            # One failed touch doesn't end a year-long sequence; it's logged
+            # (lead.last_send_failure + the event) and the run moves on.
+            lead.last_send_failure = (err or "send failed")[:240]
+        _family_advance(run, step, positions)
+        _SENT_THIS_TICK.add(run_id)
+        return
+
+
+# -----------------------------------------------------------------------
+# Enrollment contract (sprint-contracts.md): enroll / stop_runs / defer /
+# on_inbound_message
+# -----------------------------------------------------------------------
+
+def _open_family_run(db, lead_id: str, family: str) -> Optional[FollowUpRun]:
+    return (db.query(FollowUpRun)
+            .filter(FollowUpRun.lead_id == lead_id, FollowUpRun.family == family,
+                    FollowUpRun.status.in_(FAMILY_OPEN_STATUSES))
+            .first())
+
+
+def family_sequence(db, family: str) -> Optional[FollowUpSequence]:
+    """The active sequence for a family (newest version wins)."""
+    return (db.query(FollowUpSequence)
+            .filter(FollowUpSequence.family == family, FollowUpSequence.active.is_(True))
+            .order_by(FollowUpSequence.version.desc(), FollowUpSequence.created_at.desc())
+            .first())
+
+
+def enroll(db, lead, family: str, *, classification: int, anchor_at: str,
+           cohort: str = "new", mode: Optional[str] = None) -> Optional[FollowUpRun]:
+    """Start Sequence A or B for a lead, clock anchored at `anchor_at`
+    (A: lead created, B: estimate delivered). One open run per
+    (lead, family): a second call returns the existing run. Classes 2 and
+    3 get the same sequence. Steps already past are skipped_missed by the
+    engine, never sent in a burst. Returns None when it can't enroll."""
+    from sqlalchemy.exc import IntegrityError
+    family = (family or "").strip().upper()
+    if family not in ("A", "B") or lead is None:
+        return None
+    existing = _open_family_run(db, lead.id, family)
+    if existing:
+        return existing
+    if getattr(lead, "do_not_contact", False):
+        return None
+    if (getattr(lead, "sales_stage", "") or "").lower() in ("won", "closed"):
+        return None
+    seq = family_sequence(db, family)
+    if not seq:
+        logger.warning(f"enroll: no active sequence for family {family}")
+        return None
+    if mode is None:
+        from services import sales_flags
+        mode = "shadow" if sales_flags.is_on(db, sales_flags.FOLLOWUP_SHADOW) else "live"
+    anchor = _parse_iso(anchor_at) or _now_dt()
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    steps = _family_steps(db, seq.id)
+    run = FollowUpRun(
+        id=str(uuid.uuid4()), lead_id=lead.id, sequence_id=seq.id,
+        current_step=steps[0].position if steps else 0, status="active",
+        paused_reason="", next_due_at="", last_sent_at="", started_at=_now(),
+        started_by=f"enroll:{family}:{cohort}", test_mode=False,
+        family=family, anchor_at=anchor.astimezone(timezone.utc).isoformat(),
+        classification=int(classification) if classification is not None else None,
+        deferred_until="", deferral_reason="", cohort=cohort or "new", mode=mode,
+    )
+    run.next_due_at = _family_due(run, steps[0], seq).isoformat() if steps else _now()
+    try:
+        db.add(run)
+        db.flush()
+        _family_event(db, run, "started", {"sequence_id": seq.id, "version": seq.version or 1,
+                                           "family": family, "classification": classification,
+                                           "cohort": run.cohort, "mode": mode,
+                                           "anchor_at": run.anchor_at})
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return _open_family_run(db, lead.id, family)
+    return run
+
+
+def stop_runs(db, lead, reason: str, *, families=("A", "B")) -> int:
+    """End the lead's open A/B runs. reasons: won, closed, opted_out, moved_to_B."""
+    if lead is None:
+        return 0
+    runs = (db.query(FollowUpRun)
+            .filter(FollowUpRun.lead_id == lead.id,
+                    FollowUpRun.family.in_(tuple(families)),
+                    FollowUpRun.status.in_(FAMILY_OPEN_STATUSES))
+            .all())
+    for r in runs:
+        _family_stop(db, r, reason)
+    db.commit()
+    return len(runs)
+
+
+def defer(db, lead, until_iso: str, reason: str) -> int:
+    """Hold the lead's open A/B runs until `until_iso` (customer asked
+    "after Jan 5"). Steps due before then are skipped_missed, not sent late."""
+    if lead is None:
+        return 0
+    until = _parse_iso(until_iso)
+    if until is None:
+        raise ValueError(f"defer: bad date {until_iso!r}")
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=timezone.utc)
+    until_s = until.astimezone(timezone.utc).isoformat()
+    runs = (db.query(FollowUpRun)
+            .filter(FollowUpRun.lead_id == lead.id, FollowUpRun.family != "",
+                    FollowUpRun.status.in_(FAMILY_OPEN_STATUSES))
+            .all())
+    for r in runs:
+        r.status = "deferred"
+        r.deferred_until = until_s
+        r.deferral_reason = (reason or "")[:240]
+        r.next_due_at = until_s
+        _family_event(db, r, "deferred", {"until": until_s, "reason": reason or ""})
+    db.commit()
+    return len(runs)
+
+
+_BUY_INTENT = re.compile(
+    r"\b(book|booking|schedule|scheduled|deposit|price|pricing|discount|ready|"
+    r"let'?s do it|go ahead|sign me up|when can you|available|date|start)\b",
+    re.IGNORECASE,
+)
+
+
+def on_inbound_message(db, lead, body: str, *, message_id: str = "") -> dict:
+    """Every inbound customer message (webhook, poller, fast_sync).
+
+    A STOP-list reply marks do_not_contact and stops the A/B runs. Any
+    other reply NEVER pauses or ends a sequence: it becomes a task, for a
+    closer on buy-intent words, else for the follow-up specialist."""
+    if lead is None:
+        return {"action": "none"}
+    from services.followup_ai import is_stop_keyword, _keyword_opt_out
+    text_ = (body or "").strip()
+    dashboard_owned = (getattr(lead, "sales_owner", "") or "").strip().lower() == "dashboard"
+    if is_stop_keyword(text_):
+        lead.do_not_contact = True
+        lead.updated_at = _now()
+        stopped = stop_runs(db, lead, "opted_out")
+        for r in (db.query(FollowUpRun).filter(FollowUpRun.lead_id == lead.id,
+                                               FollowUpRun.family == "",
+                                               FollowUpRun.status == "active").all()):
+            r.status = "paused"
+            r.paused_reason = "opt_out_detected"
+            _log_event(db, r.id, "paused", {"reason": "opt_out_detected", "trigger_message": text_[:200]})
+        db.commit()
+        logger.info(f"on_inbound_message: STOP from lead {lead.id}; {stopped} run(s) stopped")
+        return {"action": "opted_out", "runs_stopped": stopped}
+
+    if not dashboard_owned:
+        # GHL still owns this lead's follow-up: only the STOP opt-out above
+        # applies here; GHL's own reply handling stays in charge.
+        return {"action": "none", "reason": "ghl_owned"}
+
+    for r in (db.query(FollowUpRun).filter(FollowUpRun.lead_id == lead.id, FollowUpRun.family != "",
+                                           FollowUpRun.status.in_(FAMILY_OPEN_STATUSES)).all()):
+        _family_event(db, r, "customer_replied", {"message_id": message_id, "body": text_[:200]})
+    db.commit()
+
+    from services import sales_tasks  # BE1
+    if _BUY_INTENT.search(text_):
+        task = sales_tasks.route_to_closer(db, lead, reason="buy_intent")
+        return {"action": "closer_handback", "task_id": str(getattr(task, "id", "") or "")}
+    note = f"Customer replied: {text_[:240]}"
+    if _keyword_opt_out(text_):
+        note = "Possible opt-out, read it before calling. " + note
+    task = sales_tasks.create_task(db, lead.id, "followup_touch",
+                                   assigned_to=sales_tasks.followup_specialist(db), note=note)
+    return {"action": "followup_touch", "task_id": str(getattr(task, "id", "") or "")}
+
+
+def _tick_shadow_family_runs(db, limit: int = 200) -> int:
+    """Master switch off: advance only A/B runs that are in shadow mode."""
+    from services import sales_flags
+    now_iso = _now()
+    q = (db.query(FollowUpRun)
+         .filter(FollowUpRun.family != "",
+                 FollowUpRun.status.in_(("active", "deferred")),
+                 FollowUpRun.next_due_at != "",
+                 FollowUpRun.next_due_at <= now_iso))
+    if not sales_flags.is_on(db, sales_flags.FOLLOWUP_SHADOW):
+        q = q.filter(FollowUpRun.mode == "shadow")
+    done = 0
+    for run in q.order_by(FollowUpRun.next_due_at.asc()).limit(limit).all():
+        try:
+            _advance_family_run(db, run)
+            db.commit()
+            done += 1
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.error(f"Follow-up shadow: failed advancing run {getattr(run, 'id', '?')}: {e}")
+    return done
+
+
 def tick() -> dict:
     """Single pass through due runs. Called by the background loop.
 
@@ -621,6 +1260,7 @@ def tick() -> dict:
     sticky session."""
     summary = {"processed": 0, "sent": 0, "failed": 0, "skipped_master_off": 0,
                "due": 0, "total_active": 0}
+    _SENT_THIS_TICK.clear()
     db = get_db()
     try:
         master_on = is_master_on(db)
@@ -629,6 +1269,9 @@ def tick() -> dict:
             total_active = db.query(FollowUpRun).filter(FollowUpRun.status == "active").count()
             summary["skipped_master_off"] = 1
             summary["total_active"] = total_active
+            # Shadow A/B runs send nothing, so they keep logging what they
+            # would send even with the master switch off.
+            summary["shadow_processed"] = _tick_shadow_family_runs(db)
             logger.info(f"Follow-up tick: master_on=False, {total_active} active runs sitting idle")
             return summary
 
@@ -639,7 +1282,8 @@ def tick() -> dict:
         runs = (
             db.query(FollowUpRun)
             .filter(
-                FollowUpRun.status == "active",
+                # 'deferred' only ever appears on A/B runs (sprint 2026-12-01).
+                FollowUpRun.status.in_(("active", "deferred")),
                 FollowUpRun.next_due_at != "",
                 FollowUpRun.next_due_at <= now_iso,
             )
@@ -759,6 +1403,26 @@ def on_opt_out_detected(lead_id: str, body: str, reason: str = "") -> None:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         if not lead:
             return
+        # Sales sprint 2026-12-01: an AI guess never stops a Sequence A/B
+        # lead. Only the fixed STOP list does (on_inbound_message); a guess
+        # on such a lead is flagged for a person and changes nothing.
+        from services.followup_ai import is_stop_keyword
+        has_family = db.query(FollowUpRun.id).filter(
+            FollowUpRun.lead_id == lead_id, FollowUpRun.family != "",
+            FollowUpRun.status.in_(FAMILY_OPEN_STATUSES)).first() is not None
+        if has_family and not is_stop_keyword(body):
+            publish_thought(
+                source="followup", source_ref_id=lead_id, severity="medium", category="Compliance",
+                title=f"Possible opt-out from {lead.contact_name or 'lead'} (not acted on)",
+                summary=f"Customer message: \"{body[:200]}\"\nAI: {reason or 'classification'}. "
+                        "Not a STOP keyword, so the sequence keeps running. Read it and mark do-not-contact if they meant it.",
+                proposed_action_text="Open the lead and read the reply",
+                proposed_action_payload={"kind": "open_lead", "lead_id": lead_id},
+                confidence_pct=50, supersede_kind="opt_out_flag",
+            )
+            return
+        if has_family:
+            stop_runs(db, lead, "opted_out")
         lead.do_not_contact = True
         lead.updated_at = _now()
         paused: list[str] = []
@@ -813,11 +1477,21 @@ def on_delivery_status(ghl_message_id: str, status: str, error: str = "") -> Non
 
     db = get_db()
     try:
-        # Find the FollowUpEvent that owns this message.
-        events = db.query(FollowUpEvent).filter(
+        # Find the FollowUpEvent that owns this message: by idempotency key
+        # or provider message id first (sprint 2026-12-01), then the old scan.
+        match = None
+        direct = db.query(FollowUpEvent).filter(
+            or_(FollowUpEvent.idempotency_key == ghl_message_id,
+                FollowUpEvent.payload.like(f'%"ghl_message_id": "{ghl_message_id}"%')),
+        ).order_by(FollowUpEvent.created_at.desc()).first()
+        if direct is not None:
+            try:
+                match = (direct, json.loads(direct.payload or "{}"))
+            except Exception:
+                match = None
+        events = [] if match else db.query(FollowUpEvent).filter(
             FollowUpEvent.event_type == "step_sent",
         ).order_by(FollowUpEvent.created_at.desc()).limit(200).all()
-        match = None
         for ev in events:
             try:
                 p = json.loads(ev.payload or "{}")
@@ -842,6 +1516,7 @@ def on_delivery_status(ghl_message_id: str, status: str, error: str = "") -> Non
             "ghl_message_id": ghl_message_id,
             "failure_reason": error,
             "method": payload.get("method"),
+            "idempotency_key": getattr(ev, "idempotency_key", None) or "",
         })
         lead.last_send_failure = f"Async delivery failure on {payload.get('method')}: {error[:120]}"
         db.commit()
@@ -1066,9 +1741,15 @@ def on_lead_created(lead_id: str, brand: str = "") -> int:
             .filter(FollowUpSequence.active.is_(True))
             .all()
         )
+        # Sales sprint 2026-12-01: a dashboard-owned lead is followed up by
+        # Sequence A/B (enroll()), never by the legacy P0/P01-style
+        # lead_created sequences.
+        dashboard_owned = (getattr(lead, "sales_owner", "") or "").strip().lower() == "dashboard"
         for seq in sequences:
             te = (seq.trigger_event or "").strip().lower()
             if not te.startswith("lead_created"):
+                continue
+            if dashboard_owned and not (seq.family or "").strip():
                 continue
             # Accept "lead_created" (brand-agnostic) and "lead_created:<brand>".
             if te == "lead_created" or te == f"lead_created:{brand_key}":
@@ -1096,9 +1777,12 @@ def on_customer_reply(lead_id: str) -> None:
     upstream, before this is called)."""
     db = get_db()
     try:
+        # Sequence A / B runs (family set) never pause on a reply (sales
+        # sprint 2026-12-01); see on_inbound_message. Legacy runs still do.
         runs = db.query(FollowUpRun).filter(
             FollowUpRun.lead_id == lead_id,
             FollowUpRun.status == "active",
+            or_(FollowUpRun.family == "", FollowUpRun.family.is_(None)),
         ).all()
         if not runs:
             return

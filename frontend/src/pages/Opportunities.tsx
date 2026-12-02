@@ -10,21 +10,26 @@
 // still works. The boards themselves are untouched: same cards, drag, search,
 // Queue and Lead Map.
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Columns3, KanbanSquare, Rows3 } from "lucide-react";
+import { Columns3, KanbanSquare, Rows3, Trophy } from "lucide-react";
 import LeadsV2 from "@/pages/LeadsV2";
 import LeadsB from "@/pages/LeadsB";
+import SalesBoard from "@/pages/SalesBoard";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
 
-type Tab = "both" | "a" | "b";
+// Sales board (sprint 2026-12-01): the dashboard's own 5 stages, a third
+// tab; /sales-board opens the hub on it. The GHL boards stay as they were.
+type Tab = "both" | "a" | "b" | "sales";
 const TABS: HubTab<Tab>[] = [
   { key: "both", label: "Both boards", icon: Rows3, hint: "Pipeline A on top, pipeline B under it" },
   { key: "a", label: "Fence pipeline (A)", icon: KanbanSquare, hint: "FENCE STAINING NEW AUTOMATION FLOW — where new leads land" },
   { key: "b", label: "Sterling pipeline (B)", icon: Columns3, hint: "The STERLING pipeline — the older board" },
+  { key: "sales", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate sent · Won · Closed" },
 ];
 const NOTE: Record<Tab, string> = {
   both: "Two pipelines in the one Sterling GHL account · A is where new leads land, B is the older STERLING pipeline",
   a: "The FENCE STAINING NEW AUTOMATION FLOW pipeline · new leads land here · drag a card to move its stage in GHL",
   b: "The STERLING pipeline, the older board · drag a card to move its stage in GHL",
+  sales: "The dashboard's own five stages · Won = $250 or full payment received · tap a card to open the lead",
 };
 
 /** `forced`: /leads and /leads-b open the hub on that board. */
@@ -52,6 +57,7 @@ export default function Opportunities({ forced }: { forced?: Tab } = {}) {
       ) : null}
       {tab === "a" ? <LeadsV2 embedded /> : null}
       {tab === "b" ? <LeadsB embedded /> : null}
+      {tab === "sales" ? <SalesBoard /> : null}
     </div>
   );
 }

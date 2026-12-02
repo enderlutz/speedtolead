@@ -330,8 +330,28 @@ def update_callbacks(db, lead_ids=None, hours: int = 36) -> int:
                               else f"asked for a call at {when}{day}")
         lead.callback_alerted_at = ""
         lead.callback_owner = caller_of(db, rid, text)
+        _promised_task(db, lead)
         n += 1
     return n
+
+
+def _promised_task(db, lead) -> None:
+    """Closer routing (sprint 2026-12-01): a call-back a closer promised is a
+    promised_callback task for that closer. Off with the switch."""
+    try:
+        from services import on_call as oc
+        if not lead.callback_owner or not oc.routing_on(db):
+            return
+        from database import User
+        u = db.query(User).filter(User.username == lead.callback_owner).first()
+        if u is None or u.disabled or not oc._is_closer(u):
+            return
+        from services.sales_tasks import create_task
+        t = create_task(db, lead.id, "promised_callback", assigned_to=u.username, due_at=lead.callback_at,
+                        note=lead.callback_note or "")
+        t.assigned_to, t.due_at, t.note = u.username, lead.callback_at, lead.callback_note or ""
+    except Exception as e:  # noqa: BLE001 - never breaks the minute loop
+        logger.warning("fast sync: promised_callback task failed for %s: %s", lead.id, e)
 
 
 CALLBACKS_TO_VAS_KEY = "callbacks_to_vas"
@@ -352,9 +372,19 @@ def alert_due_callbacks(db) -> int:
                                  Lead.callback_at >= (now - timedelta(hours=2)).isoformat(),
                                  Lead.callback_alerted_at == "").all()
     to_vas = SystemConfig.get(db, CALLBACKS_TO_VAS_KEY, "0") == "1"
+    routing = oc.routing_on(db) if rows else False
     for lead in rows:
         text = f"📞 CALL NOW ❗❗❗ {lead.contact_name or 'A customer'} {lead.callback_note}."
         people = []
+        if routing and lead.callback_owner:
+            # Closer routing (sprint 2026-12-01): a call-back a closer
+            # promised goes to that closer, Alan or Amy alike.
+            from database import User
+            owner = db.query(User).filter(User.username == lead.callback_owner).first()
+            if owner is not None and not owner.disabled and oc._is_closer(owner):
+                oc.closer_message(db, owner, text)
+                lead.callback_alerted_at = now.isoformat()
+                continue
         if to_vas:
             from database import User
             owner = db.query(User).filter(User.username == lead.callback_owner).first() if lead.callback_owner else None

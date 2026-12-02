@@ -766,6 +766,20 @@ async def _followup_backfill_loop():
         await asyncio.sleep(28 * 24 * 3600)  # 4 weeks
 
 
+async def _sales_b_enroll_loop():
+    """Background task (sprint 2026-12-01, BE3): dashboard-owned leads whose
+    estimate day 0 is over get enrolled in Sequence B. Every 15 minutes;
+    does nothing for GHL-owned leads (dashboard_owns_new_leads off)."""
+    await asyncio.sleep(240)
+    while True:
+        try:
+            from services.sales_stage import enroll_due_b_tick
+            await asyncio.to_thread(enroll_due_b_tick)
+        except Exception as e:
+            logger.warning(f"enroll_due_b loop: {e}")
+        await asyncio.sleep(900)
+
+
 async def _followup_learning_loop():
     """Background task: weekly pattern analysis. Cheap because it only
     runs once every 24h and writes thoughts only when anomalies clearly
@@ -930,6 +944,7 @@ async def lifespan(app: FastAPI):
     pm_task = asyncio.create_task(_pm_loop())
     followup_learning = asyncio.create_task(_followup_learning_loop())
     followup_backfill = asyncio.create_task(_followup_backfill_loop())
+    sales_b_enroll = asyncio.create_task(_sales_b_enroll_loop())  # noqa: F841 — runs for the app's life
     map_geocoder = asyncio.create_task(_map_geocode_loop())
     video_reminders = asyncio.create_task(_video_capture_reminder_loop())
     stuck_payments = asyncio.create_task(_stuck_payment_loop())
@@ -1149,3 +1164,9 @@ async def sse_events():
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
+
+
+from api import sales_tasks as _sales_tasks  # noqa: E402  (closers, claims, sales tasks; sprint 2026-12-01 WS-BE1)
+app.include_router(_sales_tasks.router, prefix="/api")
+from api import sales_board as _sales_board  # noqa: E402  (5-column sales board; sprint 2026-12-01 WS-BE3)
+app.include_router(_sales_board.router, prefix="/api")

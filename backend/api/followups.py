@@ -91,12 +91,28 @@ def update_config(body: ConfigUpdate, user: dict = Depends(require_admin)):
 # -----------------------------------------------------------------------
 
 @router.get("/followups/sequences")
-def list_sequences(user: dict = Depends(require_admin)):
+def list_sequences(family: Optional[str] = None, user: dict = Depends(require_admin)):
+    """All sequences. ?family=A|B (sales sprint 2026-12-01) returns only that
+    family's sequences, each with its steps (day_offset, kind, text,
+    enabled, approved_at) for the approve screen."""
     del user
     db = get_db()
     try:
-        seqs = db.query(FollowUpSequence).order_by(FollowUpSequence.created_at.desc()).all()
-        return {"sequences": [s.to_dict() for s in seqs]}
+        q = db.query(FollowUpSequence)
+        fam = (family or "").strip().upper()
+        if fam:
+            q = q.filter(FollowUpSequence.family == fam)
+        seqs = q.order_by(FollowUpSequence.created_at.desc()).all()
+        if not fam:
+            return {"sequences": [s.to_dict() for s in seqs]}
+        out = []
+        for s in seqs:
+            d = s.to_dict()
+            steps = (db.query(FollowUpStep).filter(FollowUpStep.sequence_id == s.id)
+                     .order_by(FollowUpStep.position).all())
+            d["steps"] = [{**st.to_dict(), "text": st.message_template or ""} for st in steps]
+            out.append(d)
+        return {"sequences": out}
     finally:
         db.close()
 
@@ -1185,3 +1201,153 @@ def board_overlap(refresh: bool = False, user: dict = Depends(require_staff)):
     }
     _overlap_cache.update(at=_t.time(), data=data)
     return data
+
+
+# -----------------------------------------------------------------------
+# Sales sprint 2026-12-01: Sequence A/B approval, shadow report, switches
+# -----------------------------------------------------------------------
+
+@router.post("/followups/steps/{step_id}/approve")
+def approve_step(step_id: str, user: dict = Depends(require_admin)):
+    """Alan approves a draft step: it may now send (subject to eligibility,
+    shadow mode and the master switch)."""
+    db = get_db()
+    try:
+        step = db.query(FollowUpStep).filter(FollowUpStep.id == step_id).first()
+        if not step:
+            raise HTTPException(status_code=404, detail="Step not found")
+        if (step.kind or "").lower() == "mail":
+            raise HTTPException(status_code=400, detail="Mail steps are off at launch and can't be approved yet.")
+        step.approved_at = _now()
+        step.approved_by = user.get("sub", "")
+        step.enabled = True
+        step.updated_at = _now()
+        db.commit()
+        return {"step": step.to_dict()}
+    finally:
+        db.close()
+
+
+@router.post("/followups/steps/{step_id}/disable")
+def disable_step(step_id: str, user: dict = Depends(require_admin)):
+    """Turn a step off. Runs that reach it log blocked_unapproved and move on."""
+    del user
+    db = get_db()
+    try:
+        step = db.query(FollowUpStep).filter(FollowUpStep.id == step_id).first()
+        if not step:
+            raise HTTPException(status_code=404, detail="Step not found")
+        step.enabled = False
+        step.updated_at = _now()
+        db.commit()
+        return {"step": step.to_dict()}
+    finally:
+        db.close()
+
+
+_REPORT_OUTCOMES = ("shadow", "skipped_missed", "blocked_unapproved", "sent", "failed", "task_created")
+
+
+@router.get("/followups/shadow-report")
+def shadow_report(days: int = 30, user: dict = Depends(require_admin)):
+    """What the A/B engine did or would have done over the last N days:
+    every step decision grouped per Central day, lead and step."""
+    del user
+    from datetime import timedelta
+    from services.eligibility import CENTRAL
+    days = max(1, min(int(days or 30), 400))
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    db = get_db()
+    try:
+        rows = (db.query(FollowUpEvent, FollowUpRun)
+                .join(FollowUpRun, FollowUpRun.id == FollowUpEvent.run_id)
+                .filter(FollowUpRun.family != "", FollowUpEvent.created_at >= since,
+                        FollowUpEvent.outcome != "")
+                .order_by(FollowUpEvent.created_at.asc())
+                .all())
+        lead_ids = {r.lead_id for _, r in rows}
+        names = {}
+        if lead_ids:
+            for lid, nm in db.query(Lead.id, Lead.contact_name).filter(Lead.id.in_(lead_ids)).all():
+                names[lid] = nm or ""
+        totals: dict[str, int] = {}
+        by_day: dict[str, dict[str, int]] = {}
+        items = []
+        for ev, run in rows:
+            outcome = ev.outcome or ""
+            if not (outcome in _REPORT_OUTCOMES or outcome.startswith("blocked_ineligible")):
+                continue
+            try:
+                p = json.loads(ev.payload or "{}")
+            except Exception:
+                p = {}
+            try:
+                day = datetime.fromisoformat(ev.created_at.replace("Z", "+00:00")).astimezone(CENTRAL).date().isoformat()
+            except Exception:
+                day = (ev.created_at or "")[:10]
+            totals[outcome] = totals.get(outcome, 0) + 1
+            by_day.setdefault(day, {})
+            by_day[day][outcome] = by_day[day].get(outcome, 0) + 1
+            items.append({
+                "day": day, "at": ev.created_at, "lead_id": run.lead_id,
+                "lead_name": names.get(run.lead_id, ""), "run_id": run.id, "family": run.family,
+                "classification": run.classification, "cohort": run.cohort or "", "mode": run.mode or "",
+                "step_position": p.get("step_position"), "kind": p.get("kind", ""),
+                "outcome": outcome, "reason": p.get("reason", ""),
+                "subject": p.get("subject", ""), "body": p.get("body", "") or p.get("note", ""),
+            })
+        # Duplicate guard for the go/no-go review: two sends to one lead in one day.
+        per_lead_day: dict[tuple, int] = {}
+        for it in items:
+            if it["outcome"] in ("shadow", "sent") and it["kind"] in ("sms", "email"):
+                k = (it["lead_id"], it["day"])
+                per_lead_day[k] = per_lead_day.get(k, 0) + 1
+        doubles = [{"lead_id": k[0], "day": k[1], "count": v} for k, v in per_lead_day.items() if v > 1]
+        return {"days": days, "totals": totals,
+                "by_day": [{"day": d, **c} for d, c in sorted(by_day.items())],
+                "items": items, "same_day_doubles": doubles}
+    finally:
+        db.close()
+
+
+@router.get("/sales-flags")
+def get_sales_flags(user: dict = Depends(require_admin)):
+    del user
+    from services import sales_flags
+    db = get_db()
+    try:
+        return {"flags": sales_flags.all_flags(db)}
+    finally:
+        db.close()
+
+
+class SalesFlagBody(BaseModel):
+    key: str
+    on: bool
+
+
+@router.post("/sales-flags")
+def set_sales_flag(body: SalesFlagBody, user: dict = Depends(require_admin)):
+    """Flip one sales switch. Only the known keys (services/sales_flags.py)."""
+    from services import sales_flags
+    if body.key not in sales_flags._DEFAULTS:
+        raise HTTPException(status_code=400, detail=f"Unknown switch {body.key!r}")
+    db = get_db()
+    try:
+        SystemConfig.set(db, body.key, "true" if body.on else "false")
+        logger.info(f"sales flag {body.key} -> {body.on} by {user.get('sub', '')}")
+        return {"flags": sales_flags.all_flags(db)}
+    finally:
+        db.close()
+
+
+@router.post("/followups/seed-sterling")
+def seed_sterling(user: dict = Depends(require_admin)):
+    """Create the draft Sequence A and B (idempotent; never touches existing ones)."""
+    del user
+    from services.sequence_seed import seed_sterling_sequences
+    db = get_db()
+    try:
+        return {"seeded": seed_sterling_sequences(db)}
+    finally:
+        db.close()

@@ -166,6 +166,10 @@ def alarm_people(db, skip=()) -> list:
     team = _team(db, skip=skip)
     if SystemConfig.get(db, VA_ALARMS_KEY, "0") == "1":
         return team
+    if routing_on(db):
+        # Both closers are equal (sprint 2026-12-01): a VA who is a closer
+        # hears the alarms too. The follow-up specialist never does.
+        return [u for u in team if (u.role or "") != "va" or _is_closer(u)]
     return [u for u in team if (u.role or "") != "va"]
 
 
@@ -173,7 +177,8 @@ def message_person(db, user, text: str, force: bool = False) -> bool:
     """WhatsApp or text one team member. `force` skips the alert mutes, for a
     message Alan turned on for that person on purpose (Stella's call reviews)."""
     from services import ghl
-    if not force and (user.username or "").lower() in NEW_LEAD_ONLY_USERS:
+    if (not force and (user.username or "").lower() in NEW_LEAD_ONLY_USERS
+            and not (_is_closer(user) and routing_on(db))):
         return True  # handled: she gets the plain new-lead message instead
     if not force and alerts_off(db, user):
         logger.info("on call: %s gets no automated messages right now (alerts_off_users)", user.username)
@@ -232,6 +237,189 @@ def _alan(text: str) -> None:
         alert_alan(text)
     except Exception as e:  # noqa: BLE001
         logger.warning("on call: alert to Alan failed: %s", e)
+
+
+# ── Closer routing (sprint 2026-12-01, WS-BE1) ──────────────────────────
+# Everything below is reached only when sales_flags closer_routing_on is on.
+# Alan and Amy are EQUAL closers: closer alerts go to both, a new lead goes to
+# whoever is Available (fewest open tasks first), and a lead nobody claimed or
+# called in 3 minutes is offered to the other closer. Never the follow-up
+# specialist.
+
+REOFFER_AFTER = timedelta(minutes=3)
+REOFFER_MARK = "[re-offered]"
+OWNER_USERNAME = "alanbonner"
+
+
+# How a closer is named to the team: Olga texts and calls as Amy.
+CLOSER_NAMES = {"olga": "Amy", "alanbonner": "Alan"}
+
+
+def closer_name(username: str, display: str = "") -> str:
+    return CLOSER_NAMES.get((username or "").lower()) or display or username or ""
+
+
+def routing_on(db) -> bool:
+    try:
+        from services.sales_flags import CLOSER_ROUTING, is_on
+        return is_on(db, CLOSER_ROUTING)
+    except Exception:  # noqa: BLE001 - a broken read means off
+        return False
+
+
+def _is_closer(user) -> bool:
+    return bool(getattr(user, "closer", False)) and not bool(getattr(user, "followup_specialist", False))
+
+
+def _is_owner(user) -> bool:
+    owner = (get_settings().owner_ghl_contact_id or "").strip()
+    return ((user.username or "").lower() == OWNER_USERNAME
+            or bool(owner and (user.ghl_contact_id or "") == owner))
+
+
+def closer_message(db, user, text: str) -> bool:
+    """One closer alert: Alan through his own SMS line, anyone else through
+    WhatsApp/SMS without the new-lead-only mute (alerts_off still wins)."""
+    if _is_owner(user):
+        _alan(text)
+        return True
+    if alerts_off(db, user):
+        return True
+    return message_person(db, user, text, force=True)
+
+
+def alert_closers(db, text: str, *, only: tuple[str, ...] | None = None, skip: tuple[str, ...] = ()) -> int:
+    """Send one closer alert to every closer (or just `only`), minus `skip`.
+    No closers flagged yet = Alan, as today. Returns how many got it."""
+    from services.sales_tasks import closers
+    people = [u for u in closers(db) if (only is None or u.username in only) and u.username not in skip]
+    if not people and only is None:
+        _alan(text)
+        return 1
+    for u in people:
+        try:
+            closer_message(db, u, text)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("on call: closer alert to %s failed: %s", u.username, e)
+    return len(people)
+
+
+def _assign_ghl(lead, user) -> None:
+    if user.ghl_user_id and lead.ghl_contact_id:
+        try:
+            from services import ghl
+            ghl.assign_contact(lead.ghl_contact_id, user.ghl_user_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("on call: GHL assignment failed for %s: %s", lead.id, e)
+
+
+def _route_new_lead(db, lead, when: datetime) -> str:
+    """Closer routing for one new lead in hours. Returns who got it, or ""
+    when it was offered to both. Creates/refreshes the lead's new_lead task.
+    The caller commits."""
+    from services import sales_tasks as st
+    lead.claimed_by, lead.claimed_at = "", ""
+    if st.availability_in_use(db):
+        who = st.pick_closer(db)
+    else:
+        people = on_call_now(db, when)          # nobody uses availability yet: the schedule
+        who = people[0] if people else None
+    task = st.create_task(db, lead.id, "new_lead", assigned_to=who.username if who else "",
+                          due_at=_iso(when + LATE_AFTER))
+    task.assigned_to = who.username if who else ""
+    task.note = (task.note or "").replace(REOFFER_MARK, "").strip()
+    link = f"{get_settings().frontend_url}/leads/{lead.id}"
+    if who is not None:
+        lead.oncall_to, lead.oncall_at = who.username, _iso(when)
+        _assign_ghl(lead, who)
+        closer_message(db, who, "NEW LEAD for you. Call within 5 minutes.\n" + lead_card(lead))
+        others = tuple(u.username for u in st.closers(db) if u.username != who.username)
+        if others:
+            alert_closers(db, f"New lead: {lead.contact_name or 'a customer'}. It's "
+                              f"{closer_name(who.username, who.display_name)}'s. If nobody calls in 3 minutes it comes to you.\n{link}",
+                          only=others)
+        return who.username
+    lead.oncall_to, lead.oncall_at = "", _iso(when)
+    alert_closers(db, "NEW LEAD, nobody is Available. First to tap Claim gets it. Call within 5 minutes.\n"
+                      + lead_card(lead))
+    return ""
+
+
+def _morning_routed(db, waiting: list, when: datetime) -> int:
+    """8 AM with closer routing: each overnight lead goes to an Available
+    closer (fewest open first), each closer gets one list of theirs. Nobody
+    Available = the leads keep waiting for the first closer who is."""
+    from services import sales_tasks as st
+    if st.availability_in_use(db):
+        if not st.available_closers(db):
+            return 0
+        pick = lambda: st.pick_closer(db)  # noqa: E731
+    else:
+        people = on_call_now(db, when)
+        if not people:
+            return 0
+        pick = lambda: people[0]  # noqa: E731
+    mine: dict[str, list] = {}
+    users = {}
+    for lead in waiting:
+        who = pick()
+        lead.claimed_by, lead.claimed_at = "", ""
+        lead.oncall_to, lead.oncall_at = who.username, _iso(when)
+        _assign_ghl(lead, who)
+        task = st.create_task(db, lead.id, "new_lead", assigned_to=who.username, due_at=_iso(when + LATE_AFTER))
+        task.assigned_to = who.username
+        db.flush()
+        mine.setdefault(who.username, []).append(lead)
+        users[who.username] = who
+    db.commit()
+    for name, leads in mine.items():
+        lines = [f"{i}. {l.contact_name or 'Lead'} · {l.contact_phone or ''}" for i, l in enumerate(leads, 1)]
+        closer_message(db, users[name], f"Good morning! {len(leads)} lead(s) came in overnight for you. "
+                                        f"Call them now, top to bottom:\n" + "\n".join(lines) +
+                       f"\nList: {get_settings().frontend_url}/on-call")
+    db.commit()
+    return len(waiting)
+
+
+def _reoffer(db, when: datetime) -> int:
+    """A new lead nobody claimed or called within 3 minutes goes to the other
+    closer (both hear about it), once. Never to the follow-up specialist."""
+    from database import Lead, TaskFollowUp
+    from services import sales_tasks as st
+    cutoff, floor = _iso(when - REOFFER_AFTER), _iso(when - timedelta(hours=3))
+    rows = (db.query(Lead, TaskFollowUp)
+            .join(TaskFollowUp, TaskFollowUp.lead_id == Lead.id)
+            .filter(TaskFollowUp.kind == "new_lead", TaskFollowUp.status == "pending",
+                    Lead.oncall_at != "", Lead.oncall_at <= cutoff, Lead.oncall_at >= floor,
+                    Lead.first_call_at == "", or_(Lead.claimed_by.is_(None), Lead.claimed_by == ""))
+            .all())
+    n = 0
+    for lead, task in rows:
+        if REOFFER_MARK in (task.note or ""):
+            continue
+        task.note = f"{task.note or ''} {REOFFER_MARK}".strip()
+        link = f"{get_settings().frontend_url}/leads/{lead.id}"
+        name = lead.contact_name or "a new lead"
+        was = task.assigned_to or ""
+        everyone = st.closers(db)
+        others = [u for u in everyone if u.username != was]
+        avail = {u.username for u in st.available_closers(db)}
+        other = (sorted(others, key=lambda u: (u.username not in avail, u.username.lower()))[0]
+                 if was and others else None)
+        if other is not None:
+            task.assigned_to = other.username
+            lead.oncall_to = other.username
+            _assign_ghl(lead, other)
+            closer_message(db, other, f"NEW LEAD for you: nobody has called {name} in 3 minutes. "
+                                      f"Call now.\n" + lead_card(lead))
+            alert_closers(db, f"{name} went to {closer_name(other.username, other.display_name)}: "
+                              f"not called or claimed in 3 minutes.\n{link}", skip=(other.username,))
+        else:
+            alert_closers(db, f"🚨 3 MINUTES and nobody has claimed or called {name} "
+                              f"({lead.contact_phone or 'no phone'}). First to tap Claim gets it.\n{link}")
+        n += 1
+    db.commit()
+    return n
 
 
 def _team(db, skip: tuple[str, ...] = ()) -> list:
@@ -297,6 +485,10 @@ def start_clock(lead_id: str, when: datetime | None = None, came_in: datetime | 
             lead.oncall_to, lead.oncall_at = MORNING, ""
             db.commit()
             return MORNING
+        if routing_on(db):
+            who = _route_new_lead(db, lead, when)
+            db.commit()
+            return who
         people = on_call_now(db, when)
         if people:
             _give(db, lead, people[0], when)
@@ -344,7 +536,9 @@ def tick(when: datetime | None = None) -> dict:
             # A lead somebody already called overnight doesn't need the list.
             waiting = (db.query(Lead).filter(Lead.oncall_to == MORNING, Lead.first_call_at == "")
                        .order_by(Lead.created_at).all())
-            if waiting:
+            if waiting and routing_on(db):
+                out["morning"] = _morning_routed(db, waiting, when)
+            elif waiting:
                 people = on_call_now(db, when)
                 if people:
                     first = people[0]
@@ -363,6 +557,7 @@ def tick(when: datetime | None = None) -> dict:
         # from when they came in. Without this, an overnight lead someone
         # called before 8 AM, or on a day nobody was on the schedule, never
         # got marked called (2026-11-12).
+        routing = routing_on(db)
         since = _iso(when - timedelta(days=2))
         open_leads = (db.query(Lead).filter(Lead.first_call_at == "", or_(
             (Lead.oncall_at != "") & (Lead.oncall_at >= since),
@@ -382,7 +577,18 @@ def tick(when: datetime | None = None) -> dict:
                 by = lead.oncall_to if lead.oncall_to and lead.oncall_to != MORNING else "GHL"
                 record_call(db, lead, min(hits), by)
                 out["called"] += 1
+                if routing:
+                    from services.sales_tasks import finish_pending
+                    finish_pending(db, lead.id, "new_lead", "called")
         db.commit()
+
+        # 2a. Closer routing: re-offer a lead nobody claimed or called in 3 min.
+        if routing:
+            try:
+                out["reoffered"] = _reoffer(db, when)
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                logger.warning("on call: re-offer failed: %s", e)
 
         # 2b. VA call-backs (Alan, 2026-11-12): a call marks them done, and the
         # VA hears at the call-back time. Never allowed to break the tick.

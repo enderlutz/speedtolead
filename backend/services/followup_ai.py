@@ -171,6 +171,33 @@ def _keyword_opt_out(body: str) -> bool:
     return False
 
 
+# Deterministic STOP list (sales sprint 2026-12-01). This, not the AI, is
+# what stops a sequence and marks do_not_contact: carrier keywords as the
+# whole message, plus a few unmistakable phrases anywhere in it. The AI
+# classifier below stays available for flagging a possible opt-out only.
+# "cancel" is left out on purpose: from a booked customer it usually means the
+# job, not the texts. Phrases must name the texting itself (safety review
+# 2026-12-01: "Don't text, call me at 5" must not mark do_not_contact).
+STOP_WORDS = {"stop", "stopall", "unsubscribe", "end", "quit",
+              "stop texting", "stop please", "please stop", "stop now"}
+STOP_PHRASES = ("stop texting", "stop messaging", "stop contacting", "stop sending",
+                "do not text me", "dont text me", "don't text me", "unsubscribe",
+                "remove me from your list", "take me off your list",
+                "remove my number", "opt me out")
+
+
+def is_stop_keyword(body: str) -> bool:
+    """True when the reply is a real opt-out by the fixed list. No AI."""
+    if not body:
+        return False
+    lower = body.lower().replace("’", "'").strip()
+    bare = re.sub(r"[^a-z' ]+", " ", lower)
+    bare = re.sub(r"\s+", " ", bare).strip()
+    if bare in STOP_WORDS:
+        return True
+    return any(p in lower for p in STOP_PHRASES)
+
+
 def detect_opt_out(body: str) -> tuple[bool, int, str]:
     """Returns (is_opt_out, confidence_pct, reason).
 

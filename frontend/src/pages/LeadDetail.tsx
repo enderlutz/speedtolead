@@ -6,6 +6,7 @@ import { api, canSeeRevenue, getCurrentUser, type LeadDetail as LeadDetailType, 
 import GenerateInvoiceModal from "@/components/GenerateInvoiceModal";
 import CallScriptPanel from "@/components/CallScriptPanel";
 import ListenButton from "@/components/ListenButton";
+import { ReadyToCloseButton } from "@/components/ReadyToClose";
 
 const CALL_SCRIPT_ON = false;
 // "Request Alan's Approval" on the send panel, archived 2026-10-14.
@@ -1570,6 +1571,8 @@ export default function LeadDetail() {
             <CalendarCheck className="h-3.5 w-3.5 mr-1" />
             Booking invite
           </Button>
+          {/* Hand the customer to a closer with a reason (sales sprint 2026-12-01). */}
+          <ReadyToCloseButton leadId={lead.id} />
         </div>
       </div>
 

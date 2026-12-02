@@ -291,6 +291,13 @@ def on_paid(lead_id: str, kind: str, amount: float, method: str, *, tip: float =
                 cancel_pending(db, lead, f"paid {kind}")
             except Exception as e:  # noqa: BLE001 - never block the payment path
                 logger.warning("cancel_pending after payment failed for %s: %s", lead_id, e)
+        # Sales board: a deposit or full payment is WON (services/sales_stage.py).
+        if lead is not None and kind in ("deposit", "full"):
+            try:
+                from services.sales_stage import on_payment
+                on_payment(db, lead, kind)
+            except Exception as e:  # noqa: BLE001 - never block the payment path
+                logger.warning("sales_stage won after payment failed for %s: %s", lead_id, e)
     finally:
         db.close()
     if kind in ("deposit", "full"):
