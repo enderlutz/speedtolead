@@ -2210,7 +2210,7 @@ def mark_scheduled_job_paid(job_id: str, body: MarkPaidBody, user: dict = Depend
         if not was_paid and body.payment_status == "paid":
             try:
                 from api.quickbooks import _fire_payment_received_pipeline
-                _fire_payment_received_pipeline(db, j)
+                _fire_payment_received_pipeline(db, j, actor_sub=(user.get("sub") or ""))
             except Exception as e:
                 logger.warning(f"manual mark-paid notification dispatch failed: {e}")
         return j.to_dict(role="admin")

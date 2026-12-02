@@ -24,7 +24,7 @@ def worker(monkeypatch):
     monkeypatch.setattr(est, "_estimate_sent_tag", lambda lead: "estimate sent", raising=False)
     from services import sales_stage
     monkeypatch.setattr(sales_stage, "mark_estimate_sent",
-                        lambda db, lead, actor="system": out["stage"].append(lead.id) or True)
+                        lambda db, lead, actor="system", **k: out["stage"].append(lead.id) or True)
     return out
 
 

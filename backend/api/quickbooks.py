@@ -1166,8 +1166,13 @@ def mark_deposit_paid(lead_id: str, body: MarkDepositPaidBody, user: dict = Depe
     QB link (Zelle, cash, check). Opens the schedule gate just like a QB-link
     payment. Records the method for the audit trail. Idempotent — returns
     already_paid without re-firing anything. Does NOT touch the QB invoice
-    (if one exists it stays open in QuickBooks — reconcile there separately)."""
-    del user
+    (if one exists it stays open in QuickBooks — reconcile there separately).
+
+    Phase 2A (2026-12-02): also recorded in the sale lifecycle with WHO
+    marked it. It counts as a verified deposit (Closed Won) only when that
+    person may verify offline money (system_config offline_payment_verifiers,
+    default alanbonner + olga); anyone else's mark is kept as unverified and
+    queued for review. The schedule gate opens either way, as before."""
     db = get_db()
     try:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
@@ -1191,6 +1196,7 @@ def mark_deposit_paid(lead_id: str, body: MarkDepositPaidBody, user: dict = Depe
         db.commit()
         db.refresh(lead)
         logger.info(f"Deposit manually marked paid for lead {lead.id} via {method}")
+        sale_result = _lifecycle_manual_deposit(db, lead, method, (user or {}).get("sub") or "")
         # Update the Dashboard's Payment Activity feed in real time. Best-effort.
         try:
             publish("deposit_paid", {
@@ -1207,9 +1213,31 @@ def mark_deposit_paid(lead_id: str, body: MarkDepositPaidBody, user: dict = Depe
             "deposit_paid_at": lead.deposit_paid_at,
             "deposit_paid_method": method,
             "lead": lead.to_dict(),
+            "sale": sale_result,
         }
     finally:
         db.close()
+
+
+def _lifecycle_manual_deposit(db, lead, method: str, actor_sub: str) -> dict | None:
+    """Phase 2A: the hand-marked deposit in the sale lifecycle. The lead's
+    own QuickBooks deposit invoice (when it has one) is mapped to this same
+    payment, so closing that invoice in QuickBooks later is not counted as a
+    second deposit. Never raises."""
+    from services import sale_lifecycle as sl
+    try:
+        ok = sl.can_verify_offline(db, actor_sub)
+        inv = (lead.deposit_qb_invoice_id or "").strip()
+        return sl.record_payment(
+            db, lead, source="offline", payment_key=f"offline_deposit:{lead.id}:{lead.deposit_paid_at}",
+            aliases=[f"qb_deposit_invoice:{inv}"] if inv else [], kind="deposit",
+            amount_cents=int(round(float(lead.deposit_amount or DEPOSIT_AMOUNT_USD) * 100)),
+            status="verified" if ok else "unverified", method=(method or "offline").lower(),
+            actor=actor_sub or "staff", verified_by=actor_sub if ok else "", settled_at=lead.deposit_paid_at or "")
+    except Exception as e:  # noqa: BLE001 - the deposit is recorded; the lifecycle is reconciled later
+        logger.warning(f"sale lifecycle (manual deposit) failed for lead {lead.id}: {e}")
+        db.rollback()
+        return None
 
 
 @router.post("/quickbooks/leads/{lead_id}/waive-deposit")
@@ -1411,10 +1439,20 @@ def _notify_payment_received(job: ScheduledJob, revenue: float, labor: float, ma
         logger.warning(f"payment_received SMS to Alan failed (non-fatal): {e}")
 
 
-def _fire_payment_received_pipeline(db, job: ScheduledJob) -> None:
+def _fire_payment_received_pipeline(db, job: ScheduledJob, actor_sub: str = "") -> None:
     """Single entrypoint called from both webhook handlers + the manual
     mark-paid endpoint. Computes margin, sends SMS, publishes event.
     Caller is responsible for setting payment_status=paid first."""
+    # Phase 2A (2026-12-02): the job's money into the sale ledger first. The
+    # job's paid state is committed before, so a lifecycle failure can never
+    # roll back the payment itself.
+    try:
+        db.commit()
+        from services import sale_lifecycle as sl
+        sl.record_job_payment(db, job, actor_sub=actor_sub)
+    except Exception as e:
+        logger.warning(f"sale lifecycle (job payment) failed for job {getattr(job, 'id', '?')}: {e}")
+        db.rollback()
     try:
         revenue = float(job.amount_collected or job.qb_invoice_amount or job.closed_price or 0)
         labor = _compute_job_labor_cost(db, job.lead_id)
@@ -1591,6 +1629,16 @@ def _mark_deposit_paid_from_webhook(db, invoice_id: str, payment_id: str) -> dic
     logger.info(
         f"[QB WEBHOOK] Marked lead {lead.id} deposit paid via invoice {invoice_id} payment {payment_id}"
     )
+    # Phase 2A: a paid QuickBooks deposit is a verified deposit (Closed Won),
+    # same as Stripe. Idempotent on the invoice; committed first so the
+    # lifecycle can never roll the deposit back.
+    try:
+        db.commit()
+        from services import sale_lifecycle as sl
+        sl.record_qb_deposit(db, lead, invoice_id=invoice_id, payment_id=payment_id or "")
+    except Exception as e:
+        logger.warning(f"sale lifecycle (QB deposit) failed for lead {lead.id}: {e}")
+        db.rollback()
     if not was_paid:
         # Tell Alan it's time to schedule. Best-effort: a GHL flake never
         # rolls back the deposit-paid write — DB state is the source of truth.

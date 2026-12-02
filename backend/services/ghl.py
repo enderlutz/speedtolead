@@ -1040,6 +1040,65 @@ def update_opportunity_stage(opportunity_id: str, stage_id: str, location_id: st
     return False
 
 
+def update_opportunity(opportunity_id: str, *, location_id: str | None = None, stage_id: str = "",
+                       status: str = "", monetary_value: float | None = None, assigned_to: str | None = None,
+                       pipeline_id: str = "") -> bool:
+    """One PUT that sets a Sterling Sales opportunity's stage AND native
+    status (independent GHL fields), its value and assigned user (Phase 2B,
+    2026-12-02). Only the sales outbox sender calls this, and only with its
+    switches on. 429-retried like update_opportunity_stage."""
+    if not opportunity_id:
+        return False
+    payload: dict = {}
+    if pipeline_id:
+        payload["pipelineId"] = pipeline_id
+    if stage_id:
+        payload["pipelineStageId"] = stage_id
+    if status in ("open", "won", "lost", "abandoned"):
+        payload["status"] = status
+    if monetary_value is not None:
+        payload["monetaryValue"] = float(monetary_value)
+    if assigned_to:
+        payload["assignedTo"] = assigned_to
+    if not payload:
+        return False
+    url = f"{GHL_BASE}/opportunities/{opportunity_id}"
+    headers = _headers(location_id)
+    delay = 1.0
+    for attempt in range(3):
+        try:
+            r = _client.put(url, headers=headers, json=payload, timeout=10)
+            if r.status_code == 429 and attempt < 2:
+                import time as _time
+                _time.sleep(delay)
+                delay *= 2
+                continue
+            r.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"GHL update_opportunity failed: {e}")
+            return False
+    return False
+
+
+def find_opportunity_for_contact(location_id: str, pipeline_id: str, contact_id: str) -> str | None:
+    """The contact's opportunity on a pipeline, if any (used before creating
+    one so a retried create can't make a duplicate card). Phase 2B; query
+    parameters per GHL's /opportunities/search (UNVERIFIED live)."""
+    if not (location_id and pipeline_id and contact_id):
+        return None
+    try:
+        r = _client.get(f"{GHL_BASE}/opportunities/search", headers=_headers(location_id),
+                        params={"location_id": location_id, "pipeline_id": pipeline_id,
+                                "contact_id": contact_id, "limit": 1}, timeout=15)
+        r.raise_for_status()
+        opps = (r.json() or {}).get("opportunities") or []
+        return (opps[0].get("id") if opps else None) or None
+    except Exception as e:
+        logger.error(f"GHL find_opportunity_for_contact failed: {e}")
+        return None
+
+
 def update_opportunity_value(opportunity_id: str, monetary_value: float, location_id: str | None = None) -> bool:
     """Write a monetary value onto a GHL opportunity (the GHL UI calls this
     field 'Lead Value' or 'Opportunity Value' depending on view).

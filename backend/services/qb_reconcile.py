@@ -112,6 +112,15 @@ def _refresh_deposit_from_invoice(db, lead: Lead, invoice: dict) -> bool:
     lead.deposit_status = "paid"
     lead.deposit_paid_at = lead.deposit_paid_at or _now()
     lead.updated_at = _now()
+    # Phase 2A (2026-12-02): same verified-deposit lifecycle as the webhook
+    # (idempotent on the invoice, so webhook + reconcile record it once).
+    try:
+        db.commit()
+        from services import sale_lifecycle as sl
+        sl.record_qb_deposit(db, lead, invoice_id=lead.deposit_qb_invoice_id or "")
+    except Exception as e:
+        logger.warning(f"[QB RECONCILE] sale lifecycle failed for lead {lead.id}: {e}")
+        db.rollback()
     # SSE + SMS for the demo / sales narrative. Lazy import for the same
     # circular-dep avoidance reason as above.
     try:

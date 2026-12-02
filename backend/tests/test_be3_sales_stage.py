@@ -130,26 +130,54 @@ def test_dashboard_side_effects(db, engine, ghl_calls):
     assert engine[-1][:3] == ("stop", l2.id, "closed")
 
 
-def test_first_push_creates_the_total_card_then_moves_it(db, engine, ghl_calls):
-    calls, _ = ghl_calls
+def _sender_on(db):
+    SystemConfig.set(db, "sales_outbox_sender_on", "true")
+    SystemConfig.set(db, "ghl_opportunity_sync_on", "true")
+    db.commit()
+
+
+def _outbox_ghl(monkeypatch):
+    """Phase 2B: GHL writes go through the outbox sender; record them."""
+    calls = []
+    monkeypatch.setattr(ghl, "find_opportunity_for_contact", lambda loc, pipe, cid: None)
+    monkeypatch.setattr(ghl, "create_opportunity",
+                        lambda **k: calls.append(("create", k["pipeline_id"], k["pipeline_stage_id"], k["status"]))
+                        or "opp-sales-1")
+    monkeypatch.setattr(ghl, "update_opportunity",
+                        lambda opp, **k: calls.append(("update", opp, k["stage_id"], k["status"])) or True)
+    return calls
+
+
+def test_first_push_queues_then_creates_the_sterling_sales_card_then_moves_it(db, engine, ghl_calls, monkeypatch):
+    from services import sales_outbox
+    old_calls, _ = ghl_calls
+    calls = _outbox_ghl(monkeypatch)
     lead = _lead(db, stage="new_lead")
     ss.transition(db, lead, "estimate_sent", actor="x")
-    assert calls == [("create", ps.TOTAL_PIPELINE_ID, ps.TOTAL_STAGE_ESTIMATE_SENT)]
-    assert ss.total_opportunity_id(db, lead) == "opp-total-1"
+    # Nothing leaves with the switches off (the default).
+    assert sales_outbox.process(db)["sent"] == 0 and calls == [] and old_calls == []
+    _sender_on(db)
+    assert sales_outbox.process(db)["sent"] == 1
+    assert calls[0] == ("create", ps.SALES_PIPELINE_ID, ps.SALES_STAGE_ESTIMATE_PRESENTED, "open")
+    assert calls[1] == ("update", "opp-sales-1", ps.SALES_STAGE_ESTIMATE_PRESENTED, "open")
+    db.expire_all()
+    assert db.query(Lead).filter_by(id=lead.id).first().sales_opp_id == "opp-sales-1"
     ss.transition(db, lead, "closed", actor="x", reason="diy")
-    assert calls[-1] == ("update", "opp-total-1", ps.TOTAL_STAGE_CLOSED)
+    sales_outbox.process(db)
+    assert calls[-1] == ("update", "opp-sales-1", ps.SALES_STAGE_CLOSED_LOST, "lost")
     # Pipelines A/B untouched: the lead's own stage column didn't move.
     assert lead.ghl_pipeline_stage_id in ("", None)
 
 
-def test_total_stage_ids_can_be_overridden_from_system_config(db, engine, ghl_calls):
-    calls, _ = ghl_calls
-    SystemConfig.set(db, "total_stage_won_id", "fixed-won-id")
-    db.commit()
+def test_sales_stage_ids_can_be_overridden_from_system_config(db, engine, ghl_calls, monkeypatch):
+    from services import sales_outbox
+    calls = _outbox_ghl(monkeypatch)
+    SystemConfig.set(db, "sales_stage_won_id", "fixed-won-id")
+    _sender_on(db)
     lead = _lead(db, stage="estimate_sent", pipeline_version="v3", ghl_opportunity_id="opp-v3")
     ss.on_payment(db, lead, "deposit")
-    assert calls == [("update", "opp-v3", "fixed-won-id")]
-    assert lead.ghl_pipeline_stage_id == "fixed-won-id"
+    sales_outbox.process(db)
+    assert calls == [("update", "opp-v3", "fixed-won-id", "won")]
 
 
 def test_ghl_owned_lead_gets_no_side_effects_and_no_ghl_push(db, engine, ghl_calls):
@@ -201,19 +229,33 @@ def test_ask_address_on_a_dashboard_lead_adds_no_tag_and_moves_to_info_needed(db
     assert ("enroll", lead.id, "A") in [c[:3] for c in engine]
 
 
-def test_on_paid_marks_won(db, engine, ghl_calls, monkeypatch):
+def test_paid_stripe_deposit_marks_won(db, engine, ghl_calls, monkeypatch):
+    """Phase 2A: Won comes from the sale lifecycle inside the payment path
+    (stripe_pay._book_paid), no longer from after_pay_hooks.on_paid."""
     from services import after_pay_hooks as hooks
+    from api import stripe_pay as sp
     import api.booking
     monkeypatch.setattr(api.booking, "on_deposit_paid", lambda lead_id: None)
     monkeypatch.setattr(hooks, "alert_alan", lambda text: None)
+
+    def pay(lead, tok):
+        link = PayLink(token=tok, lead_id=lead.id, kind="deposit", amount_cents=25000, status="open",
+                       job_total_cents=120000, answers="{}")
+        db.add(link)
+        db.commit()
+        sp._record_paid(db, link, {"id": f"cs_{tok}", "amount_total": 25000, "payment_status": "paid",
+                                   "metadata": {"pay_link": tok}}, event_id=f"evt_{tok}")
+
     lead = _lead(db, stage="estimate_sent")
-    hooks.on_paid(lead.id, "deposit", 250, "card")
+    pay(lead, "t-won")
     db.expire_all()
     assert db.query(Lead).filter_by(id=lead.id).first().sales_stage == "won"
     plain = _lead(db, owner="ghl", stage="")
-    hooks.on_paid(plain.id, "deposit", 250, "card")
+    pay(plain, "t-plain")
     db.expire_all()
-    assert db.query(Lead).filter_by(id=plain.id).first().sales_stage == ""
+    assert db.query(Lead).filter_by(id=plain.id).first().sales_stage == ""   # board gate unchanged
+    from database import Sale
+    assert db.query(Sale).filter_by(lead_id=plain.id).count() == 1          # but the sale is recorded
 
 
 # ── estimate send ────────────────────────────────────────────────────────
@@ -261,7 +303,10 @@ def test_dashboard_estimate_send_no_tag_total_push_eligibility_consulted(db, eng
     assert consulted == [("sms", False)]
     db.expire_all()
     assert db.query(Lead).filter_by(id="L").first().sales_stage == "estimate_sent"
-    assert ("create", ps.TOTAL_PIPELINE_ID, ps.TOTAL_STAGE_ESTIMATE_SENT) in calls
+    from database import SalesOutbox
+    row = db.query(SalesOutbox).filter_by(idempotency_key="ghl_opp:L").first()
+    assert row is not None and json.loads(row.payload)["stage_id"] == ps.SALES_STAGE_ESTIMATE_PRESENTED
+    assert calls == []                                  # queued, never sent with the switches off
 
 
 def test_dashboard_estimate_text_blocked_by_eligibility(db, engine, ghl_calls, monkeypatch):
@@ -500,7 +545,9 @@ def test_sales_board_shape_and_money(db, monkeypatch):
     db.commit()
     out = sb.sales_board(owner="", brand="", user=STAFF)
     cols = {c["stage"]: c for c in out["columns"]}
-    assert list(cols) == ["new_lead", "info_needed", "estimate_sent", "won", "closed"]
+    assert list(cols) == ["new_lead", "info_needed", "estimate_sent", "won", "closed", "campaign_completed"]
+    assert cols["estimate_sent"]["public_stage"] == "estimate_presented"
+    assert cols["closed"]["ghl_status"] == "lost"
     assert cols["estimate_sent"]["count"] == 1 and cols["estimate_sent"]["signature_total"] == 1200
     card = cols["estimate_sent"]["cards"][0]
     assert {"id", "name", "address", "owner", "days_in_stage", "next_followup"} <= set(card)
@@ -519,16 +566,21 @@ def test_sales_stage_endpoint_rules(db, engine, ghl_calls, monkeypatch):
         sb.set_sales_stage(blank.id, sb.SalesStageBody(to="closed", reason="spam"), user=STAFF)
     assert e.value.status_code == 409
     lead = _lead(db, stage="estimate_sent")
+    # Phase 2A: Won through this endpoint is the authorized override:
+    # reason + confirmed value required, and only the configured override
+    # users (default alanbonner) may, whatever their role.
     with pytest.raises(HTTPException) as e:
         sb.set_sales_stage(lead.id, sb.SalesStageBody(to="won"), user=STAFF)
-    assert e.value.status_code == 409
+    assert e.value.status_code == 400
+    other_admin = {"sub": "CruzHanzel", "name": "Cruz", "role": "admin"}
     with pytest.raises(HTTPException) as e:
-        sb.set_sales_stage(lead.id, sb.SalesStageBody(to="won", override=True), user=STAFF)
+        sb.set_sales_stage(lead.id, sb.SalesStageBody(to="won", reason="check", job_value=1200, override=True),
+                           user=other_admin)
     assert e.value.status_code == 403
     with pytest.raises(HTTPException) as e:
         sb.set_sales_stage(lead.id, sb.SalesStageBody(to="closed"), user=STAFF)
     assert e.value.status_code == 400
-    r = sb.set_sales_stage(lead.id, sb.SalesStageBody(to="won", reason="check", override=True), user=ADMIN)
+    r = sb.set_sales_stage(lead.id, sb.SalesStageBody(to="won", reason="check", job_value=1200), user=ADMIN)
     assert r["sales_stage"] == "won"
     l2 = _lead(db, stage="new_lead")
     assert sb.set_sales_stage(l2.id, sb.SalesStageBody(to="closed", reason="spam"), user=STAFF)["closed_reason"] == "spam"

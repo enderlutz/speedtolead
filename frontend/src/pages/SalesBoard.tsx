@@ -18,6 +18,7 @@ const TOP: Record<SalesStage, string> = {
   estimate_sent: "border-t-amber-500",
   won: "border-t-emerald-600",
   closed: "border-t-rose-500",
+  campaign_completed: "border-t-slate-500",
 };
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;

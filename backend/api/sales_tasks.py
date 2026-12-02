@@ -244,20 +244,18 @@ def task_outcome(task_id: str, body: OutcomeIn, user: dict = Depends(require_sta
         if outcome in ("no_answer", "talked_not_now") and task.kind == "new_lead":
             from services import on_call as oc
             oc.record_call(db, lead, oc._iso(oc.now_utc()), name)
+        restrict_until = ""
         if outcome == "deferred":
-            until = (body.defer_until or "").strip()
-            if not until:
+            # "Customer asked to wait" = an EXPLICIT no-contact request.
+            # Phase 2B (brief v2 §9): recorded as a send-level restriction
+            # (touches inside it are skipped and logged, the campaign calendar
+            # never moves, no catch-up burst) plus the agreed human reconnect
+            # as the first touch after it. The run is no longer paused or
+            # deferred. An ordinary callback never comes through here.
+            restrict_until = (body.defer_until or "").strip()
+            if not restrict_until:
                 raise HTTPException(400, "defer_until is required to defer")
-            deferred = False
-            try:
-                from services import followup_engine as fe
-                if hasattr(fe, "defer"):
-                    fe.defer(db, lead, until, note or "customer asked to wait")
-                    deferred = True
-            except Exception as e:  # noqa: BLE001
-                logger.warning("sales tasks: defer failed for %s: %s", lead.id, e)
-            result["engine_deferred"] = deferred
-            note = f"{note} (defer until {until})".strip()
+            note = f"{note} (no contact until {restrict_until})".strip()
         if outcome == "stop":
             lead.do_not_contact = True
             try:
@@ -267,12 +265,34 @@ def task_outcome(task_id: str, body: OutcomeIn, user: dict = Depends(require_sta
             except Exception as e:  # noqa: BLE001
                 logger.warning("sales tasks: stop_runs failed for %s: %s", lead.id, e)
 
+        if task.kind == "estimate_correction" and outcome == "done":
+            # Phase 2D: a correction is done only once a new estimate
+            # version is on record (services/estimate_quality).
+            from services import estimate_quality as eq
+            try:
+                v = eq.resolve_correction(db, task, actor=name, note=note, commit=False)
+            except eq.CorrectionError as e:
+                raise HTTPException(409, str(e)) from e
+            db.commit()
+            db.refresh(task)
+            return {"task": task.to_dict(), "version_id": v.id}
         if note:
             task.note = f"{task.note or ''}\n{note}".strip()
         if not task.assigned_to:
             task.assigned_to = name
         st.finish_task(db, task, outcome)
         db.flush()
+        if restrict_until:
+            try:
+                from services import contact_restrictions as cr
+                r = cr.record_no_contact_until(db, lead, restrict_until, actor=name,
+                                               reason=note or "customer asked to wait",
+                                               source="task_outcome:deferred", commit=False)
+                result["restriction_id"] = r.id
+                result["reconnect_task_id"] = r.reconnect_task_id
+            except ValueError as e:
+                raise HTTPException(400, f"defer_until is not a date: {e}") from e
+            result["engine_deferred"] = False
         if outcome == "ready_to_close":
             ho = st.route_to_closer(db, lead, reason=_reason_text(body.reason, (body.note or "")))
             result["handback"] = ho.to_dict()

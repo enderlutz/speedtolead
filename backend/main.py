@@ -1170,3 +1170,5 @@ from api import sales_tasks as _sales_tasks  # noqa: E402  (closers, claims, sal
 app.include_router(_sales_tasks.router, prefix="/api")
 from api import sales_board as _sales_board  # noqa: E402  (5-column sales board; sprint 2026-12-01 WS-BE3)
 app.include_router(_sales_board.router, prefix="/api")
+from api import sales_ops as _sales_ops  # noqa: E402  (action queue, channel prefs, estimate quality, examples; Phase 2D)
+app.include_router(_sales_ops.router, prefix="/api")

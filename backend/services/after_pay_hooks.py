@@ -291,13 +291,10 @@ def on_paid(lead_id: str, kind: str, amount: float, method: str, *, tip: float =
                 cancel_pending(db, lead, f"paid {kind}")
             except Exception as e:  # noqa: BLE001 - never block the payment path
                 logger.warning("cancel_pending after payment failed for %s: %s", lead_id, e)
-        # Sales board: a deposit or full payment is WON (services/sales_stage.py).
-        if lead is not None and kind in ("deposit", "full"):
-            try:
-                from services.sales_stage import on_payment
-                on_payment(db, lead, kind)
-            except Exception as e:  # noqa: BLE001 - never block the payment path
-                logger.warning("sales_stage won after payment failed for %s: %s", lead_id, e)
+        # Sales board WON: since Phase 2A (2026-12-02) the sale lifecycle
+        # decides it (api/stripe_pay._lifecycle_record runs before this
+        # hook): verified money or an override only, so a hand-marked payment
+        # from someone who may not verify offline money no longer closes it.
     finally:
         db.close()
     if kind in ("deposit", "full"):
@@ -464,7 +461,9 @@ def record_collected(lead_id: str) -> None:
         if not lead:
             return
         pays = db.query(CustomerPayment).filter(CustomerPayment.lead_id == lead_id).all()
-        total = sum(p.amount_cents or 0 for p in pays) / 100
+        # Refunds recorded from Stripe events (Phase 2A) come off; before
+        # that column existed every row had 0 refunded.
+        total = sum((p.amount_cents or 0) - (getattr(p, "refunded_cents", 0) or 0) for p in pays) / 100
         if lead.deposit_status == "paid" and not any(p.kind == "deposit" for p in pays):
             total += float(lead.deposit_amount or 0)
         now = _now()
@@ -483,7 +482,13 @@ def record_collected(lead_id: str) -> None:
                 est.status = "closed"
                 est.closed_at = now
                 est.closed_tier = est.closed_tier or "custom"
-            est.closed_price = total
+            # Phase 2A (2026-12-02): the booked price stays the booked price.
+            # This used to overwrite closed_price with the collected total,
+            # erasing the original sale. Collected lives on the job
+            # (amount_collected) and in the sale ledger; only a price that
+            # was never recorded is filled in.
+            if not sold:
+                est.closed_price = total
             if sold and abs(sold - total) >= 0.5:
                 est.closed_notes = ((est.closed_notes or "") + f"\nCollected {money(total)} in the end (sold at {money(sold)}).").strip()
         lead.status = "closed"

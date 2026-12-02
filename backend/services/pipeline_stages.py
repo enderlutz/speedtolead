@@ -82,72 +82,127 @@ OPP_VALUE_BACKFILL_STAGE_IDS: set[str] = {
 }
 
 
-# ── TOTAL pipeline (sales sprint 2026-12-01, WS-BE3) ─────────────────────
-# The one 5-stage sales board. Dashboard-owned leads (lead.sales_owner ==
-# 'dashboard') have their 5-stage `sales_stage` mirrored here; A and B keep
-# working exactly as before for GHL-owned leads.
+# ── Sterling Sales pipeline (Phase 2B, 2026-12-02) ───────────────────────
+# The one six-stage sales board in GHL, created 2026-12-02 in the Sterling
+# location (SuEQHXcGVGUP00p6r6ME) and verified by API the same day. It
+# replaces TOTAL (xZWVoIlIrV2Dtaa6FCjM), which the GHL API no longer returns.
+# The old TOTAL stage ids (including the mistyped CLOSED JOB / LOST pair) are
+# gone from this file on purpose: nothing may push to them.
 #
-# !! RE-VERIFY BEFORE ACTIVATION: the CLOSED JOB (-> WON) and LOST (-> CLOSED)
-# ids below share a suffix and may have been transcribed wrong. Re-pull them
-# from the live API (ghl-sterling connector) before dashboard_owns_new_leads
-# is switched on. Either can be corrected without a deploy through
-# system_config `total_stage_won_id` / `total_stage_closed_id` (and any stage
-# through `total_stage_<sales_stage>_id`).
-TOTAL_PIPELINE_ID = "xZWVoIlIrV2Dtaa6FCjM"
-TOTAL_PIPELINE_NAME = "total"           # case-insensitive GHL pipeline name
-PIPELINE_VERSION_TOTAL = "v3"           # pipeline_version of leads created from TOTAL cards
+# Every id can be corrected without a deploy through system_config:
+#   sales_pipeline_id               the pipeline
+#   sales_stage_<sales_stage>_id    a stage (legacy key total_stage_<stage>_id
+#                                   is still read, the new key wins)
+SALES_PIPELINE_ID = "0TusziYXOJvVLQnoSfGv"
+SALES_PIPELINE_NAME = "sterling sales"   # informational; the poller matches by id
+PIPELINE_VERSION_TOTAL = "v3"           # pipeline_version of leads created from Sterling Sales cards
 
-TOTAL_STAGE_NEW_LEAD = "a7b3a2c4-3f01-427e-b619-2bbe17633245"
-TOTAL_STAGE_INFO_NEEDED = "c3bc9eb7-7999-4ec8-a218-10f6642255ae"   # GHL name: ASKING FOR ADDRESS (-> INFO NEEDED)
-TOTAL_STAGE_ESTIMATE_SENT = "88411326-b456-4417-b11a-f9abe4363379"
-TOTAL_STAGE_TALKING = "e41ffb73-8fd1-49e3-8cd1-b7998a5662e8"       # to be archived (call outcome, not a stage)
-TOTAL_STAGE_WON = "f3b60bdd-1390-48f5-8481-13389eb244d5"           # GHL name: CLOSED JOB (-> WON)   RE-VERIFY
-TOTAL_STAGE_CLOSED = "fe75ba87-1390-48f5-8481-13389eb244d5"        # GHL name: LOST (-> CLOSED)      RE-VERIFY
-TOTAL_STAGE_NURTURE = "0ee55d48-c9cb-4c8f-9350-fa3cc5beac1b"       # to be archived (sequence state, not a stage)
+SALES_STAGE_NEW_LEAD = "537b1eb6-55d8-4bda-a815-f8c69c9c74e2"
+SALES_STAGE_INFO_NEEDED = "0521e7bd-6aba-4378-ab46-06c667929705"
+SALES_STAGE_ESTIMATE_PRESENTED = "16d1313d-26f7-4a33-b458-4888c29621b7"
+SALES_STAGE_CLOSED_WON = "48024c33-5cb8-429b-bc9c-d860fec1510a"
+SALES_STAGE_CLOSED_LOST = "ce4257ca-2f24-4b82-833e-c054dcdf2b01"
+SALES_STAGE_CAMPAIGN_COMPLETED = "39132e89-cfa3-4555-b0cf-0a33590d780f"
 
-TOTAL_STAGE_IDS_IN_ORDER: list[tuple[str, str]] = [
-    (TOTAL_STAGE_NEW_LEAD, "NEW LEAD"),
-    (TOTAL_STAGE_INFO_NEEDED, "ASKING FOR ADDRESS"),
-    (TOTAL_STAGE_ESTIMATE_SENT, "ESTIMATE SENT"),
-    (TOTAL_STAGE_TALKING, "TALKING"),
-    (TOTAL_STAGE_WON, "CLOSED JOB"),
-    (TOTAL_STAGE_CLOSED, "LOST"),
-    (TOTAL_STAGE_NURTURE, "NURTURE"),
+SALES_STAGE_IDS_IN_ORDER: list[tuple[str, str]] = [
+    (SALES_STAGE_NEW_LEAD, "New Lead"),
+    (SALES_STAGE_INFO_NEEDED, "Information Needed"),
+    (SALES_STAGE_ESTIMATE_PRESENTED, "Estimate Presented"),
+    (SALES_STAGE_CLOSED_WON, "Closed Won"),
+    (SALES_STAGE_CLOSED_LOST, "Closed Lost"),
+    (SALES_STAGE_CAMPAIGN_COMPLETED, "Campaign Completed"),
 ]
-TOTAL_STAGE_NAME_BY_ID: dict[str, str] = {sid: name for sid, name in TOTAL_STAGE_IDS_IN_ORDER}
+SALES_STAGE_NAME_BY_ID: dict[str, str] = {sid: name for sid, name in SALES_STAGE_IDS_IN_ORDER}
 
-SALES_STAGES: tuple[str, ...] = ("new_lead", "info_needed", "estimate_sent", "won", "closed")
+# Stored sales_stage values. 'estimate_sent' and 'closed' are kept as the
+# stored keys (every row, test and screen already uses them); the brief's
+# names are aliases: estimate_presented == estimate_sent, closed_lost == closed.
+SALES_STAGES: tuple[str, ...] = ("new_lead", "info_needed", "estimate_sent", "won", "closed",
+                                 "campaign_completed")
+STAGE_ALIASES: dict[str, str] = {
+    "estimate_presented": "estimate_sent",
+    "closed_lost": "closed",
+    "lost": "closed",
+    "closed_won": "won",
+}
+PUBLIC_STAGE_NAME: dict[str, str] = {
+    "new_lead": "new_lead", "info_needed": "info_needed", "estimate_sent": "estimate_presented",
+    "won": "won", "closed": "closed_lost", "campaign_completed": "campaign_completed",
+}
 
-# 5-stage value -> TOTAL stage id (defaults; see total_stage_id for overrides).
-SALES_STAGE_TO_TOTAL: dict[str, str] = {
-    "new_lead": TOTAL_STAGE_NEW_LEAD,
-    "info_needed": TOTAL_STAGE_INFO_NEEDED,
-    "estimate_sent": TOTAL_STAGE_ESTIMATE_SENT,
-    "won": TOTAL_STAGE_WON,
-    "closed": TOTAL_STAGE_CLOSED,
+# sales_stage -> Sterling Sales stage id (defaults; see sales_stage_id()).
+SALES_STAGE_TO_GHL: dict[str, str] = {
+    "new_lead": SALES_STAGE_NEW_LEAD,
+    "info_needed": SALES_STAGE_INFO_NEEDED,
+    "estimate_sent": SALES_STAGE_ESTIMATE_PRESENTED,
+    "won": SALES_STAGE_CLOSED_WON,
+    "closed": SALES_STAGE_CLOSED_LOST,
+    "campaign_completed": SALES_STAGE_CAMPAIGN_COMPLETED,
 }
-# TOTAL stage id -> 5-stage value. TALKING and NURTURE fold into
-# estimate_sent (they are a call outcome and a sequence state).
-TOTAL_TO_SALES_STAGE: dict[str, str] = {
-    **{sid: stage for stage, sid in SALES_STAGE_TO_TOTAL.items()},
-    TOTAL_STAGE_TALKING: "estimate_sent",
-    TOTAL_STAGE_NURTURE: "estimate_sent",
+GHL_TO_SALES_STAGE: dict[str, str] = {sid: stage for stage, sid in SALES_STAGE_TO_GHL.items()}
+
+# GHL native opportunity status per stage. Stage and status are independent
+# GHL fields and both are written. 'abandoned' for Campaign Completed is
+# UNVERIFIED: confirm GHL's abandoned semantics by API before any live write.
+SALES_STAGE_TO_GHL_STATUS: dict[str, str] = {
+    "new_lead": "open", "info_needed": "open", "estimate_sent": "open",
+    "won": "won", "closed": "lost", "campaign_completed": "abandoned",
 }
+ABANDONED_STATUS_VERIFIED = False
+
+# ── Backward-compatible names (TOTAL, sprint 2026-12-01) ─────────────────
+# Existing imports keep working, now pointing at Sterling Sales. The TALKING
+# and NURTURE stages no longer exist; TOTAL_STAGE_WON is the verified Closed
+# Won id (the old, possibly mistyped f3b60bdd-... value is gone).
+TOTAL_PIPELINE_ID = SALES_PIPELINE_ID
+TOTAL_PIPELINE_NAME = SALES_PIPELINE_NAME
+TOTAL_STAGE_NEW_LEAD = SALES_STAGE_NEW_LEAD
+TOTAL_STAGE_INFO_NEEDED = SALES_STAGE_INFO_NEEDED
+TOTAL_STAGE_ESTIMATE_SENT = SALES_STAGE_ESTIMATE_PRESENTED
+TOTAL_STAGE_WON = SALES_STAGE_CLOSED_WON
+TOTAL_STAGE_CLOSED = SALES_STAGE_CLOSED_LOST
+TOTAL_STAGE_IDS_IN_ORDER = SALES_STAGE_IDS_IN_ORDER
+TOTAL_STAGE_NAME_BY_ID = SALES_STAGE_NAME_BY_ID
+SALES_STAGE_TO_TOTAL = SALES_STAGE_TO_GHL
+TOTAL_TO_SALES_STAGE = GHL_TO_SALES_STAGE
+
+
+def normalize_stage(stage: str) -> str:
+    """A stage name in any accepted spelling -> the stored key ('' if unknown)."""
+    s = (stage or "").strip().lower()
+    s = STAGE_ALIASES.get(s, s)
+    return s if s in SALES_STAGES else ""
+
+
+def _cfg(db, key: str) -> str:
+    if db is None:
+        return ""
+    try:
+        from database import SystemConfig
+        return (SystemConfig.get(db, key, "") or "").strip()
+    except Exception:  # noqa: BLE001 - a broken read falls back to the constant
+        return ""
+
+
+def sales_pipeline_id(db=None) -> str:
+    return _cfg(db, "sales_pipeline_id") or SALES_PIPELINE_ID
+
+
+def sales_stage_id(db, sales_stage: str) -> str:
+    """The Sterling Sales stage id for a stored stage (aliases accepted).
+    system_config `sales_stage_<stage>_id` (or the legacy
+    `total_stage_<stage>_id`) overrides it. "" for an unknown stage."""
+    stage = normalize_stage(sales_stage)
+    default = SALES_STAGE_TO_GHL.get(stage, "")
+    if not default:
+        return ""
+    return _cfg(db, f"sales_stage_{stage}_id") or _cfg(db, f"total_stage_{stage}_id") or default
+
+
+def ghl_status_for(sales_stage: str) -> str:
+    return SALES_STAGE_TO_GHL_STATUS.get(normalize_stage(sales_stage), "open")
 
 
 def total_stage_id(db, sales_stage: str) -> str:
-    """The TOTAL stage id for a 5-stage value. system_config may override any
-    of them (`total_stage_<stage>_id`) so a mistyped id is fixed without a
-    deploy. Returns "" for an unknown stage."""
-    default = SALES_STAGE_TO_TOTAL.get(sales_stage or "", "")
-    if not default:
-        return ""
-    if db is not None:
-        try:
-            from database import SystemConfig
-            override = (SystemConfig.get(db, f"total_stage_{sales_stage}_id", "") or "").strip()
-            if override:
-                return override
-        except Exception:  # noqa: BLE001 - a broken read falls back to the constant
-            pass
-    return default
+    """Backward-compatible name for sales_stage_id()."""
+    return sales_stage_id(db, sales_stage)

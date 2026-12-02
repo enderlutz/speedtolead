@@ -87,14 +87,15 @@ def _send_allowed(db, lead) -> tuple[bool, str]:
     return bool(ok), str(why or "")
 
 
-def _mark_estimate_sent(db, lead) -> None:
+def _mark_estimate_sent(db, lead, estimate_id: str = "") -> None:
     """Dashboard-owned leads move to estimate_sent once the text is out
-    (no-op for GHL leads). Never breaks the worker."""
+    (no-op for GHL leads). Never breaks the worker. Phase 2B passes the
+    estimate so the sender and the first-presentation anchor are kept."""
     if not _dashboard_owned(lead):
         return
     try:
         from services.sales_stage import mark_estimate_sent
-        mark_estimate_sent(db, lead, actor="sms_worker")
+        mark_estimate_sent(db, lead, actor="sms_worker", estimate_id=estimate_id or "")
     except Exception as e:  # noqa: BLE001
         logger.error(f"SMS worker: estimate_sent stage failed for lead {lead.id}: {e}")
 
@@ -175,7 +176,7 @@ def process_pending_messages():
                     # Everything that was held back so it wouldn't reach the
                     # customer before the estimate did.
                     _run_deferred_followups(db, msg, lead)
-                    _mark_estimate_sent(db, lead)
+                    _mark_estimate_sent(db, lead, getattr(msg, "estimate_id", "") or "")
                     publish("estimate_sent", {
                         "lead_id": msg.lead_id,
                         "proposal_url": msg.proposal_url,

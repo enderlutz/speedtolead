@@ -637,7 +637,10 @@ def _advance_run(db, run: FollowUpRun) -> None:
 
 FAMILY_MISSED_AFTER = timedelta(hours=24)
 FAMILY_OPEN_STATUSES = ("active", "deferred")
-FAMILY_STOP_REASONS = ("paid", "won", "closed", "dnc", "dnd")
+FAMILY_STOP_REASONS = ("paid", "won", "closed", "dnc", "dnd", "completed")
+# Send-level suppressions (brief v2 §9): the touch is recorded as blocked and
+# skipped; the run's anchor and every later step stay exactly where they are.
+# ('restricted' / 'awaiting_reconnect' fall through to the skip branch.)
 SMS_OPT_OUT_FOOTER = "Reply STOP to opt out"
 EMAIL_OPT_OUT_FOOTER = "If you'd rather not get these emails, reply UNSUBSCRIBE and we will stop."
 _RESCHEDULED_PREFIX = "rescheduled:"
@@ -778,9 +781,11 @@ def _family_stop(db, run: FollowUpRun, reason: str) -> None:
     _family_event(db, run, "stopped", {"reason": reason})
 
 
-def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime) -> tuple[str, str]:
+def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
+                   extra: Optional[dict] = None) -> tuple[str, str]:
     """(subject, body). Email steps keep their subject on a first line
-    "Subject: ..."; {{greeting}} renders services.greeting.greet()."""
+    "Subject: ..."; {{greeting}} renders services.greeting.greet().
+    `extra` adds resolved variables (Phase 2D: {{project_example}})."""
     estimate = None
     try:
         estimate = (db.query(Estimate).filter(Estimate.lead_id == lead.id)
@@ -795,6 +800,7 @@ def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime) -> tuple[s
         vars_["greeting"] = greet(lead, now)
     except Exception:  # noqa: BLE001
         vars_["greeting"] = "Hi"
+    vars_.update(extra or {})
     text_ = render_template(_resolve_variant(step, lead), vars_)
     text_ = "\n".join(re.sub(r"[ \t]{2,}", " ", ln).strip() for ln in text_.splitlines()).strip()
     subject = ""
@@ -913,6 +919,14 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             run.completed_at = _now()
             run.next_due_at = ""
             _family_event(db, run, "completed", {"final_step": run.current_step})
+            # Phase 2B: the 365-day campaign ended without a sale -> Campaign
+            # Completed (live runs only; a shadow run changes no stage).
+            if not shadow and not run.test_mode:
+                try:
+                    from services.sales_stage import mark_campaign_completed
+                    mark_campaign_completed(db, lead, family=run.family or "", actor="followup_engine")
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"Follow-up: campaign_completed stage failed for lead {lead.id}: {e}")
             return
 
         due = _family_due(run, step, seq)
@@ -990,6 +1004,45 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             _family_advance(run, step, positions)
             continue
 
+        # 3b. Two-day rule (Phase 2D; only with call_consolidation_on): an
+        # automated text/email due within the window of a pending human call
+        # task is folded into that call instead of sent.
+        if kind in ("sms", "email"):
+            near = None
+            try:
+                from services import sales_tasks as _st
+                near = _st.human_call_task_near(db, lead.id, due)
+            except Exception as e:  # noqa: BLE001 - the rule failing never blocks the step
+                logger.warning(f"Follow-up: consolidation check failed for lead {lead.id}: {e}")
+            if near is not None:
+                if _claim_step(db, run, step, "step_skipped",
+                               {**base, "reason": "consolidated_into_call_task", "task_id": near.id},
+                               "skipped_consolidated") is None:
+                    return
+                if not shadow:
+                    _st.note_merged_touch(db, near, kind=kind, due_iso=due.isoformat(),
+                                          body=step.message_template or "")
+                _family_advance(run, step, positions)
+                continue
+
+        # 3c. {{project_example}} (Phase 2D): an APPROVED public example, or
+        # the step is skipped. Never sent with an empty or invented example.
+        extra_vars: dict = {}
+        if kind in ("sms", "email") and "project_example" in (_resolve_variant(step, lead) or ""):
+            example = ""
+            try:
+                from services import project_examples as _pe
+                example = _pe.example_text_for_lead(db, lead)
+            except Exception as e:  # noqa: BLE001
+                logger.warning(f"Follow-up: project example lookup failed for lead {lead.id}: {e}")
+            if not example:
+                if _claim_step(db, run, step, "step_skipped", {**base, "reason": "no_approved_project_example"},
+                               "skipped_no_example") is None:
+                    return
+                _family_advance(run, step, positions)
+                continue
+            extra_vars["project_example"] = example
+
         # 4. Act on the step (one touch per run per tick).
         if kind == "call_task":
             script = (step.message_template or "").strip()
@@ -1021,7 +1074,7 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             _SENT_THIS_TICK.add(run_id)
             return
 
-        subject, body = _family_render(db, lead, step, now)
+        subject, body = _family_render(db, lead, step, now, extra_vars)
         body = _with_footer(kind, body)
         if shadow:
             if _claim_step(db, run, step, "step_shadow",

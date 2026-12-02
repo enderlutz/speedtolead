@@ -1443,6 +1443,12 @@ def update_form_data(lead_id: str, body: FormDataUpdate, user: dict = Depends(ge
 
         db.commit()
 
+        # Phase 2D: version history (only with estimate_versions_on, or an
+        # open estimate correction). Never raises, never changes the estimate.
+        from services.estimate_quality import snapshot_if_on
+        snapshot_if_on(db, estimate, actor=(user.get("sub") if isinstance(user, dict) else "") or "",
+                       reason="saved")
+
         # A booked job's traced runs follow a scope change: a side added
         # inside/outside counts that side again, a side taken off stops counting.
         if "fence_sides" in body.form_data:

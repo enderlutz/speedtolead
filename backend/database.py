@@ -296,6 +296,13 @@ class Lead(Base):
     claimed_by = Column(Text, default="")       # claim lock: who is working it now
     claimed_at = Column(Text, default="")
     meta_lead_id = Column(Text, default="")     # Meta lead-form id (CAPI key)
+    # Phase 2A/2B (2026-12-02, _PHASE2_COLUMNS). Lead owner = deal_owner,
+    # task owner = task_follow_ups.assigned_to, closing credit = closed_by.
+    closed_by = Column(Text, default="")
+    first_contact_by = Column(Text, default="")
+    seq_a_anchor_at = Column(Text, default="")
+    seq_b_anchor_at = Column(Text, default="")
+    sales_opp_id = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
@@ -399,6 +406,9 @@ class Estimate(Base):
     # the lead's history (e.g. "v1 — 6ft cedar", "after Olga discount").
     # Local-only annotation; never pushed to GHL.
     label = Column(Text, default="")
+    # Phase 2B (2026-12-02): who built it / who sent it (usernames).
+    prepared_by = Column(Text, default="")
+    sent_by = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
@@ -4849,6 +4859,12 @@ class CustomerPayment(Base):
     stripe_event_id = Column(Text, nullable=True)
     receipt_url = Column(Text, default="")
     created_at = Column(Text, default="")
+    # Phase 2A (2026-12-02): refunds/disputes recorded from Stripe events.
+    # '' = paid, as every row before this was.
+    status = Column(Text, default="")
+    refunded_cents = Column(Integer, default=0)
+    refunded_at = Column(Text, default="")
+    stripe_charge_id = Column(Text, default="")
 
 
 class BankItem(Base):
@@ -4943,6 +4959,282 @@ class FixJob(Base):
     username = Column(Text, default="")       # who's going, or ""
     done_at = Column(Text, default="")
     done_by = Column(Text, default="")
+    created_by = Column(Text, default="")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+# ── Phase 2A/2B sales + money foundation (2026-12-02) ─────────────────────
+# New tables only (create_all makes them); the columns this phase adds to
+# existing tables are in _PHASE2_COLUMNS below. Nothing here is read by any
+# live screen yet. services/sale_lifecycle.py is the only writer of the sale
+# tables; services/sales_outbox.py the only writer of sales_outbox.
+
+class Sale(Base):
+    """One won sale per genuine project/opportunity (never per contact: a
+    repeat customer's second job is a second row). The original booked value
+    and original close date never change after insert; later approved work is
+    a SaleAdjustment, money is SalePayment, bills are SaleInvoice."""
+    __tablename__ = "sales"
+    __table_args__ = (Index("idx_sales_lead", "lead_id"),)
+
+    id = Column(Text, primary_key=True)
+    sale_key = Column(Text, unique=True, nullable=False)   # "sale:<lead_id>:<project_seq>"
+    lead_id = Column(Text, nullable=False)
+    project_seq = Column(Integer, default=1)
+    estimate_id = Column(Text, default="")
+    status = Column(Text, default="won")                  # won | cancelled
+    won_method = Column(Text, default="")                 # deposit | full | override | final_payment
+    won_at = Column(Text, default="")                     # original closing date (immutable)
+    won_recorded_by = Column(Text, default="")            # who/what recorded it (payment:stripe, username)
+    closed_by = Column(Text, default="")                  # closing credit (username); '' = unknown, never guessed
+    closed_by_source = Column(Text, default="")
+    original_value_cents = Column(Integer, default=0)     # booked value on the close date (immutable)
+    value_source = Column(Text, default="")               # pay_link_job_total | full_payment | estimate_closed_price | override | unknown
+    current_value_cents = Column(Integer, default=0)      # original + approved change orders
+    override_by = Column(Text, default="")
+    override_reason = Column(Text, default="")
+    override_at = Column(Text, default="")
+    override_payment_info = Column(Text, default="")
+    first_verified_payment_at = Column(Text, default="")
+    deposit_verified_at = Column(Text, default="")
+    meta_status = Column(Text, default="")                # '' | awaiting_payment | eligible | queued
+    meta_event_key = Column(Text, default="")
+    ops_handoff_at = Column(Text, default="")
+    cancelled_at = Column(Text, default="")
+    cancelled_by = Column(Text, default="")
+    cancel_reason = Column(Text, default="")
+    # Phase 2D (2026-12-02): derived money kept apart from the booked value
+    # (original_value_cents). Recomputed by sale_lifecycle._refresh, never
+    # typed in: final_invoiced = what the job was billed once a final
+    # invoice exists (deposit credits not counted twice); collected = verified
+    # payments minus refunds.
+    final_invoiced_value_cents = Column(Integer, default=0)
+    collected_revenue_cents = Column(Integer, default=0)
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class SalePayment(Base):
+    """One row per real-world payment (durable identity in payment_key:
+    stripe_session:<id>, qb_deposit_invoice:<id>, qb_invoice:<id>,
+    offline:<uuid>...). Allocated to a sale, or sale_id NULL + a review item
+    when it can't be matched. Never deduplicated on amount."""
+    __tablename__ = "sale_payments"
+    __table_args__ = (Index("idx_sale_payments_sale", "sale_id"), Index("idx_sale_payments_lead", "lead_id"))
+
+    id = Column(Text, primary_key=True)
+    payment_key = Column(Text, unique=True, nullable=False)
+    sale_id = Column(Text, nullable=True)
+    lead_id = Column(Text, default="")
+    source = Column(Text, default="")                     # stripe | quickbooks | offline
+    kind = Column(Text, default="")                       # deposit | full | balance | extra
+    method = Column(Text, default="")
+    # verified | pending | failed | unverified | review | refunded |
+    # partially_refunded | disputed | dispute_lost
+    status = Column(Text, default="verified")
+    amount_cents = Column(Integer, default=0)             # service money, tips excluded
+    refunded_cents = Column(Integer, default=0)
+    tax_cents = Column(Integer, nullable=True)            # NULL = not known from the source
+    fee_cents = Column(Integer, nullable=True)            # processor fee, NULL = not known
+    settled_at = Column(Text, default="")
+    recorded_by = Column(Text, default="")
+    verified_by = Column(Text, default="")
+    customer_payment_id = Column(Text, default="")        # the Stripe/offline ledger row, when there is one
+    stripe_session_id = Column(Text, default="")
+    stripe_payment_intent_id = Column(Text, default="")
+    stripe_charge_id = Column(Text, default="")
+    qb_invoice_id = Column(Text, default="")
+    qb_payment_id = Column(Text, default="")
+    detail = Column(Text, default="{}")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class SalePaymentAlias(Base):
+    """Explicit cross-system identity: another key that names the SAME
+    underlying payment (a Stripe payment intent, the QuickBooks payment that
+    mirrors a Stripe charge...). Only written from durable ids or by a person
+    resolving a review item, never inferred from equal amounts."""
+    __tablename__ = "sale_payment_aliases"
+
+    alias_key = Column(Text, primary_key=True)
+    payment_id = Column(Text, nullable=False)
+    created_by = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+class SaleAdjustment(Base):
+    """Approved change to a sale after the close: change_order (extra repairs
+    sold), invoice_reconciliation (final invoice differs), discount, credit,
+    cancellation. Signed cents. The sale's original value is never edited."""
+    __tablename__ = "sale_adjustments"
+    __table_args__ = (Index("idx_sale_adjustments_sale", "sale_id"),)
+
+    id = Column(Text, primary_key=True)
+    adj_key = Column(Text, unique=True, nullable=False)
+    sale_id = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False)
+    amount_cents = Column(Integer, default=0)
+    reason = Column(Text, default="")
+    actor = Column(Text, default="")
+    effective_at = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+class SaleInvoice(Base):
+    """A bill tied to a sale (deposit, final, additional work). amount_cents
+    is the bill's gross total; deposit_credit_cents is a deposit already paid
+    and shown as a credit on it, so it is never counted as a second payment."""
+    __tablename__ = "sale_invoices"
+    __table_args__ = (Index("idx_sale_invoices_sale", "sale_id"),)
+
+    id = Column(Text, primary_key=True)
+    invoice_key = Column(Text, unique=True, nullable=False)  # qb:<id> | paylink:<token>
+    sale_id = Column(Text, nullable=True)
+    lead_id = Column(Text, default="")
+    source = Column(Text, default="")
+    kind = Column(Text, default="final")                     # deposit | final | additional
+    amount_cents = Column(Integer, default=0)
+    tax_cents = Column(Integer, nullable=True)
+    deposit_credit_cents = Column(Integer, default=0)
+    issued_at = Column(Text, default="")
+    status = Column(Text, default="open")                    # open | partial | paid | void
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class PaymentReviewItem(Base):
+    """Money facts a person must look at: unmatched or ambiguous payments,
+    refunds, disputes, failed payments, overrides still waiting for money,
+    GHL stage conflicts. One open row per dedupe_key."""
+    __tablename__ = "payment_review_items"
+    __table_args__ = (Index("idx_payment_review_status", "status"),)
+
+    id = Column(Text, primary_key=True)
+    dedupe_key = Column(Text, unique=True, nullable=False)
+    kind = Column(Text, nullable=False)
+    lead_id = Column(Text, default="")
+    sale_id = Column(Text, default="")
+    payment_key = Column(Text, default="")
+    detail = Column(Text, default="{}")
+    status = Column(Text, default="open")                    # open | resolved
+    resolution = Column(Text, default="")
+    resolved_by = Column(Text, default="")
+    resolved_at = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+class SalesOutbox(Base):
+    """Durable queue for external side effects of the sales lifecycle (GHL
+    opportunity stage/status/value, Meta purchase). The local fact is
+    committed first; a failed or replayed send never loses or duplicates
+    it. Nothing is sent unless its sales_flags switch is on."""
+    __tablename__ = "sales_outbox"
+    __table_args__ = (Index("idx_sales_outbox_status", "status", "next_attempt_at"),)
+
+    id = Column(Text, primary_key=True)
+    idempotency_key = Column(Text, unique=True, nullable=False)
+    kind = Column(Text, nullable=False)                      # ghl_opportunity_sync | meta_purchase
+    lead_id = Column(Text, default="")
+    sale_id = Column(Text, default="")
+    payload = Column(Text, default="{}")
+    sent_payload = Column(Text, default="")
+    status = Column(Text, default="pending")                 # pending | sent | failed | dead
+    attempts = Column(Integer, default=0)
+    last_error = Column(Text, default="")
+    next_attempt_at = Column(Text, default="")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+    sent_at = Column(Text, default="")
+
+
+class ContactRestriction(Base):
+    """An explicit customer communication restriction ("don't contact me until
+    Monday", "texts only"). Send-level: blocked touches are recorded and
+    skipped, the campaign calendar never moves (brief v2 §9). An ordinary
+    callback is NOT a restriction."""
+    __tablename__ = "contact_restrictions"
+    __table_args__ = (Index("idx_contact_restrictions_lead", "lead_id"),)
+
+    id = Column(Text, primary_key=True)
+    lead_id = Column(Text, nullable=False)
+    kind = Column(Text, default="no_contact_until")          # no_contact_until | channel_only | needs_review
+    channels = Column(Text, default="all")                   # all | sms | email | call (comma list)
+    starts_at = Column(Text, default="")
+    until = Column(Text, default="")
+    reason = Column(Text, default="")
+    source = Column(Text, default="")
+    status = Column(Text, default="active")                  # active | cancelled | needs_review
+    reconnect_task_id = Column(Text, default="")             # the agreed human reconnect (first touch after)
+    created_by = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+# ── Phase 2D (2026-12-02): estimate history + project examples ─────────────
+# Both tables are written only behind sales_flags switches that ship off
+# (estimate_versions_on / estimate_corrections_on; project examples are only
+# ever added by staff by hand). No production data is imported.
+
+class EstimateVersion(Base):
+    """A frozen snapshot of an estimate every time it is saved, recalculated,
+    edited or (re)sent: the inputs, sides, square feet, the three package
+    prices, who and why. Append-only; the live estimate row is never read
+    back from here (services/estimate_quality.py)."""
+    __tablename__ = "estimate_versions"
+    __table_args__ = (
+        Index("idx_estimate_versions_estimate", "estimate_id"),
+        Index("idx_estimate_versions_lead", "lead_id"),
+    )
+
+    id = Column(Text, primary_key=True)
+    estimate_id = Column(Text, nullable=False)
+    lead_id = Column(Text, nullable=False)
+    version_no = Column(Integer, default=1)                  # 1, 2, 3... per estimate
+    reason = Column(Text, default="")                        # saved | breakdown_edited | sent | correction | manual
+    actor = Column(Text, default="")
+    status_at_snapshot = Column(Text, default="")            # the estimate's status when snapped
+    inputs_json = Column(Text, default="{}")
+    sides_json = Column(Text, default="[]")
+    sqft = Column(Float, default=0.0)
+    tiers_json = Column(Text, default="{}")                  # {essential, signature, legacy}
+    estimate_low = Column(Float, default=0.0)
+    estimate_high = Column(Float, default=0.0)
+    address = Column(Text, default="")
+    note = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+class ProjectExample(Base):
+    """Content piggy bank: one finished job described in PUBLIC-SAFE terms
+    only (area, never street; a price band, never the price). Nothing is
+    ever shown to a customer or a template unless approved_for_public.
+    Each *_source column says whether its fact was 'recorded' (from the job
+    record) or is 'unknown'; nothing is guessed."""
+    __tablename__ = "project_examples"
+    __table_args__ = (Index("idx_project_examples_public", "approved_for_public"),)
+
+    id = Column(Text, primary_key=True)
+    job_id = Column(Text, default="")                        # scheduled_jobs.id / company_cam_jobs.id link (internal)
+    lead_id = Column(Text, default="")                       # internal link only, never returned publicly
+    neighbourhood = Column(Text, default="")
+    city = Column(Text, default="")
+    zip_code = Column(Text, default="")
+    wood_type = Column(Text, default="")
+    fence_age = Column(Text, default="")
+    stain_color = Column(Text, default="")
+    stain_brand = Column(Text, default="")
+    package = Column(Text, default="")                       # essential | signature | legacy
+    scope = Column(Text, default="")                         # e.g. "all inside + street side"
+    sqft = Column(Float, nullable=True)
+    price_band = Column(Text, default="")                    # e.g. "$1,500-$2,000"; shown only with a flag
+    completed_on = Column(Text, default="")                  # YYYY-MM-DD
+    repairs = Column(Text, default="")
+    assets_json = Column(Text, default="[]")                 # [{kind: photo|video, ref: "..."}]
+    facts_source_json = Column(Text, default="{}")           # {field: recorded|unknown}
+    approved_for_public = Column(Boolean, default=False)
+    approved_by = Column(Text, default="")
+    approved_at = Column(Text, default="")
     created_by = Column(Text, default="")
     created_at = Column(Text, default="")
     updated_at = Column(Text, default="")
@@ -6137,6 +6429,35 @@ _SALES_SPRINT_INDEXES: tuple[tuple[str, str, str], ...] = (
      "CREATE INDEX IF NOT EXISTS idx_sales_audit_log_lead ON sales_audit_log (lead_id)"),
 )
 
+# Phase 2A/2B (2026-12-02): additive columns on existing tables, same
+# pattern and same idempotent loop as the sprint columns above. Every default
+# keeps today's behaviour. The new tables (sales, sale_payments, ...) come
+# from create_all().
+_PHASE2_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
+    "leads": (
+        ("closed_by", "TEXT DEFAULT ''"),            # closing credit (who got the yes), never guessed
+        ("first_contact_by", "TEXT DEFAULT ''"),     # first human contact (username)
+        ("seq_a_anchor_at", "TEXT DEFAULT ''"),      # Sequence A anchor = initial inquiry (prep, unused)
+        ("seq_b_anchor_at", "TEXT DEFAULT ''"),      # Sequence B anchor = FIRST successful presentation
+        ("sales_opp_id", "TEXT DEFAULT ''"),         # the Sterling Sales opportunity id
+    ),
+    "estimates": (
+        ("prepared_by", "TEXT DEFAULT ''"),
+        ("sent_by", "TEXT DEFAULT ''"),
+    ),
+    "customer_payments": (
+        ("status", "TEXT DEFAULT ''"),               # '' = paid (today); refunded | partially_refunded | disputed
+        ("refunded_cents", "INTEGER DEFAULT 0"),
+        ("refunded_at", "TEXT DEFAULT ''"),
+        ("stripe_charge_id", "TEXT DEFAULT ''"),
+    ),
+    # Phase 2D (2026-12-02): value separation on the sale.
+    "sales": (
+        ("final_invoiced_value_cents", "INTEGER DEFAULT 0"),
+        ("collected_revenue_cents", "INTEGER DEFAULT 0"),
+    ),
+}
+
 
 def _migrate_sales_sprint(inspector=None) -> None:
     """Idempotent: safe to run on every boot, any number of times."""
@@ -6148,7 +6469,7 @@ def _migrate_sales_sprint(inspector=None) -> None:
         "false": "FALSE" if pg else "0",
         "real": "DOUBLE PRECISION" if pg else "REAL",
     }
-    for table, cols in _SALES_SPRINT_COLUMNS.items():
+    for table, cols in list(_SALES_SPRINT_COLUMNS.items()) + list(_PHASE2_COLUMNS.items()):
         if not inspector.has_table(table):
             continue
         have = {c["name"] for c in inspector.get_columns(table)}

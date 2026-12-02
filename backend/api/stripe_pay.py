@@ -1410,7 +1410,8 @@ def _left_after(db, link: PayLink) -> float | None:
 
 
 def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | None = None, pi_id: str | None = None,
-               event_id: str | None = None, currency: str = "usd", by: str = "", tip_cents: int = 0) -> CustomerPayment:
+               event_id: str | None = None, currency: str = "usd", by: str = "", tip_cents: int = 0,
+               by_sub: str = "") -> CustomerPayment:
     """Write the payment, mark the link paid, and run the bookkeeping and the
     after-payment hooks. Stripe's webhook and "paid by check" both land here."""
     now = _now()
@@ -1441,6 +1442,9 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
             hooks.record_collected(link.lead_id)
     except Exception as e:  # noqa: BLE001
         logger.warning("sale bookkeeping failed for %s: %s", link.token, e)
+    # Phase 2A: the one sale lifecycle (Won, allocation, financials). Never
+    # blocks the payment: the customer_payments row above is already booked.
+    _lifecycle_record(db, link, row, method=method, sid=sid, pi_id=pi_id, by_sub=by_sub)
     try:
         try:
             left = _left_after(db, link)
@@ -1454,7 +1458,61 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
     return row
 
 
-def mark_paid_offline(db, link: PayLink, how: str, by: str = "") -> CustomerPayment | None:
+def _lifecycle_record(db, link: PayLink, row: CustomerPayment, *, method: str, sid: str | None,
+                      pi_id: str | None, by_sub: str = "") -> dict | None:
+    """Phase 2A (2026-12-02): hand one booked pay-link payment to
+    services/sale_lifecycle. Stripe money is verified; money a person marked
+    paid by hand is verified only when that person may verify offline
+    payments (system_config offline_payment_verifiers), else it is recorded
+    as unverified and queued for review. Never raises."""
+    from services import sale_lifecycle as sl
+    if link.kind not in sl.COLLECT_KINDS:
+        return None
+    if (getattr(link, "brand", None) or "") == "at":
+        return None   # A&T's Pressure Washing bill: not a Sterling sale
+    try:
+        lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
+        if lead is None:
+            return None
+        if sid:
+            key, aliases, source = f"stripe_session:{sid}", ([f"stripe_pi:{pi_id}"] if pi_id else []), "stripe"
+            status, actor, verified_by = "verified", "payment:stripe", "stripe"
+        else:
+            key, aliases, source = f"customer_payment:{row.id}", [], "offline"
+            ok = sl.can_verify_offline(db, by_sub)
+            status, actor, verified_by = ("verified" if ok else "unverified"), (by_sub or "staff"), (by_sub if ok else "")
+        inv_amount, credit, inv_kind = None, 0, ""
+        if link.items:
+            try:
+                inv_amount = sum(int(i.get("amount_cents") or 0) - int(i.get("discount_cents") or 0)
+                                 for i in json.loads(link.items))
+                credit = int(link.credit_cents or 0)
+            except (ValueError, TypeError, AttributeError):
+                inv_amount = None
+            inv_kind = "additional" if link.kind == "extra" else "final"
+        elif link.kind == "deposit":
+            inv_amount, inv_kind = int(row.amount_cents or 0), "deposit"
+        elif link.kind in ("balance", "extra"):
+            inv_amount, inv_kind = int(row.amount_cents or 0), ("additional" if link.kind == "extra" else "final")
+        job_value = int(link.job_total_cents) if link.job_total_cents else None
+        return sl.record_payment(
+            db, lead, source=source, payment_key=key, aliases=aliases, kind=link.kind,
+            amount_cents=int(row.amount_cents or 0), status=status, method=method or "", actor=actor,
+            verified_by=verified_by, settled_at=row.created_at or "", customer_payment_id=row.id,
+            stripe_session_id=sid or "", stripe_payment_intent_id=pi_id or "", job_value_cents=job_value,
+            closed_by_source=f"unknown (pay link made by {link.created_by or 'nobody on record'})",
+            invoice_key=f"paylink:{link.token}" if inv_amount else "", invoice_kind=inv_kind,
+            invoice_amount_cents=inv_amount, deposit_credit_cents=credit)
+    except Exception as e:  # noqa: BLE001 - the payment is booked; the lifecycle is reconciled later
+        logger.warning("sale lifecycle failed for %s: %s", link.token, e)
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+
+def mark_paid_offline(db, link: PayLink, how: str, by: str = "", by_sub: str = "") -> CustomerPayment | None:
     """Paid by check, cash, Zelle... (Scott, 2026-10-23: a check in an
     envelope on the barbecue grill). The link reads paid, the receipt page
     works, and the queue closes the job. Nothing happens twice."""
@@ -1464,7 +1522,7 @@ def mark_paid_offline(db, link: PayLink, how: str, by: str = "") -> CustomerPaym
         raise ValueError("This link was voided")
     if link.status == "paid":
         return None
-    return _book_paid(db, link, int(link.amount_cents or 0), how, by=by)
+    return _book_paid(db, link, int(link.amount_cents or 0), how, by=by, by_sub=by_sub)
 
 
 def _record_paid(db, link: PayLink, session, event_id: str | None) -> CustomerPayment:
@@ -1551,7 +1609,8 @@ def mark_pay_link_paid(token: str, body: MarkPaidBody, user: dict = Depends(requ
         if not link:
             raise HTTPException(status_code=404, detail="Not found")
         try:
-            mark_paid_offline(db, link, (body.how or "").strip().lower(), user.get("name") or user.get("sub") or "")
+            mark_paid_offline(db, link, (body.how or "").strip().lower(), user.get("name") or user.get("sub") or "",
+                              by_sub=(user.get("sub") or ""))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         return link_dict(link)
@@ -1686,6 +1745,9 @@ async def stripe_webhook(request: Request):
     if kind in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         session = _field(_field(event, "data"), "object")
         if (_field(session, "payment_status") or "") != "paid":
+            # ACH started: recorded as PENDING (never a sale) so the later
+            # success lands on the same payment. Phase 2A, additive.
+            _webhook_money_event(kind, event, session)
             return {"ok": True, "ignored": "not paid yet"}
         token = _field(_field(session, "metadata"), "pay_link") or ""
         db = get_db()
@@ -1702,4 +1764,63 @@ async def stripe_webhook(request: Request):
         meta = _field(session, "metadata")
         token = _field(meta, "pay_link") or ""
         log_event(_field(meta, "lead_id"), "stripe_payment_failed", f"{token}: lender declined")
+        _webhook_money_event(kind, event, session)
+    elif kind in MONEY_EVENTS:
+        _webhook_money_event(kind, event, _field(_field(event, "data"), "object"))
     return {"ok": True}
+
+
+# Phase 2A (2026-12-02): refunds, disputes and failed/pending bank payments
+# become distinct payment states in the sale lifecycle. Additive: the
+# Stripe endpoint must also be SUBSCRIBED to charge.refunded and
+# charge.dispute.* (a separate, owner-approved live step); until then these
+# branches simply never run.
+MONEY_EVENTS = ("charge.refunded", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed",
+                "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated")
+
+
+def _webhook_money_event(kind: str, event, obj) -> None:
+    """Never raises: Stripe gets its 200 either way."""
+    from services import sale_lifecycle as sl
+    db = get_db()
+    try:
+        g = lambda k: _field(obj, k)  # noqa: E731
+        if kind.startswith("checkout.session."):
+            sid = g("id")
+            token = _field(g("metadata"), "pay_link") or ""
+            link = db.query(PayLink).filter(PayLink.token == token).first() if token else None
+            lead = db.query(Lead).filter(Lead.id == link.lead_id).first() if link else None
+            if not (sid and link and lead) or link.kind not in sl.COLLECT_KINDS:
+                return
+            pi = g("payment_intent")
+            pi_id = pi if isinstance(pi, str) else (_field(pi, "id") if pi else None)
+            status = "failed" if kind.endswith("async_payment_failed") else "pending"
+            sl.record_payment(db, lead, source="stripe", payment_key=f"stripe_session:{sid}",
+                              aliases=[f"stripe_pi:{pi_id}"] if pi_id else [], kind=link.kind,
+                              amount_cents=int(g("amount_total") or link.amount_cents or 0), status=status,
+                              actor="payment:stripe", stripe_session_id=sid, stripe_payment_intent_id=pi_id or "")
+            return
+        pi = g("payment_intent")
+        pi_id = pi if isinstance(pi, str) else (_field(pi, "id") if pi else "")
+        if kind == "charge.refunded":
+            sl.record_refund(db, payment_key=f"stripe_pi:{pi_id}" if pi_id else "",
+                             refunded_total_cents=int(g("amount_refunded") or 0),
+                             event_key=_field(event, "id") or "", charge_id=g("id") or "")
+        else:
+            charge = g("charge")
+            charge_id = charge if isinstance(charge, str) else (_field(charge, "id") or "")
+            st = g("status") or ""
+            if kind == "charge.dispute.closed":
+                st = "won" if st in ("won", "warning_closed") else ("lost" if st == "lost" else st)
+            elif kind == "charge.dispute.funds_withdrawn":
+                st = st or "needs_response"
+            sl.record_dispute(db, payment_key=f"stripe_pi:{pi_id}" if pi_id else "", dispute_id=g("id") or "",
+                              dispute_status=st, amount_cents=int(g("amount") or 0), charge_id=charge_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Stripe %s handling failed: %s", kind, e)
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+    finally:
+        db.close()

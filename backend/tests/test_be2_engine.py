@@ -591,12 +591,16 @@ def test_eligibility_reasons(db):
 
 
 def test_eligibility_paid_only_counts_paid_deposit_full_balance(db):
+    # Phase 2A: ANY money from the customer (an extra included) keeps them out
+    # of sales outreach; an open (unpaid) link still doesn't.
     noon = T0 + timedelta(hours=2)
     lead = _lead(db)
-    db.add(PayLink(token="x1", lead_id=lead.id, kind="extra", amount_cents=100, status="paid", paid_at=T0.isoformat()))
     db.add(PayLink(token="x2", lead_id=lead.id, kind="deposit", amount_cents=25000, status="open"))
     db.commit()
     assert eligibility.can_send(db, lead, "sms", now=noon)[1] == "ok"
+    db.add(PayLink(token="x1", lead_id=lead.id, kind="extra", amount_cents=100, status="paid", paid_at=T0.isoformat()))
+    db.commit()
+    assert eligibility.can_send(db, lead, "sms", now=noon)[1] == "paid"
     db.add(PayLink(token="x3", lead_id=lead.id, kind="full", amount_cents=100, status="paid", paid_at=T0.isoformat()))
     db.commit()
     assert eligibility.can_send(db, lead, "sms", now=noon)[1] == "paid"

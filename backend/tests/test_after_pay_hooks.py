@@ -219,7 +219,9 @@ def test_a_paid_deposit_books_the_sale_and_the_final_books_the_real_number(db, g
     db.expire_all()
     e = db.get(Estimate, est.id)
     j = db.get(ScheduledJob, job.id)
-    assert e.closed_price == 1550 and "sold at $1,450.80" in e.closed_notes
+    # Phase 2A: the booked price is kept (it used to be overwritten with the
+    # collected total); what was collected is on the job and in the ledger.
+    assert e.closed_price == 1450.8 and "Collected $1,550 in the end (sold at $1,450.80)" in e.closed_notes
     assert float(j.amount_collected) == 1550 and j.payment_status == "paid"
 
 

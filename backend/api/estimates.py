@@ -55,17 +55,25 @@ def _dashboard_owned(lead) -> bool:
     return (getattr(lead, "sales_owner", "") or "ghl") == "dashboard"
 
 
-def _sales_stage_estimate_sent(db, lead, user: dict | None = None) -> None:
-    """Move a dashboard-owned lead to estimate_sent on the 5-stage board
-    (audit row + TOTAL card). Called after the send path has committed."""
-    if not _dashboard_owned(lead):
-        return
+def _sales_stage_estimate_sent(db, lead, user: dict | None = None, estimate_id: str = "") -> None:
+    """The estimate was SUCCESSFULLY delivered (Phase 2B: every caller now
+    calls this only after the text or email actually went out). Stamps
+    estimates.sent_by + the first-presentation anchor for every lead; moves
+    a dashboard-owned lead to Estimate Presented (audit row + outbox)."""
     try:
         from services.sales_stage import mark_estimate_sent
         actor = ((user or {}).get("sub") or "").strip() or "system"
-        mark_estimate_sent(db, lead, actor=actor)
+        mark_estimate_sent(db, lead, actor=actor, estimate_id=estimate_id or "")
     except Exception as e:  # noqa: BLE001 - the customer already has the estimate
         logger.warning(f"sales_stage estimate_sent failed for {lead.id}: {e}")
+    # Phase 2D: what the customer got, frozen (estimate_versions_on only).
+    if estimate_id:
+        try:
+            from services.estimate_quality import snapshot_if_on
+            est = db.query(Estimate).filter(Estimate.id == estimate_id).first()
+            snapshot_if_on(db, est, actor=((user or {}).get("sub") or "").strip() or "system", reason="sent")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"estimate version (sent) failed for {estimate_id}: {e}")
 
 
 def _estimate_sms_block_reason(db, lead) -> str:
@@ -399,6 +407,9 @@ class ApproveBody(BaseModel):
     # The numbered scope drawing confirmed for this send: "current", a filed
     # drawing's id, or "none". Interactive sends freeze it with the prices.
     scope_drawing: str | None = None
+    # Phase 2D: the sender read the pre-send quality warnings. Only matters
+    # when estimate_quality_block_on is on (then 'error' warnings block).
+    acknowledge_warnings: bool = False
 
 
 def _proposal_version_for(db, lead, requested: bool | None) -> str:
@@ -469,7 +480,7 @@ def _send_estimate_email_copy(lead, proposal_url: str, tiers_dict: dict) -> tupl
 
 
 @router.get("/estimates")
-def list_estimates(status: str | None = Query(None)):
+def list_estimates(status: str | None = Query(None), user: dict = Depends(require_staff)):
     db = get_db()
     try:
         q = db.query(Estimate)
@@ -482,7 +493,7 @@ def list_estimates(status: str | None = Query(None)):
 
 
 @router.get("/estimates/sent-log")
-def sent_log(limit: int = Query(200), offset: int = Query(0)):
+def sent_log(limit: int = Query(200), offset: int = Query(0), user: dict = Depends(require_staff)):
     """Return sent estimates with lead info, sqft, and full pricing breakdown."""
     db = get_db()
     try:
@@ -585,7 +596,7 @@ def sent_log(limit: int = Query(200), offset: int = Query(0)):
 
 
 @router.get("/estimates/pending-action")
-def pending_action(pipeline_version: str | None = Query(None)):
+def pending_action(pipeline_version: str | None = Query(None), user: dict = Depends(require_staff)):
     """Estimates that need VA action: green/yellow ready to send, red needing review."""
     db = get_db()
     try:
@@ -621,7 +632,7 @@ def pending_action(pipeline_version: str | None = Query(None)):
 
 
 @router.get("/estimates/{estimate_id}")
-def get_estimate(estimate_id: str):
+def get_estimate(estimate_id: str, user: dict = Depends(require_staff)):
     db = get_db()
     try:
         est = db.query(Estimate).filter(Estimate.id == estimate_id).first()
@@ -633,7 +644,7 @@ def get_estimate(estimate_id: str):
 
 
 @router.post("/estimates/{estimate_id}/preview-pdf")
-def preview_estimate_pdf(estimate_id: str, body: PreviewBody | None = None):
+def preview_estimate_pdf(estimate_id: str, body: PreviewBody | None = None, user: dict = Depends(require_staff)):
     """Generate a preview of the filled PDF and return base64 JPEG pages."""
     db = get_db()
     try:
@@ -1076,7 +1087,7 @@ def _approve_estimate_background(
                         actor_sub=sender_sub, actor_name=sender_name,
                         occurred_at=now, channel="sms",
                     )
-                    _sales_stage_estimate_sent(db, lead, {"sub": sender_sub})
+                    _sales_stage_estimate_sent(db, lead, {"sub": sender_sub}, estimate_id)
                 # CRITICAL — send_sms already retries 3x internally. If it
                 # still returned False, that's a PERMANENT failure (GHL
                 # auth/contact-validation/A2P 10DLC/etc). VA already got
@@ -1099,6 +1110,10 @@ def _approve_estimate_background(
                 f"Email result: {email_info} ({lead.contact_email or 'no email'})",
                 {"token": token, "email_to": lead.contact_email or "", "email_sent": email_ok},
             )
+            if email_ok:
+                # Delivered by email (the SMS branch above covers texts). A
+                # no-op when the text already moved it (same stage).
+                _sales_stage_estimate_sent(db, lead, {"sub": sender_sub}, estimate_id)
 
         # ── GHL note + tag ────────────────────────────────────────────
         if lead.ghl_contact_id:
@@ -1236,6 +1251,22 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
                 detail="Scheduled sends currently support SMS only. Send email immediately or schedule SMS.",
             )
 
+        # Phase 2D: pre-send quality warnings. Shown in the response; they
+        # block only with estimate_quality_block_on (error level, until the
+        # sender acknowledges them). A failing check never blocks a send.
+        quality_warnings: list = []
+        try:
+            from services import estimate_quality as eq
+            quality_warnings = eq.quality_checks(db, est, lead)
+            blockers = eq.blocking(db, quality_warnings)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"estimate quality checks failed for {estimate_id}: {e}")
+            blockers = []
+        if blockers and not (body and body.acknowledge_warnings):
+            raise HTTPException(status_code=409, detail={
+                "message": "Check these before sending: " + " ".join(w["message"] for w in blockers),
+                "quality_warnings": quality_warnings})
+
         settings = get_settings()
         now = _now()
 
@@ -1286,7 +1317,10 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
             log_event(lead.id, "proposal_frozen", f"{n_opts} option{'s' if n_opts != 1 else ''} on this proposal"
                       + (f", drawing {body.scope_drawing}" if body and body.scope_drawing and n_opts == 1 else ""))
         db.commit()
-        _sales_stage_estimate_sent(db, lead, user)
+        # Phase 2B: Estimate Presented moves only once the customer actually
+        # got it (_approve_estimate_background on SMS/email success, or the
+        # SMS worker for a scheduled send). It used to move here, before the
+        # background send ran, so a failed or scheduled send still counted.
 
         try:
             from services.lead_activity import record_activity
@@ -1328,6 +1362,7 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
         result["sms_scheduled"] = bool(scheduled_send_at)
         result["scheduled_send_at"] = scheduled_send_at
         result["opportunity_created"] = opportunity_created
+        result["quality_warnings"] = quality_warnings
         return result
 
     except HTTPException:
@@ -1408,7 +1443,8 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
         _mark_lead_estimate_sent(lead)
         lead.updated_at = now
         db.commit()
-        _sales_stage_estimate_sent(db, lead, user)
+        # Phase 2B: Estimate Presented moves on the successful text below,
+        # not here (a failed text is not a presentation).
 
         try:
             from services.lead_activity import record_activity
@@ -1447,6 +1483,7 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
                     actor_sub=sub.strip(), actor_name=name.strip(),
                     occurred_at=now, channel="custom_pdf",
                 )
+                _sales_stage_estimate_sent(db, lead, user, estimate_id)
             if not sms_sent:
                 _alert_team_sms_failure(
                     customer_name=lead.contact_name or "(unnamed)",
@@ -1494,7 +1531,7 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
 
 
 @router.get("/leads/{lead_id}/custom-proposals")
-def list_custom_proposals(lead_id: str):
+def list_custom_proposals(lead_id: str, user: dict = Depends(require_staff)):
     """Active custom-PDF proposals for a lead — powers the manage/cancel list
     on the send card. Cancelled ones drop off. Cancel each via the standard
     /estimates/{estimate_id}/cancel using the estimate_id returned here."""
@@ -1529,7 +1566,7 @@ def list_custom_proposals(lead_id: str):
 
 
 @router.get("/sms-queue")
-def get_sms_queue(status: str = Query("pending")):
+def get_sms_queue(status: str = Query("pending"), user: dict = Depends(require_staff)):
     """List scheduled SMS messages."""
     db = get_db()
     try:
@@ -1559,7 +1596,7 @@ def get_sms_queue(status: str = Query("pending")):
 
 
 @router.post("/sms-queue/{message_id}/cancel")
-def cancel_scheduled_sms(message_id: str):
+def cancel_scheduled_sms(message_id: str, user: dict = Depends(require_staff)):
     """Cancel a pending scheduled SMS."""
     db = get_db()
     try:
@@ -1580,7 +1617,7 @@ def cancel_scheduled_sms(message_id: str):
 
 
 @router.post("/sms-queue/{message_id}/send-now")
-def send_scheduled_sms_now(message_id: str):
+def send_scheduled_sms_now(message_id: str, user: dict = Depends(require_staff)):
     """Force-send a scheduled SMS immediately."""
     db = get_db()
     try:
@@ -1610,7 +1647,7 @@ def send_scheduled_sms_now(message_id: str):
 
 
 @router.post("/estimates/{estimate_id}/request-review")
-def request_review(estimate_id: str):
+def request_review(estimate_id: str, user: dict = Depends(require_staff)):
     """Send quick-approve SMS to Alan for a RED estimate."""
     db = get_db()
     try:
@@ -1726,7 +1763,7 @@ class BreakdownOverrideBody(BaseModel):
 
 
 @router.put("/estimates/{estimate_id}/breakdown")
-def override_breakdown(estimate_id: str, body: BreakdownOverrideBody):
+def override_breakdown(estimate_id: str, body: BreakdownOverrideBody, user: dict = Depends(require_staff)):
     """Override the estimate breakdown and recompute the three prices from it.
 
     Each tier is its own base line plus every surcharge line — see
@@ -1765,6 +1802,10 @@ def override_breakdown(estimate_id: str, body: BreakdownOverrideBody):
         est.estimate_low = new_signature
         est.estimate_high = new_signature
         db.commit()
+        # Phase 2D: version history (estimate_versions_on only; never raises).
+        from services.estimate_quality import snapshot_if_on
+        snapshot_if_on(db, est, actor=(user.get("sub") if isinstance(user, dict) else "") or "",
+                       reason="breakdown_edited")
 
         log_event(est.lead_id, "breakdown_overridden",
                   f"Manual breakdown edit: Essential ${new_essential:,.2f} / Signature ${new_signature:,.2f} / Legacy ${new_legacy:,.2f}")
@@ -1913,6 +1954,7 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
             lead.updated_at = now
 
             proposal_url = proposal_link(token, lead.division)
+            _delivered = False   # Phase 2B: Estimate Presented only on a real delivery
 
             # Resolve channels. At least one must be on.
             send_sms_flag = bool(body.send_sms)
@@ -1942,6 +1984,7 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
                 log_event(lead.id, "estimate_sent_to_customer",
                           f"{'SMS sent' if sms_sent else 'SMS FAILED'}: {proposal_url}")
                 if sms_sent:
+                    _delivered = True
                     _record_estimate_sent(
                         lead_id=lead.id, estimate_id=est.id,
                         tiers=tiers_dict, sig_price=sig_price,
@@ -1967,6 +2010,7 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
                     "estimate_emailed_to_customer" if email_ok else "estimate_email_skipped",
                     f"Email result: {email_info} ({lead.contact_email or 'no email'})",
                 )
+                _delivered = _delivered or bool(email_ok)
 
             # GHL tag + note. "estimate sent" with a space matches Alan's
             # GHL workflow vocabulary, which is what P1 Sterling Estimate
@@ -1990,8 +2034,8 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
             publish("estimate_sent", {"lead_id": lead.id, "contact_name": lead.contact_name})
 
         db.commit()
-        if body.send:
-            _sales_stage_estimate_sent(db, lead, user)
+        if body.send and _delivered:
+            _sales_stage_estimate_sent(db, lead, user, est.id)
 
         result = est.to_dict()
         result["proposal_url"] = proposal_link(token, lead.division) if body.send else None
@@ -2022,7 +2066,7 @@ V2_REQUOTE_REQUESTED_STAGE_ID = ""
 
 
 @router.get("/correction-requests")
-def list_correction_requests(status: str = Query("pending")):
+def list_correction_requests(status: str = Query("pending"), user: dict = Depends(require_staff)):
     """List correction requests. Default returns pending; pass status=resolved
     or status=all for the others. Used by the dashboard red alert card."""
     db = get_db()
@@ -2047,7 +2091,7 @@ def list_correction_requests(status: str = Query("pending")):
 
 
 @router.post("/correction-requests/{request_id}/resolve")
-def resolve_correction_request(request_id: str):
+def resolve_correction_request(request_id: str, user: dict = Depends(require_staff)):
     """Mark a correction request as resolved. Clears Estimate.correction_pending
     if there are no other unresolved requests for the same estimate."""
     db = get_db()
@@ -2088,7 +2132,7 @@ def resolve_correction_request(request_id: str):
 
 
 @router.post("/estimates/{estimate_id}/precall")
-def log_precall(estimate_id: str, body: PrecallBody):
+def log_precall(estimate_id: str, body: PrecallBody, user: dict = Depends(require_staff)):
     """Log whether the VA made a pre-estimate call."""
     db = get_db()
     try:
@@ -2187,23 +2231,19 @@ def close_estimate(estimate_id: str, body: CloseBody, user: dict = Depends(requi
                   f"Closed: {body.tier.title()} — ${final_price:,.2f}",
                   {"tier": body.tier, "revenue": final_price})
 
-        # The win, with a price and a name on it. `source="app"` marks this
-        # as the BOOKED record — the deal agreed, by this rep, at this price.
-        # QuickBooks writes a separate COLLECTED record when the invoice is
-        # paid. See WON_BOOKED_SOURCES / WON_COLLECTED_SOURCES: rollups read
-        # one or the other, never both, or every deal counts twice.
+        # Phase 2A (2026-12-02): closing an estimate records the tier and
+        # price the customer chose; it is NOT a sale. Closed Won comes only
+        # from verified money or an authorized override
+        # (services/sale_lifecycle.py), which writes the one booked WON
+        # event per sale. This used to write a second, unverified WON
+        # (never used in production: 0 rows).
         try:
-            from services import sales_events
-            sales_events.record(
-                sales_events.WON, est.lead_id, user,
-                value=final_price,
-                detail={"estimate_id": est.id, "tier": body.tier},
-                occurred_at=est.closed_at,
-                source=sales_events.SOURCE_APP,
-                dedupe_key=f"won:estimate:{est.id}",
-            )
+            from services.sale_lifecycle import _audit
+            _audit(db, est.lead_id, actor=(user or {}).get("sub") or "", event="estimate_closed_unverified",
+                   to_value=est.id, reason=f"{body.tier} {final_price:.2f}: not a sale until money or an override")
+            db.commit()
         except Exception:
-            logger.exception("Could not record won funnel event (non-fatal)")
+            logger.exception("Could not audit estimate close (non-fatal)")
 
         return est.to_dict()
     except HTTPException:
@@ -2216,7 +2256,7 @@ def close_estimate(estimate_id: str, body: CloseBody, user: dict = Depends(requi
 
 
 @router.post("/estimates/{estimate_id}/reopen")
-def reopen_estimate(estimate_id: str):
+def reopen_estimate(estimate_id: str, user: dict = Depends(require_staff)):
     """Revert a closed estimate back to sent status."""
     db = get_db()
     try:
@@ -2243,7 +2283,8 @@ def reopen_estimate(estimate_id: str):
 
         db.commit()
 
-        log_event(est.lead_id, "estimate_reopened", "Deal reopened — reverted to sent")
+        log_event(est.lead_id, "estimate_reopened",
+                  f"Deal reopened — reverted to sent (by {(user.get('sub') if isinstance(user, dict) else '') or 'unknown'})")
         return est.to_dict()
     except HTTPException:
         raise
@@ -2255,7 +2296,7 @@ def reopen_estimate(estimate_id: str):
 
 
 @router.post("/estimates/{estimate_id}/cancel")
-def cancel_estimate(estimate_id: str):
+def cancel_estimate(estimate_id: str, user: dict = Depends(require_staff)):
     """Cancel a sent estimate — reverts to pending, marks proposal cancelled."""
     db = get_db()
     try:
@@ -2288,7 +2329,8 @@ def cancel_estimate(estimate_id: str):
         db.commit()
 
         log_event(est.lead_id, "estimate_cancelled",
-                  f"Estimate cancelled for {lead.contact_name if lead else 'unknown'}")
+                  f"Estimate cancelled for {lead.contact_name if lead else 'unknown'} "
+                  f"(by {(user.get('sub') if isinstance(user, dict) else '') or 'unknown'})")
         publish("estimate_cancelled", {"lead_id": est.lead_id, "estimate_id": est.id})
 
         return est.to_dict()

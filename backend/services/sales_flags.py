@@ -6,6 +6,23 @@ and is turned on from system_config without a deploy, one at a time:
   followup_shadow           the engine logs what it would send and sends nothing
   historical_recovery_on    recovery cohorts may be enrolled
   meta_capi_on              Meta Conversions API events are sent
+  sales_outbox_sender_on    the sales outbox sender may run at all (Phase 2B, 2026-12-02)
+  ghl_opportunity_sync_on   the sender may push Sterling Sales stage/status/value to GHL
+
+Phase 2D (2026-12-02), all off:
+  channel_prefs_on          staff may record text-only / email-only / no-calls / STOP
+                            preferences, and PERSON-sent texts/emails honour them too
+                            (automated sends always honour recorded restrictions)
+  estimate_versions_on      every estimate save / edit / send stores a version snapshot
+  estimate_quality_block_on the pre-send quality warnings block Approve & Send until
+                            acknowledged (off = warnings are shown only)
+  estimate_corrections_on   staff can open an "estimate_correction" task
+  final_payment_won_on      a verified FINAL invoice payment with no sale yet marks Won
+  call_consolidation_on     a human call task and an automated touch (or two call
+                            tasks) within call_consolidation_days merge into one task
+  project_examples_on       {{project_example}} resolves to an approved example
+                            (off = any step using it is skipped, never sent raw)
+  project_examples_price_band_on  examples may include their price band
 
 `followup_master_on` (existing) stays the master kill switch for all
 automated sends.
@@ -18,6 +35,23 @@ FOLLOWUP_SHADOW = "followup_shadow"
 HISTORICAL_RECOVERY = "historical_recovery_on"
 META_CAPI = "meta_capi_on"
 FOLLOWUP_MASTER = "followup_master_on"
+# Phase 2B (2026-12-02). Both must be on before a single GHL opportunity
+# write leaves the outbox; Meta also needs META_CAPI (and has no sender yet).
+SALES_OUTBOX_SENDER = "sales_outbox_sender_on"
+GHL_OPPORTUNITY_SYNC = "ghl_opportunity_sync_on"
+# Phase 2D (2026-12-02)
+CHANNEL_PREFS = "channel_prefs_on"
+ESTIMATE_VERSIONS = "estimate_versions_on"
+ESTIMATE_QUALITY_BLOCK = "estimate_quality_block_on"
+ESTIMATE_CORRECTIONS = "estimate_corrections_on"
+FINAL_PAYMENT_WON = "final_payment_won_on"
+CALL_CONSOLIDATION = "call_consolidation_on"
+PROJECT_EXAMPLES = "project_examples_on"
+PROJECT_EXAMPLES_PRICE_BAND = "project_examples_price_band_on"
+
+# Numeric settings (system_config), not switches.
+CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
+CALL_CONSOLIDATION_DAYS_DEFAULT = 2.0
 
 _DEFAULTS = {
     CLOSER_ROUTING: "false",
@@ -26,6 +60,16 @@ _DEFAULTS = {
     HISTORICAL_RECOVERY: "false",
     META_CAPI: "false",
     FOLLOWUP_MASTER: "false",
+    SALES_OUTBOX_SENDER: "false",
+    GHL_OPPORTUNITY_SYNC: "false",
+    CHANNEL_PREFS: "false",
+    ESTIMATE_VERSIONS: "false",
+    ESTIMATE_QUALITY_BLOCK: "false",
+    ESTIMATE_CORRECTIONS: "false",
+    FINAL_PAYMENT_WON: "false",
+    CALL_CONSOLIDATION: "false",
+    PROJECT_EXAMPLES: "false",
+    PROJECT_EXAMPLES_PRICE_BAND: "false",
 }
 
 
@@ -41,3 +85,14 @@ def is_on(db, key: str) -> bool:
 
 def all_flags(db) -> dict:
     return {k: is_on(db, k) for k in _DEFAULTS}
+
+
+def number(db, key: str, default: float) -> float:
+    """A numeric setting from system_config; unreadable or bad = default."""
+    from database import SystemConfig
+    try:
+        raw = SystemConfig.get(db, key, str(default))
+        val = float(str(raw).strip())
+        return val if val > 0 else default
+    except Exception:  # noqa: BLE001
+        return default

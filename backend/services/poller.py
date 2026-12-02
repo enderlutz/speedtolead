@@ -93,7 +93,7 @@ from services.pipeline_stages import (  # noqa: E402
 _STAGE_ORDER_TOTAL: dict[str, int] = {sid: i for i, (sid, _) in enumerate(TOTAL_STAGE_IDS_IN_ORDER)}
 _CFG_TOTAL = _PipelineCfg(
     name=TOTAL_PIPELINE_NAME, version=PIPELINE_VERSION_TOTAL, brand="sterling",
-    board_label="Sales board (TOTAL)", stage_order=_STAGE_ORDER_TOTAL,
+    board_label="Sales board (Sterling Sales)", stage_order=_STAGE_ORDER_TOTAL,
     estimate_sent_order=_STAGE_ORDER_TOTAL.get(TOTAL_STAGE_ESTIMATE_SENT, 2),
     stage_name_by_id=TOTAL_STAGE_NAME_BY_ID, pipeline_id=TOTAL_PIPELINE_ID,
 )
@@ -160,6 +160,14 @@ def _find_pipeline_and_stages(location_id: str, cfg: "_PipelineCfg" = _CFG_A) ->
         # We still need stage IDs — fetch opportunities for all stages using search
         return cached_pid, {}
 
+    # Phase 2B (2026-12-02): "Sterling Sales" contains "sterling", so B's name
+    # match could pick it up instead of "STERLING" depending on the order GHL
+    # lists pipelines. Name matches never take the Sterling Sales pipeline
+    # (only an exact-id config does), and an exact name beats a substring.
+    if not cfg.pipeline_id:
+        from services.pipeline_stages import SALES_PIPELINE_ID
+        pipelines = [p for p in pipelines if p.get("id") != SALES_PIPELINE_ID]
+        pipelines = sorted(pipelines, key=lambda p: (p.get("name") or "").lower().strip() != cfg.name)
     for p in pipelines:
         name = (p.get("name") or "").lower().strip()
         if (p.get("id") == cfg.pipeline_id) if cfg.pipeline_id else (cfg.name in name):
@@ -325,6 +333,15 @@ def _sync_location(location_id: str, label: str, cfg: "_PipelineCfg" = _CFG_A,
                         if stage_changed:
                             existing.ghl_pipeline_stage_id = stage_id
                             changed = True
+                            if cfg.version == PIPELINE_VERSION_TOTAL:
+                                # Sterling Sales card moved in GHL: the mirror
+                                # field follows, sales_stage never does (a drag
+                                # is not a payment). Conflicts go to review.
+                                try:
+                                    from services.sales_stage import observe_ghl_stage
+                                    observe_ghl_stage(db, existing, stage_id)
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(f"Poller: GHL stage conflict check failed for {existing.id}: {e}")
                             logger.info(f"Poller: synced stage for lead {existing.id} -> {stage_id} ({stage_name})")
                             # Stage-change hooks — fire both on every
                             # detected stage transition:

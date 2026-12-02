@@ -35,7 +35,14 @@ from sqlalchemy.exc import IntegrityError
 
 logger = logging.getLogger(__name__)
 
-KINDS = ("new_lead", "closer_handback", "promised_callback", "followup_touch")
+# agreed_reconnect: the human call at the end of an explicit no-contact period.
+# Its own kind so it never merges into an unrelated pending promised_callback
+# (one pending task per (lead, kind)).
+# estimate_correction (Phase 2D): staff marked "customer says the scope or
+# measurement is wrong"; finishing it needs a new estimate version
+# (services/estimate_quality.resolve_correction).
+KINDS = ("new_lead", "closer_handback", "promised_callback", "followup_touch", "agreed_reconnect",
+         "estimate_correction")
 CLOSER_KINDS = ("new_lead", "closer_handback")
 AVAILABILITY = ("available", "on_call", "off")
 FOLLOWUP_FALLBACK = "Geoconda"
@@ -82,7 +89,9 @@ def create_task(db, lead_id: str, kind: str, *, assigned_to: str = "", due_at: s
         if existing is not None:
             return existing
         raise
-    return task
+    # Phase 2D two-day rule (off unless call_consolidation_on): the call
+    # task that survives a merge is returned.
+    return consolidate_calls(db, task)
 
 
 def finish_task(db, task, outcome: str = "done", status: str = "done") -> None:
@@ -226,3 +235,112 @@ def route_to_closer(db, lead, *, reason: str, prefer: str = ""):
     except Exception as e:  # noqa: BLE001 - an alert never blocks the hand-back
         logger.warning("sales tasks: hand-back alert failed for %s: %s", lead.id, e)
     return task
+
+
+# ── Two-day call consolidation (Phase 2D, OFF pending owner approval) ──────
+#
+# With sales_flags `call_consolidation_on`, a human call task and an
+# automated touch (or two call tasks) for the same lead whose due times fall
+# within `call_consolidation_days` (default 2) become ONE task: the human
+# one is kept (agreed reconnect > promised callback > ready-to-close >
+# sequence call), else the earlier one; the merged one is cancelled with
+# outcome "merged_into:<id>" and noted on the kept task. An agreed reconnect
+# is never merged away (automated outreach waits on it). The follow-up
+# engine also skips an automated text/email that falls inside the window of
+# a pending human call task (services/followup_engine, same switch).
+
+CALL_TASK_KINDS = ("agreed_reconnect", "promised_callback", "closer_handback", "followup_touch")
+HUMAN_CALL_KINDS = ("agreed_reconnect", "promised_callback", "closer_handback")
+_KEEP_RANK = {"agreed_reconnect": 0, "promised_callback": 1, "closer_handback": 2, "followup_touch": 3}
+
+
+def _parse_due(s: str):
+    if not s:
+        return None
+    try:
+        d = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def consolidation_on(db) -> bool:
+    from services import sales_flags
+    return sales_flags.is_on(db, sales_flags.CALL_CONSOLIDATION)
+
+
+def consolidation_window(db):
+    from datetime import timedelta
+    from services import sales_flags
+    days = sales_flags.number(db, sales_flags.CALL_CONSOLIDATION_DAYS, sales_flags.CALL_CONSOLIDATION_DAYS_DEFAULT)
+    return timedelta(days=days)
+
+
+def _keep_order(t):
+    return (_KEEP_RANK.get(t.kind, 9), t.due_at or "", t.created_at or "")
+
+
+def _merge(db, keep, drop) -> None:
+    due = (drop.due_at or "")[:16].replace("T", " ")
+    what = f"[Merged {drop.kind.replace('_', ' ')} due {due}]"
+    extra = (drop.note or "").strip()[:300]
+    keep.note = f"{keep.note or ''}\n{what} {extra}".strip()
+    drop.status = "cancelled"
+    drop.outcome = f"merged_into:{keep.id}"
+    drop.completed_at = _now_iso()
+    from services.sales_stage import audit
+    audit(db, keep.lead_id, actor="system", event="task_merged", from_value=drop.id, to_value=keep.id,
+          reason=f"{drop.kind} -> {keep.kind} (two-day rule)")
+
+
+def consolidate_calls(db, task):
+    """Merge `task` with any other pending call task for its lead inside the
+    window. Returns the task that is kept. No-op unless the switch is on."""
+    if task is None or task.kind not in CALL_TASK_KINDS or task.status != "pending":
+        return task
+    try:
+        if not consolidation_on(db):
+            return task
+    except Exception:  # noqa: BLE001 - an unreadable switch means off
+        return task
+    from database import TaskFollowUp
+    window = consolidation_window(db)
+    keep = task
+    others = (db.query(TaskFollowUp)
+              .filter(TaskFollowUp.lead_id == task.lead_id, TaskFollowUp.status == "pending",
+                      TaskFollowUp.kind.in_(CALL_TASK_KINDS), TaskFollowUp.id != task.id)
+              .all())
+    for other in sorted(others, key=lambda t: t.due_at or ""):
+        a, b = _parse_due(keep.due_at), _parse_due(other.due_at)
+        if a is None or b is None or abs(a - b) > window:
+            continue
+        winner, loser = sorted((keep, other), key=_keep_order)
+        _merge(db, winner, loser)
+        keep = winner
+    db.flush()
+    return keep
+
+
+def human_call_task_near(db, lead_id: str, when) -> object | None:
+    """The pending human call task within the window of `when` (a datetime),
+    when the two-day rule is on. None otherwise."""
+    try:
+        if not consolidation_on(db):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    from database import TaskFollowUp
+    window = consolidation_window(db)
+    for t in (db.query(TaskFollowUp)
+              .filter(TaskFollowUp.lead_id == lead_id, TaskFollowUp.status == "pending",
+                      TaskFollowUp.kind.in_(HUMAN_CALL_KINDS)).all()):
+        d = _parse_due(t.due_at)
+        if d is not None and abs(d - when) <= window:
+            return t
+    return None
+
+
+def note_merged_touch(db, task, *, kind: str, due_iso: str, body: str = "") -> None:
+    """Record on the kept call task that an automated touch was folded in."""
+    due = (due_iso or "")[:16].replace("T", " ")
+    task.note = f"{task.note or ''}\n[Merged automated {kind} due {due}] {(body or '').strip()[:300]}".strip()

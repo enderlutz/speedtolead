@@ -291,7 +291,7 @@ def close_out(lead_id: str, body: CloseBody, user: dict = Depends(require_perm("
         # works and nothing stays "Invoice sent".
         from api.stripe_pay import mark_paid_offline
         for l in db.query(PayLink).filter(PayLink.lead_id == lead_id, PayLink.kind.in_(BILL_KINDS), PayLink.status == "open").all():
-            mark_paid_offline(db, l, how, _actor(user))
+            mark_paid_offline(db, l, how, _actor(user), by_sub=(user.get("sub") or ""))
         log_event(lead_id, "invoice_closed", f"Paid & closed ({CLOSE_HOW[how]}) by {job.closed_by}")
         return {"ok": True}
     finally:

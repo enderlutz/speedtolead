@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Panel } from "@/components/Panel";
 import { ACCENT } from "@/lib/accents";
 import { ReadyToClosePicker } from "@/components/ReadyToClose";
-import { isNotLive, READY_TO_CLOSE_REASONS, salesApi, type ReadyToCloseReason, type SalesTask, type SalesTaskOutcome } from "@/lib/api";
+import { isNotLive, READY_TO_CLOSE_REASONS, salesApi, type ReadyToCloseReason, type SalesActionRow, type SalesTask, type SalesTaskOutcome } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
 const TZ = "America/Chicago";
@@ -24,6 +24,8 @@ const KIND_LABEL: Record<string, string> = {
   new_lead: "New lead",
   closer_handback: "Ready to close",
   promised_callback: "Promised call-back",
+  agreed_reconnect: "Agreed reconnect",
+  estimate_correction: "Estimate correction",
   followup_touch: "Follow-up",
   manual: "Reminder",
 };
@@ -150,6 +152,8 @@ export default function FollowUpQueue() {
         <p className="rounded-xl border border-dashed p-6 text-center text-[15px] text-muted-foreground">Nothing due. Every follow-up is done. 🎉</p>
       ) : null}
 
+      <DoNow />
+
       {state === "ok" && current && view === "card" ? (
         <TaskCard key={current.id} task={current} position={position} total={tasks.length} onDone={finish} />
       ) : null}
@@ -168,6 +172,49 @@ export default function FollowUpQueue() {
               </span>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** "Do now" (Phase 2D): the read-only ranked sales action queue. Plain
+ *  list, closed by default. Greyed rows can't be contacted and say why. */
+function DoNow() {
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<SalesActionRow[] | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    if (!open || rows) return;
+    salesApi.actionQueue().then(setRows).catch((e) => setErr(isNotLive(e) ? "Not live yet." : errMessage(e, "Couldn't load")));
+  }, [open, rows]);
+  const verb = (a: SalesActionRow["suggested_action"]) => (a === "call" ? "Call" : a === "text" ? "Text" : a === "email" ? "Email" : "");
+  return (
+    <div className="rounded-xl border bg-card">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
+        className="flex min-h-11 w-full items-center justify-between px-3 text-left text-[15px] font-semibold">
+        Do now (whole team)
+        <ChevronRight className={cn("h-4 w-4 transition-transform", open && "rotate-90")} />
+      </button>
+      {open ? (
+        <div className="divide-y border-t">
+          {err ? <p className="p-3 text-sm text-muted-foreground">{err}</p> : null}
+          {!rows && !err ? <p className="p-3 text-sm text-muted-foreground"><Loader2 className="mr-1 inline h-4 w-4 animate-spin" />Loading…</p> : null}
+          {rows && !rows.length ? <p className="p-3 text-sm text-muted-foreground">Nothing waiting.</p> : null}
+          {(rows || []).map((r) => (
+            <Link key={`${r.type}:${r.lead_id}`} to={`/leads/${r.lead_id}`}
+              className={cn("block px-3 py-3 hover:bg-muted/50", r.blocked && "opacity-50")}>
+              <span className="flex items-baseline justify-between gap-2">
+                <span className="truncate text-base font-semibold">{r.contact_name || "Customer"}</span>
+                <span className="shrink-0 text-sm text-muted-foreground tabular-nums">{r.age_text}</span>
+              </span>
+              <span className="block text-sm font-semibold">{r.type_label}{r.owner || r.assignee ? ` · ${r.assignee || r.owner}` : ""}</span>
+              <span className="block text-[15px] text-muted-foreground">{r.reason}</span>
+              <span className="block text-sm font-semibold">
+                {r.blocked ? `Don't contact: ${r.blocked_reason}` : `${verb(r.suggested_action)}${r.contact_status ? ` (${r.contact_status})` : ""}`}
+              </span>
+            </Link>
           ))}
         </div>
       ) : null}
@@ -269,8 +316,8 @@ function TaskCard({ task: t, position, total, onDone }: { task: SalesTask; posit
               <Input type="date" min={today} value={waitDay} onChange={(e) => setWaitDay(e.target.value)} className="mt-1 h-11 text-base" />
             </label>
             <Button className="min-h-11 w-full" disabled={!waitDay || !!busy}
-              onClick={() => void send("deferred", { defer_until: houstonMorning(waitDay), note: `Customer asked to wait until ${waitDay}` }, "Paused until then")}>
-              Pause until {waitDay || "…"}
+              onClick={() => void send("deferred", { defer_until: houstonMorning(waitDay), note: `Customer asked to wait until ${waitDay}` }, "No automated texts until then; a call-back is set for that day")}>
+              No contact until {waitDay || "…"}
             </Button>
           </div>
         ) : null}

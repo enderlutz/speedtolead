@@ -1,9 +1,18 @@
-"""The 5-stage sales pipeline (sprint 2026-12-01, WS-BE3).
+"""The six-stage sales pipeline (sprint 2026-12-01 WS-BE3; six stages and
+the Sterling Sales retarget in Phase 2B, 2026-12-02).
 
     new_lead -> info_needed | estimate_sent | closed
-    info_needed -> estimate_sent | closed
-    estimate_sent -> won | closed
-    won, closed: terminal (admin override only)
+    info_needed -> estimate_sent | closed | campaign_completed
+    estimate_sent -> closed | campaign_completed        (won: payment/override only)
+    won, closed, campaign_completed: terminal (override, or a verified new
+    inquiry through reopen_on_new_inquiry)
+
+Stored keys stay 'estimate_sent' and 'closed'; the brief's names
+'estimate_presented' and 'closed_lost' are accepted everywhere as aliases
+(pipeline_stages.normalize_stage). Closed Lost always needs a reason.
+Won is reached only through services/sale_lifecycle.py (verified money or
+an authorized override). GHL mirroring goes through the durable outbox
+(services/sales_outbox.py), never a direct HTTP call from a transition.
 
 `transition()` is the only place `lead.sales_stage` changes. Every change
 writes a `sales_audit_log` row. For leads the dashboard owns
@@ -33,18 +42,19 @@ from services import pipeline_stages as ps
 logger = logging.getLogger(__name__)
 
 STAGES = ps.SALES_STAGES
-TERMINAL = ("won", "closed")
+TERMINAL = ("won", "closed", "campaign_completed")
 ALLOWED: dict[str, set[str]] = {
     "new_lead": {"info_needed", "estimate_sent", "closed"},
-    "info_needed": {"estimate_sent", "closed"},
-    "estimate_sent": {"won", "closed"},
+    "info_needed": {"estimate_sent", "closed", "campaign_completed"},
+    "estimate_sent": {"won", "closed", "campaign_completed"},
     "won": set(),
     "closed": set(),
+    "campaign_completed": set(),
 }
 CLOSED_REASONS = (
     "lost_declined", "hired_competitor", "diy", "not_interested", "expired_365",
-    "opted_out", "invalid_contact", "duplicate", "spam",
-)
+    "opted_out", "invalid_contact", "duplicate", "spam", "cancelled_after_sale",
+)  # suggested list; any documented reason is accepted (owner approves the final list)
 B_CUTOFF_HOUR_CT = 20          # end of day 0 = 8 PM Houston
 B_MIN_AGE = timedelta(hours=6)  # ...or six hours after the estimate went out  # clock-check: allow (a duration, not a tz offset)
 TOTAL_OPP_EVENT = "total_opportunity"
@@ -73,8 +83,10 @@ def audit(db, lead_id: str, *, actor: str, event: str, from_value: str = "",
 
 def can_transition(frm: str, to: str, *, via_payment: bool = False,
                    override: bool = False) -> tuple[bool, str]:
-    """(allowed, why). A blank current stage counts as new_lead."""
-    frm = frm or "new_lead"
+    """(allowed, why). A blank current stage counts as new_lead. Aliases
+    (estimate_presented, closed_lost) are accepted."""
+    frm = ps.normalize_stage(frm) or "new_lead"
+    to = ps.normalize_stage(to) or (to or "")
     if to not in STAGES:
         return False, "unknown_stage"
     if frm == to:
@@ -155,40 +167,43 @@ def _signature_value(db, lead_id: str) -> float:
     return 0.0
 
 
-def push_total_stage(db, lead, stage: str, *, actor: str = "system") -> bool:
-    """Move (or create) the lead's TOTAL card at `stage`. Best-effort; the
-    outcome is written to the audit log. Never touches pipelines A or B."""
-    from services import ghl as ghl_api
-    stage_id = ps.total_stage_id(db, stage)
-    if not stage_id:
-        return False
-    opp_id = total_opportunity_id(db, lead)
-    ok = False
+def push_sales_stage(db, lead, stage: str = "", *, actor: str = "system") -> bool:
+    """Queue the lead's Sterling Sales state (stage + native status + value
+    + assigned user) in the durable outbox. Never sends anything itself; the
+    outbox sender is off unless its switches are on. Never touches A or B."""
     try:
-        if opp_id:
-            ok = bool(ghl_api.update_opportunity_stage(opp_id, stage_id, lead.ghl_location_id or None))
-        elif lead.ghl_contact_id and lead.ghl_location_id:
-            new_id = ghl_api.create_opportunity(
-                location_id=lead.ghl_location_id,
-                pipeline_id=ps.TOTAL_PIPELINE_ID,
-                pipeline_stage_id=stage_id,
-                contact_id=lead.ghl_contact_id,
-                name=lead.contact_name or "Fence staining",
-                monetary_value=_signature_value(db, lead.id),
-            )
-            if new_id:
-                audit(db, lead.id, actor=actor, event=TOTAL_OPP_EVENT, to_value=new_id,
-                      reason=f"created on TOTAL at {stage}")
-                opp_id, ok = new_id, True
-    except Exception as e:  # noqa: BLE001
-        logger.warning("TOTAL stage push failed for %s: %s", lead.id, e)
-        ok = False
-    if ok and (lead.pipeline_version or "") == ps.PIPELINE_VERSION_TOTAL:
-        # A TOTAL lead's own stage column follows, so the poller sees no change.
-        lead.ghl_pipeline_stage_id = stage_id
-    audit(db, lead.id, actor=actor, event="ghl_total_push", to_value=stage_id,
-          reason="ok" if ok else "failed")
-    return ok
+        from services import sales_outbox
+        row = sales_outbox.enqueue_opportunity_sync(db, lead, reason=f"{stage or lead.sales_stage}:{actor}")
+    except Exception as e:  # noqa: BLE001 - a queue hiccup never blocks a stage change
+        logger.warning("Sterling Sales sync queue failed for %s: %s", getattr(lead, "id", "?"), e)
+        return False
+    return row is not None
+
+
+# Backward-compatible name (sprint 2026-12-01 called the board TOTAL).
+push_total_stage = push_sales_stage
+
+
+def observe_ghl_stage(db, lead, ghl_stage_id: str) -> str:
+    """The poller saw this lead's Sterling Sales card on `ghl_stage_id`. A GHL
+    drag is never a sales fact (and never a payment): sales_stage is not
+    changed. A mismatch goes to the review queue and the desired state is
+    re-queued so the next permitted push restores it. Returns the mapped
+    stage ('' when unknown)."""
+    mapped = ps.GHL_TO_SALES_STAGE.get(ghl_stage_id or "", "")
+    if not mapped or mapped == (lead.sales_stage or ""):
+        return mapped
+    from services import sale_lifecycle as sl
+    note = "Moved in GHL; the dashboard did not follow."
+    if mapped == "won" and not sl.has_open_sale(db, lead):
+        note = "Dragged to Closed Won in GHL with no verified payment or override: not a sale."
+    sl.review(db, "ghl_stage_conflict", f"ghl_conflict:{lead.id}:{ghl_stage_id}:{lead.sales_stage or ''}",
+              lead_id=lead.id, detail={"ghl_stage": mapped, "dashboard_stage": lead.sales_stage or "",
+                                       "note": note})
+    audit(db, lead.id, actor="ghl_poller", event="ghl_stage_conflict", from_value=lead.sales_stage or "",
+          to_value=mapped, reason=note)
+    push_sales_stage(db, lead, lead.sales_stage or "", actor="ghl_conflict")
+    return mapped
 
 
 # ── the state machine ────────────────────────────────────────────────────
@@ -201,7 +216,10 @@ def transition(db, lead, to: str, *, actor: str, reason: str = "",
     if lead is None:
         return False
     frm = lead.sales_stage or ""
+    to = ps.normalize_stage(to) or to
     ok, why = can_transition(frm, to, via_payment=via_payment, override=override)
+    if ok and to == "closed" and not (reason or "").strip():
+        ok, why = False, "reason_required"   # Closed Lost needs a documented reason
     if not ok:
         if why != "same_stage":
             logger.info("sales_stage: %s %s -> %s refused (%s)", lead.id, frm or "-", to, why)
@@ -215,7 +233,7 @@ def transition(db, lead, to: str, *, actor: str, reason: str = "",
     db.flush()
     if is_dashboard_owned(lead):
         _side_effects(db, lead, frm, to, reason)
-        push_total_stage(db, lead, to, actor=actor)
+        push_sales_stage(db, lead, to, actor=actor)
     if commit:
         db.commit()
     return True
@@ -224,9 +242,11 @@ def transition(db, lead, to: str, *, actor: str, reason: str = "",
 # ── hooks ────────────────────────────────────────────────────────────────
 
 def on_payment(db, lead, kind: str, *, actor: str = "payment") -> bool:
-    """A deposit or full payment landed (after_pay_hooks.on_paid). WON for any
-    lead already on the 5-stage board, and for every dashboard-owned lead.
-    GHL-owned leads without a stage are left alone."""
+    """Stage half of a verified deposit/full payment: WON for any lead already
+    on the board, and for every dashboard-owned lead. GHL-owned leads without
+    a stage are left alone. Since Phase 2A the sale lifecycle
+    (services/sale_lifecycle.py) is the caller; nothing in the payment paths
+    calls this directly any more."""
     if lead is None or kind not in ("deposit", "full"):
         return False
     if not (lead.sales_stage or is_dashboard_owned(lead)):
@@ -270,8 +290,31 @@ def after_new_lead_committed(db, lead, *, actor: str = "intake") -> None:
             pass
 
 
-def mark_estimate_sent(db, lead, *, actor: str = "system") -> bool:
-    """Estimate delivered. Dashboard-owned leads only."""
+def mark_estimate_sent(db, lead, *, actor: str = "system", estimate_id: str = "") -> bool:
+    """Estimate SUCCESSFULLY delivered (callers call this only after the text
+    or email went out: never for a draft, a failed send or a preview).
+    Stamps who sent it and, the first time only, the Sequence B anchor (a
+    re-quote never moves it). The stage moves for dashboard-owned leads only.
+    Alias: mark_estimate_presented."""
+    try:
+        stamped = False
+        if estimate_id and actor and actor not in ("system", "sms_worker"):
+            from database import Estimate
+            est = db.query(Estimate).filter(Estimate.id == estimate_id).first()
+            if est is not None and not (est.sent_by or ""):
+                est.sent_by = actor
+                stamped = True
+        if lead is not None and not (getattr(lead, "seq_b_anchor_at", "") or ""):
+            lead.seq_b_anchor_at = _now()
+            stamped = True
+        if stamped and not is_dashboard_owned(lead):
+            db.commit()
+    except Exception as e:  # noqa: BLE001 - attribution never blocks the send
+        logger.warning("estimate sent stamp failed for %s: %s", getattr(lead, "id", "?"), e)
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
     if not is_dashboard_owned(lead):
         return False
     try:
@@ -283,6 +326,40 @@ def mark_estimate_sent(db, lead, *, actor: str = "system") -> bool:
         except Exception:  # noqa: BLE001
             pass
         return False
+
+
+mark_estimate_presented = mark_estimate_sent
+
+
+def mark_campaign_completed(db, lead, *, family: str, actor: str = "followup_engine") -> bool:
+    """The 365-day A/B campaign ended without a sale: Campaign Completed
+    (GHL status abandoned, UNVERIFIED). No automatic restart."""
+    if not is_dashboard_owned(lead) or (lead.sales_stage or "") not in ("info_needed", "estimate_sent"):
+        return False
+    return transition(db, lead, "campaign_completed", actor=actor, reason=f"sequence {family} completed")
+
+
+def reopen_on_new_inquiry(db, lead, *, actor: str, evidence: str, authorized: bool = False) -> bool:
+    """A terminal opportunity (lost, completed, or won with a NEW project)
+    goes back to New Lead only on a verified new inquiry or an authorized
+    decision. A duplicate submission never resets anything, an open lead is
+    left alone, and an opted-out customer is never reopened into outreach
+    (it goes to review instead)."""
+    evidence = (evidence or "").strip()
+    stage = lead.sales_stage or ""
+    if stage not in TERMINAL:
+        return False
+    if not evidence or evidence.lower().startswith("duplicate"):
+        return False
+    if not authorized and evidence not in ("new_form_submission", "new_project_inquiry", "customer_called_new_project"):
+        return False
+    if getattr(lead, "do_not_contact", False):
+        from services import sale_lifecycle as sl
+        sl.review(db, "reopen_blocked_opt_out", f"reopen_dnc:{lead.id}:{evidence}", lead_id=lead.id,
+                  detail={"evidence": evidence, "note": "New inquiry from an opted-out customer: needs re-consent."})
+        db.commit()
+        return False
+    return transition(db, lead, "new_lead", actor=actor, reason=f"reopened: {evidence}", override=True)
 
 
 def mark_info_needed(db, lead, *, actor: str = "system", reason: str = "asked for address") -> bool:
@@ -341,14 +418,10 @@ _SAID_NO_STATUSES = {"lost", "declined", "dead", "not_interested"}
 
 
 def _is_paid(db, lead) -> bool:
-    from database import PayLink
-    if getattr(lead, "deposit_paid_at", None) or (getattr(lead, "deposit_status", "") or "") == "paid":
-        return True
-    row = (db.query(PayLink)
-           .filter(PayLink.lead_id == lead.id, PayLink.kind.in_(("deposit", "full")))
-           .filter((PayLink.status == "paid") | (PayLink.paid_at.isnot(None)))
-           .first())
-    return row is not None
+    """Any money on record (Stripe, QuickBooks, hand-marked, sale ledger) or
+    a live won sale. See sale_lifecycle.has_recorded_money."""
+    from services import sale_lifecycle as sl
+    return sl.has_recorded_money(db, lead) or sl.has_open_sale(db, lead)
 
 
 def _estimate_sent_at(db, lead) -> str:
@@ -358,6 +431,15 @@ def _estimate_sent_at(db, lead) -> str:
             .all())
     vals = sorted(r[0] for r in rows if r[0])
     return vals[-1] if vals else ""
+
+
+def _first_estimate_sent_at(db, lead) -> str:
+    from database import Estimate
+    rows = (db.query(Estimate.sent_at)
+            .filter(Estimate.lead_id == lead.id, Estimate.sent_at.isnot(None), Estimate.sent_at != "")
+            .all())
+    vals = sorted(r[0] for r in rows if r[0])
+    return vals[0] if vals else ""
 
 
 def derive_stage(db, lead) -> str:
@@ -433,7 +515,10 @@ def enroll_due_b(db, now: datetime | None = None) -> list[dict]:
             continue
         if _is_paid(db, lead):
             continue
-        sent_at = _estimate_sent_at(db, lead) or (lead.sales_stage_at or "")
+        # B's anchor is the FIRST successful presentation (a re-quote before
+        # day 0 ended never moves it).
+        sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _first_estimate_sent_at(db, lead) \
+            or (lead.sales_stage_at or "")
         if not sent_at or not _b_due(sent_at, now):
             continue
         cls = 3 if _talked_60s(db, lead.id) else 2

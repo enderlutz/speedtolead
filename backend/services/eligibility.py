@@ -8,9 +8,20 @@ automated=False, which only checks the opt-outs (a person chose to send it).
 Reason codes (contract, docs/audits/sprint-contracts.md):
   dnc          lead.do_not_contact (STOP reply, or someone marked it)
   dnd          the GHL contact is DND (all channels) or DND for texts
-  paid         a deposit / full / balance pay link was paid          (automated)
-  won          sales_stage == 'won'                                   (automated)
+  paid         ANY money on record: Stripe/hand-marked pay links, lead
+               deposits (QuickBooks or hand-marked), paid QuickBooks
+               invoices, jobs marked paid, the sale ledger  (automated)
+               (Phase 2A: it used to see Stripe pay links only)
+  won          sales_stage == 'won', or a live won sale (override)    (automated)
   closed       sales_stage == 'closed'                                (automated)
+  completed    sales_stage == 'campaign_completed'                    (automated)
+  restricted   an explicit customer restriction ("don't contact me
+               until Monday", "texts only", "no calls", a GHL DND row)
+               covers this channel now (send-level; the campaign
+               calendar does not move)              (automated; person-sent
+               too when sales_flags channel_prefs_on)
+  awaiting_reconnect  a no-contact period ended but the agreed human
+               reconnect hasn't been attempted yet (brief §18.6)      (automated)
   deferred     an active follow-up run is deferred past now           (automated)
   quiet_hours  outside 8 AM-8 PM Mon-Sat / 9 AM-5 PM Sun, Central     (automated)
   daily_cap    one automated touch already went out today (Central)   (automated)
@@ -103,17 +114,48 @@ def _contact(db, lead):
 
 
 def is_paid(db, lead, now: Optional[datetime] = None) -> bool:
-    """A deposit / full / balance link paid (by `now`, when given: the
-    shadow simulation replays past days)."""
-    from database import PayLink
-    q = (db.query(PayLink.token)
-         .filter(PayLink.lead_id == lead.id,
-                 PayLink.kind.in_(PAID_KINDS),
-                 PayLink.paid_at.isnot(None),
-                 PayLink.paid_at != ""))
-    if now is not None:
-        q = q.filter(PayLink.paid_at <= _now(now).astimezone(timezone.utc).isoformat())
-    return q.first() is not None
+    """Any money from this customer on record (by `now`, when given: the
+    shadow simulation replays past days). Phase 2A: every source, not just
+    Stripe pay links (services/sale_lifecycle.has_recorded_money)."""
+    from services import sale_lifecycle as sl
+    now_iso = _now(now).astimezone(timezone.utc).isoformat() if now is not None else ""
+    return sl.has_recorded_money(db, lead, now_iso)
+
+
+def active_restriction(db, lead, channel: str, now: Optional[datetime] = None) -> str:
+    """'restricted' when an explicit customer restriction covers `channel`
+    right now, 'awaiting_reconnect' when it ended but the agreed human
+    reconnect task is still pending, else ''. Read-only."""
+    from database import ContactRestriction, TaskFollowUp
+    now_iso = _now(now).astimezone(timezone.utc).isoformat()
+    rows = (db.query(ContactRestriction)
+            .filter(ContactRestriction.lead_id == lead.id,
+                    ContactRestriction.status.in_(("active", "needs_review")))
+            .all())
+    ch = "call" if channel == "call" else ("email" if channel == "email" else "sms")
+    for r in rows:
+        chans = {c.strip() for c in (r.channels or "all").split(",") if c.strip()}
+        covers = "all" in chans or ch in chans
+        if r.kind == "channel_only":
+            # "texts only": every OTHER channel is restricted, with no end.
+            if ch not in chans and "all" not in chans:
+                return "restricted"
+            continue
+        if r.kind == "channel_block":
+            # Phase 2D: "no calls" / "no texts" / STOP / GHL DND: the listed
+            # channels are blocked from starts_at, with no end unless `until`.
+            if covers and (r.starts_at or "") <= now_iso and (not r.until or now_iso < r.until):
+                return "restricted"
+            continue
+        if r.status == "needs_review" and covers:
+            return "restricted"          # ambiguous: hold until a person reads it
+        if covers and (r.starts_at or "") <= now_iso and (not r.until or now_iso < r.until):
+            return "restricted"
+        if covers and r.until and now_iso >= r.until and r.reconnect_task_id:
+            t = db.query(TaskFollowUp.status).filter(TaskFollowUp.id == r.reconnect_task_id).first()
+            if t is not None and t[0] == "pending":
+                return "awaiting_reconnect"
+    return ""
 
 
 def deferred_until(db, lead, now: Optional[datetime] = None) -> str:
@@ -177,6 +219,16 @@ def can_send(db, lead, channel: str, *, now=None, automated: bool = True,
             return (False, "no_email")
 
     if not automated:
+        # Phase 2D: with channel_prefs_on, a person-sent text/email also
+        # honours recorded preferences ("texts only", "no texts", "don't
+        # contact me until Monday"). Off = today's behaviour (opt-outs only).
+        try:
+            from services import sales_flags
+            if sales_flags.is_on(db, sales_flags.CHANNEL_PREFS) and \
+                    active_restriction(db, lead, channel, now) == "restricted":
+                return (False, "restricted")
+        except Exception:  # noqa: BLE001 - an unreadable restriction never blocks a person's send
+            pass
         return (True, "ok")
 
     stage = (getattr(lead, "sales_stage", "") or "").strip().lower()
@@ -184,10 +236,21 @@ def can_send(db, lead, channel: str, *, now=None, automated: bool = True,
         return (False, "paid")
     if stage == "won":
         return (False, "won")
+    try:
+        from services import sale_lifecycle as sl
+        if sl.has_open_sale(db, lead):
+            return (False, "won")       # won by override, money not in yet
+    except Exception:  # noqa: BLE001 - an unreadable ledger blocks (safe side)
+        return (False, "won")
     if stage == "closed":
         return (False, "closed")
+    if stage == "campaign_completed":
+        return (False, "completed")
 
     now_dt = _now(now)
+    restriction = active_restriction(db, lead, channel, now_dt)
+    if restriction:
+        return (False, restriction)
     if deferred_until(db, lead, now_dt):
         return (False, "deferred")
 

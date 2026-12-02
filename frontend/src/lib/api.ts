@@ -7075,7 +7075,7 @@ export const READY_TO_CLOSE_REASONS: { key: ReadyToCloseReason; label: string }[
 export interface SalesTask {
   id: string;
   lead_id: string;
-  kind: string;                 // new_lead | closer_handback | promised_callback | followup_touch
+  kind: string;                 // new_lead | closer_handback | promised_callback | followup_touch | agreed_reconnect | estimate_correction
   due_at: string;
   all_day: boolean;
   note: string;
@@ -7093,6 +7093,25 @@ export interface SalesTask {
   last_interaction: string;
   last_interaction_at: string;
   overdue: boolean;
+}
+
+/** One row of GET /api/sales-action-queue (Phase 2D, read-only). */
+export interface SalesActionRow {
+  lead_id: string;
+  type: string;
+  type_label: string;
+  reason: string;
+  at: string;
+  age_text: string;
+  age_minutes: number;
+  contact_name: string;
+  owner: string;
+  assignee: string;
+  suggested_action: "" | "call" | "text" | "email";
+  blocked: boolean;
+  blocked_reason: string;
+  contact_status: string;
+  priority: number;
 }
 
 function str(v: unknown): string { return v == null ? "" : String(v); }
@@ -7211,13 +7230,16 @@ function normFlags(r: unknown): Record<string, boolean> {
   return out;
 }
 
-export type SalesStage = "new_lead" | "info_needed" | "estimate_sent" | "won" | "closed";
+// Six stages since Phase 2B (2026-12-02), matching GHL "Sterling Sales".
+// Stored keys stay estimate_sent / closed (= Estimate Presented / Closed Lost).
+export type SalesStage = "new_lead" | "info_needed" | "estimate_sent" | "won" | "closed" | "campaign_completed";
 export const SALES_STAGES: { key: SalesStage; label: string }[] = [
   { key: "new_lead", label: "New lead" },
   { key: "info_needed", label: "Info needed" },
-  { key: "estimate_sent", label: "Estimate sent" },
+  { key: "estimate_sent", label: "Estimate presented" },
   { key: "won", label: "Won" },
-  { key: "closed", label: "Closed" },
+  { key: "closed", label: "Closed lost" },
+  { key: "campaign_completed", label: "Campaign completed" },
 ];
 
 export interface SalesBoardCard {
@@ -7286,6 +7308,10 @@ export const salesApi = {
     request<Record<string, unknown>>(`/api/sales-tasks/${encodeURIComponent(taskId)}/outcome`, {
       method: "POST", body: JSON.stringify({ note: "", ...body }),
     }),
+  actionQueue: async (): Promise<SalesActionRow[]> => {
+    const r = await request<{ rows?: SalesActionRow[] }>("/api/sales-action-queue");
+    return Array.isArray(r?.rows) ? r.rows : [];
+  },
   readyToClose: (leadId: string, reason: ReadyToCloseReason) =>
     request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/ready-to-close`, { method: "POST", body: JSON.stringify({ reason }) }),
   // BE2: sequences, shadow report, switches

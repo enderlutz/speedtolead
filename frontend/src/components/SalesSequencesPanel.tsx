@@ -39,6 +39,9 @@ const REASON: Record<string, string> = {
   dnc: "on do-not-contact", dnd: "DND in GHL", paid: "already paid", won: "already won", closed: "closed",
   deferred: "asked us to wait", quiet_hours: "outside texting hours", daily_cap: "already got one today",
   no_email: "no email on file", blocked: "blocked",
+  // Phase 2B: explicit customer restriction (send-level; the calendar doesn't move).
+  restricted: "asked not to be contacted yet", awaiting_reconnect: "waiting for the agreed call first",
+  completed: "campaign finished",
 };
 
 export default function SalesSequencesPanel() {
