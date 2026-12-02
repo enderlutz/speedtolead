@@ -352,6 +352,7 @@ def upsert_internal_event(
     color_id: str = "5",
     attendee: tuple[str, str] | None = None,
     send_updates: str = "none",
+    keep_time: bool = False,
 ) -> tuple[str | None, str]:
     """An event on Alan's calendar: no guests while it's only held, so
     Google never emails anyone and never adds a Meet link (the booking
@@ -366,6 +367,12 @@ def upsert_internal_event(
     except Exception as e:
         logger.error(f"Google Calendar upsert_internal_event: token unavailable: {e}")
         return (None, "")
+    if keep_time and event_id:
+        # A time Alan set by hand in Google stays; only the day follows the
+        # booking (2026-12-02).
+        now = event_info(db, event_id, timezone_str)
+        if now and now.get("start") and now.get("end"):
+            start_time, end_time = now["start"], now["end"]
     body: dict[str, Any] = {
         "summary": summary, "location": location, "description": description,
         "start": {"dateTime": f"{job_date}T{start_time}:00", "timeZone": timezone_str},
@@ -393,6 +400,47 @@ def upsert_internal_event(
     except Exception as e:
         logger.error(f"Google Calendar upsert_internal_event failed: {e}")
         return (None, "")
+
+
+def event_info(db: Session, event_id: str, timezone_str: str = "America/Chicago") -> dict | None:
+    """What a booking event looks like in Google right now: its day and
+    times in Houston time (Alan, 2026-12-02: "if a Google Calendar invite
+    that's tied to a booking invite gets changed, the booking gets that
+    same change"). {"date": "YYYY-MM-DD", "start": "HH:MM", "end": "HH:MM"},
+    or None when it's deleted, missing or Google couldn't be asked."""
+    if not event_id:
+        return None
+    try:
+        access = _get_access_token(db)
+        r = _client.get(f"{CALENDAR_BASE}/calendars/{_calendar_id(db)}/events/{event_id}",
+                        headers={"Authorization": f"Bearer {access}"})
+    except Exception as e:
+        logger.warning(f"Google Calendar event_info failed: {e}")
+        return None
+    if r.status_code != 200:
+        return None
+    data = r.json() or {}
+    if data.get("status") == "cancelled":
+        return None
+    return parse_event_times(data, timezone_str)
+
+
+def parse_event_times(data: dict, timezone_str: str = "America/Chicago") -> dict | None:
+    """Day and times of a Google event in local time. All-day events have
+    a day but no times."""
+    from zoneinfo import ZoneInfo
+    start, end = data.get("start") or {}, data.get("end") or {}
+    if start.get("dateTime"):
+        tz = ZoneInfo(timezone_str)
+        try:
+            s = datetime.fromisoformat(start["dateTime"].replace("Z", "+00:00")).astimezone(tz)
+            e = datetime.fromisoformat((end.get("dateTime") or start["dateTime"]).replace("Z", "+00:00")).astimezone(tz)
+        except ValueError:
+            return None
+        return {"date": s.strftime("%Y-%m-%d"), "start": s.strftime("%H:%M"), "end": e.strftime("%H:%M")}
+    if start.get("date"):
+        return {"date": start["date"][:10], "start": "", "end": ""}
+    return None
 
 
 def event_status(db: Session, event_id: str) -> str | None:

@@ -4790,6 +4790,10 @@ class Booking(Base):
     # higher one, tier_or the other; total_or_cents is the job at tier_or.
     tier_or = Column(Text, default="")
     total_or_cents = Column(Integer, nullable=True)
+    # The day we last wrote to Google Calendar (2026-12-02). A Google event on
+    # another day was moved there by hand, so the booking follows it; one
+    # still on this day means our own change hasn't reached Google yet.
+    google_synced_date = Column(Text, nullable=True)
 
 
 class ReferralCode(Base):
@@ -5330,7 +5334,7 @@ def _run_migrations():
                 conn.execute(text("ALTER TABLE documents ADD COLUMN blurb TEXT DEFAULT ''"))
     if inspector.has_table("bookings"):
         bk = {c["name"] for c in inspector.get_columns("bookings")}
-        for col, ddl in (("tier_or", "TEXT DEFAULT ''"), ("total_or_cents", "INTEGER")):
+        for col, ddl in (("tier_or", "TEXT DEFAULT ''"), ("total_or_cents", "INTEGER"), ("google_synced_date", "TEXT")):
             if col not in bk:
                 with _engine.begin() as conn:
                     conn.execute(text(f"ALTER TABLE bookings ADD COLUMN {col} {ddl}"))

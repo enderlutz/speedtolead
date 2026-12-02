@@ -115,3 +115,92 @@ def test_a_held_day_deleted_from_google_calendar_is_not_going_ahead(db, monkeypa
     # The paid one is told once, not every ten minutes.
     bk.sweep_deleted_events(db)
     assert len(alerts) == 1
+
+
+def _held(db, lead, eid, day="2099-11-14", synced=None):
+    b = Booking(token=uuid.uuid4().hex[:22], lead_id=lead.id, date=day, tier="signature", total_cents=184800,
+                price_cents=184800, status="held", google_event_id=eid, google_synced_date=synced,
+                created_at="2026-10-30T19:56:00Z")
+    db.add(b)
+    db.commit()
+    return b
+
+
+def test_a_booking_moved_in_google_calendar_moves_the_booking(db, monkeypatch):
+    """Alan, 2026-12-02: change the Google event, the booking follows."""
+    from api import booking as bk
+    from services import google_calendar as gcal
+    alerts, synced = [], []
+    monkeypatch.setattr(bk.hooks, "alert_alan", lambda m: alerts.append(m))
+    monkeypatch.setattr(bk, "log_event", lambda *a, **k: None)
+    monkeypatch.setattr(icf, "_ask", lambda day, calls, texts: {})
+    monkeypatch.setattr(bk, "sync_calendar", lambda db, lead, b: synced.append(b.date) or "")
+    lead = _setup(db)
+    b = _held(db, lead, "ev-move", synced="2099-11-14")
+    monkeypatch.setattr(gcal, "event_status", lambda db, eid: "confirmed")
+    monkeypatch.setattr(gcal, "event_info", lambda db, eid: {"date": "2099-11-20", "start": "09:00", "end": "17:00"})
+    out = bk.sweep_deleted_events(db)
+    db.refresh(b)
+    assert b.date == "2099-11-20" and b.google_synced_date == "2099-11-20" and b.status == "held"
+    assert out["moved"] == ["Robin Test"] and synced == ["2099-11-20"]
+    assert len(alerts) == 1 and "Nothing was sent to them" in alerts[0]
+    # Same day next sweep: nothing more happens.
+    bk.sweep_deleted_events(db)
+    assert len(alerts) == 1
+
+
+def test_a_dashboard_change_that_missed_google_is_pushed_not_undone(db, monkeypatch):
+    from api import booking as bk
+    from services import google_calendar as gcal
+    alerts, synced = [], []
+    monkeypatch.setattr(bk.hooks, "alert_alan", lambda m: alerts.append(m))
+    monkeypatch.setattr(bk, "sync_calendar", lambda db, lead, b: synced.append(b.date) or "")
+    lead = _setup(db)
+    # Moved to the 20th in the dashboard; Google still shows the 14th we last wrote.
+    b = _held(db, lead, "ev-lag", day="2099-11-20", synced="2099-11-14")
+    monkeypatch.setattr(gcal, "event_status", lambda db, eid: "confirmed")
+    monkeypatch.setattr(gcal, "event_info", lambda db, eid: {"date": "2099-11-14", "start": "07:30", "end": "15:00"})
+    bk.sweep_deleted_events(db)
+    db.refresh(b)
+    assert b.date == "2099-11-20" and synced == ["2099-11-20"] and alerts == []
+
+
+def test_a_new_time_on_the_same_day_is_left_alone(db, monkeypatch):
+    from api import booking as bk
+    from services import google_calendar as gcal
+    alerts = []
+    monkeypatch.setattr(bk.hooks, "alert_alan", lambda m: alerts.append(m))
+    lead = _setup(db)
+    b = _held(db, lead, "ev-time", synced="2099-11-14")
+    monkeypatch.setattr(gcal, "event_status", lambda db, eid: "confirmed")
+    monkeypatch.setattr(gcal, "event_info", lambda db, eid: {"date": "2099-11-14", "start": "10:00", "end": "16:00"})
+    bk.sweep_deleted_events(db)
+    db.refresh(b)
+    assert b.date == "2099-11-14" and alerts == []
+
+
+def test_event_times_read_in_houston_time():
+    from services import google_calendar as gcal
+    got = gcal.parse_event_times({"start": {"dateTime": "2026-12-18T01:00:00Z"}, "end": {"dateTime": "2026-12-18T03:00:00Z"}})
+    assert got == {"date": "2026-12-17", "start": "19:00", "end": "21:00"}
+    assert gcal.parse_event_times({"start": {"date": "2026-12-17"}}) == {"date": "2026-12-17", "start": "", "end": ""}
+
+
+def test_a_resync_keeps_the_time_set_in_google(monkeypatch):
+    from services import google_calendar as gcal
+    sent = {}
+
+    class R:
+        status_code = 200
+        def raise_for_status(self): pass
+        def json(self): return {"id": "ev1", "htmlLink": "x"}
+
+    def patch(url, headers=None, params=None, json=None):
+        sent.update(json)
+        return R()
+    monkeypatch.setattr(gcal, "_get_access_token", lambda db: "t")
+    monkeypatch.setattr(gcal, "_calendar_id", lambda db: "primary")
+    monkeypatch.setattr(gcal, "event_info", lambda db, eid, tz="America/Chicago": {"date": "2026-12-17", "start": "10:00", "end": "16:00"})
+    monkeypatch.setattr(gcal._client, "patch", patch)
+    gcal.upsert_internal_event(None, "ev1", summary="s", description="d", location="l", job_date="2026-12-18", keep_time=True)
+    assert sent["start"]["dateTime"] == "2026-12-18T10:00:00" and sent["end"]["dateTime"] == "2026-12-18T16:00:00"

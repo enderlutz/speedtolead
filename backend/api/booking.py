@@ -501,13 +501,15 @@ def sync_calendar(db, lead: Lead, b: Booking) -> str:
             attendee = (email, lead.contact_name or "") if email else None
             eid, link = gcal.upsert_internal_event(db, b.google_event_id, summary=summary, description=desc,
                                                    location=lead.address or "", job_date=b.date, color_id=gcal.GCAL_COLOR_BANANA,
-                                                   attendee=attendee, send_updates="all")
+                                                   attendee=attendee, send_updates="all", keep_time=True)
         else:
             summary, desc = _calendar_text(db, lead, b)
             eid, link = gcal.upsert_internal_event(db, b.google_event_id, summary=summary, description=desc,
-                                                   location=lead.address or "", job_date=b.date, color_id=gcal.GCAL_COLOR_GRAPE)
-        if eid and eid != b.google_event_id:
+                                                   location=lead.address or "", job_date=b.date, color_id=gcal.GCAL_COLOR_GRAPE,
+                                                   keep_time=True)
+        if eid and (eid != b.google_event_id or b.google_synced_date != b.date):
             b.google_event_id = eid
+            b.google_synced_date = b.date
             db.commit()
         return link if eid else ""
     except Exception as e:  # noqa: BLE001
@@ -1150,9 +1152,15 @@ def sweep_deleted_events(db) -> dict:
     out = {"checked": 0, "let_go": [], "paid_missing": []}
     rows = (db.query(Booking).filter(Booking.status == "held", Booking.google_event_id.isnot(None),
                                      Booking.google_event_id != "", Booking.date >= today).all())
+    out["moved"] = []
     for b in rows:
         st = gcal.event_status(db, b.google_event_id)
         out["checked"] += 1
+        if st == "confirmed":
+            moved = _follow_calendar_move(db, b)
+            if moved:
+                out["moved"].append(moved)
+            continue
         if st not in ("cancelled", "gone"):
             continue
         lead = db.query(Lead).filter(Lead.id == b.lead_id).first()
@@ -1175,6 +1183,49 @@ def sweep_deleted_events(db) -> dict:
                   f"{b.date}: deleted from Google Calendar, so not going ahead ($250 link{'s' if voided != 1 else ''} stopped: {voided})")
         out["let_go"].append(name)
     return out
+
+
+# ── Moved in Google Calendar = moved booking (Alan, 2026-12-02) ──────────
+# "If a Google Calendar invite that's tied to a booking invite gets changed,
+# make sure the booking invite gets that same change." The day is the part
+# that belongs to the booking: dragging the event to another day moves the
+# booking (its page, the hold-until date, the invite text). A new time on
+# the same day stays in Google and is kept on every later sync. Customer
+# texts and crew days are never changed here: Alan gets one text saying
+# what moved and what to check.
+
+def _follow_calendar_move(db, b: Booking) -> str:
+    info = gcal.event_info(db, b.google_event_id)
+    new_day = (info or {}).get("date") or ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", new_day) or new_day == b.date:
+        return ""
+    if b.google_synced_date and new_day == b.google_synced_date:
+        # Google still shows the day we last wrote: the booking changed here
+        # and that change didn't reach Google. Push it again; don't undo it.
+        lead = db.query(Lead).filter(Lead.id == b.lead_id).first()
+        if lead is not None:
+            sync_calendar(db, lead, b)
+        return ""
+    lead = db.query(Lead).filter(Lead.id == b.lead_id).first()
+    name = ((lead.contact_name if lead else "") or "A customer").strip()
+    old_day = b.date
+    b.date = new_day
+    b.google_synced_date = new_day
+    db.commit()
+    log_event(b.lead_id, "booking_moved_in_calendar", f"{old_day} -> {new_day}: moved in Google Calendar, booking follows")
+    paid = lead is not None and _confirmed(db, lead) is not None
+    if lead is not None:
+        try:
+            from services import invite_from_call as icf
+            icf.build(db, lead, new_day)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("invite rebuild after calendar move failed for %s: %s", b.lead_id, e)
+        sync_calendar(db, lead, b)          # the event's text now names the new day; its time is kept
+    hooks.alert_alan(
+        f"{name}'s booking moved from {_long(old_day)} to {_long(new_day)} because the calendar event was moved. "
+        + ("Their booking page shows the new day. They paid, so text them if Google didn't, and move the crew days on the job card."
+           if paid else "Their booking page and $250 link show the new day. Nothing was sent to them."))
+    return name
 
 
 def run_deleted_event_sweep() -> dict:
