@@ -10,7 +10,9 @@ from __future__ import annotations
 import json
 import re
 import logging
+import threading
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
@@ -1558,9 +1560,74 @@ def get_photo_image(lead_id: str, photo_id: str, user: dict = Depends(get_curren
         )
         if not p or not p.image_data:
             raise HTTPException(404, "No image stored for this photo")
-        return Response(content=p.image_data, media_type=p.mime or "image/jpeg")
+        # A photo never changes under its id, so the browser can keep it.
+        return Response(content=p.image_data, media_type=p.mime or "image/jpeg", headers=_PHOTO_CACHE)
     finally:
         db.close()
+
+
+# Fence Photos → By customer opened in ~30 s (Alan, 2026-12-04, Krista Patton:
+# 32 photos, 27 MB, every grid square pulling the full original). The grid now
+# asks for a small preview; the full photo loads only when one is tapped.
+_PHOTO_CACHE = {"Cache-Control": "private, max-age=2592000, immutable"}
+_THUMB_SIDE = 480
+_THUMB_MAX = 1500  # ~40 KB each → ~60 MB at most in memory
+_thumbs: "OrderedDict[str, bytes]" = OrderedDict()
+_thumbs_lock = threading.Lock()
+
+
+def make_thumb(data: bytes, side: int = _THUMB_SIDE) -> bytes | None:
+    """A small upright JPEG of a photo; None when the bytes aren't an image."""
+    from io import BytesIO
+    from PIL import Image, ImageOps
+    try:
+        try:
+            import pillow_heif  # iPhone HEIC; optional
+            pillow_heif.register_heif_opener()
+        except Exception:
+            pass
+        im = Image.open(BytesIO(data))
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((side, side))
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        out = BytesIO()
+        im.save(out, "JPEG", quality=72, optimize=True)
+        return out.getvalue()
+    except Exception:
+        logger.warning("thumbnail failed", exc_info=True)
+        return None
+
+
+@router.get("/company-cam/{lead_id}/photos/{photo_id}/thumb", dependencies=[Depends(crew_guard)])
+def get_photo_thumb(lead_id: str, photo_id: str, user: dict = Depends(get_current_user)):
+    """A small preview of a stored photo, for photo grids."""
+    key = f"{lead_id}/{photo_id}"
+    with _thumbs_lock:
+        hit = _thumbs.get(key)
+        if hit is not None:
+            _thumbs.move_to_end(key)
+    if hit is None:
+        db = get_db()
+        try:
+            p = (
+                db.query(CompanyCamPhoto)
+                .filter(CompanyCamPhoto.id == photo_id, CompanyCamPhoto.lead_id == lead_id)
+                .first()
+            )
+            if not p or not p.image_data:
+                raise HTTPException(404, "No image stored for this photo")
+            data, mime = p.image_data, p.mime or "image/jpeg"
+        finally:
+            db.close()
+        hit = make_thumb(data)
+        if hit is None:  # not something Pillow can read: send the original
+            return Response(content=data, media_type=mime, headers=_PHOTO_CACHE)
+        with _thumbs_lock:
+            _thumbs[key] = hit
+            while len(_thumbs) > _THUMB_MAX:
+                _thumbs.popitem(last=False)
+    return Response(content=hit, media_type="image/jpeg", headers=_PHOTO_CACHE)
 
 
 @router.get("/public/job-photo/{name}")

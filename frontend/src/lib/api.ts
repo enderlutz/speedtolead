@@ -4038,9 +4038,9 @@ export const api = {
    *  showed a caption and no picture. Same approach as the measurement
    *  photos. Storage-backed photos are public CDN urls and need none of
    *  this. */
-  fetchCompanyCamPhotoUrl: async (leadId: string, photoId: string) => {
+  fetchCompanyCamPhotoUrl: async (leadId: string, photoId: string, size: "image" | "thumb" = "image") => {
     const token = getToken();
-    const res = await fetch(`${BASE}/api/company-cam/${leadId}/photos/${photoId}/image`, {
+    const res = await fetch(`${BASE}/api/company-cam/${leadId}/photos/${photoId}/${size}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) return null;

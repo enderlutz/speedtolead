@@ -2,7 +2,7 @@
 // want and it opens straight to all the photos we've taken, and it labels
 // each one: before cleaning, after cleaning, before staining, after staining."
 // Read only. The photos are the crew's job photos (Company Cam).
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Images, Loader2, Search, X } from "lucide-react";
 import { api, type PhotoCustomer, type PhotoCustomerDetail } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -16,23 +16,55 @@ const TONE: Record<string, string> = {
 };
 const tone = (label: string) => TONE[label] || "bg-stone-600 text-white";
 
+// Photos already loaded this visit, so going back into a customer is instant
+// (Alan, 2026-12-04: a customer's photos took forever). Oldest dropped first.
+const blobCache = new Map<string, Promise<string | null>>();
+const BLOB_CACHE_MAX = 600;
+function cachedPhoto(leadId: string, photoId: string, size: "image" | "thumb") {
+  const key = `${size}:${leadId}/${photoId}`;
+  let hit = blobCache.get(key);
+  if (!hit) {
+    hit = api.fetchCompanyCamPhotoUrl(leadId, photoId, size).catch(() => null);
+    hit.then((u) => { if (!u) blobCache.delete(key); });
+    blobCache.set(key, hit);
+    while (blobCache.size > BLOB_CACHE_MAX) {
+      const [oldKey, old] = blobCache.entries().next().value as [string, Promise<string | null>];
+      blobCache.delete(oldKey);
+      void old.then((u) => { if (u) URL.revokeObjectURL(u); });
+    }
+  }
+  return hit;
+}
+
 /** A public storage photo renders as is; an old one only lives behind our
- *  login, so it's fetched with the token and shown as a blob. */
-function JobImg({ url, alt, className }: { url: string; alt: string; className: string }) {
+ *  login, so it's fetched with the token and shown as a blob. The grid asks
+ *  for a small preview, and only once the square is near the screen; the
+ *  full photo shows the preview first, then swaps in the original. */
+function JobImg({ url, alt, className, size = "thumb" }: { url: string; alt: string; className: string; size?: "image" | "thumb" }) {
   const direct = /^https?:\/\//.test(url);
+  const m = direct ? null : url.match(/company-cam\/([^/]+)\/photos\/([^/]+)\/image/);
   const [blob, setBlob] = useState("");
+  const [near, setNear] = useState(size === "image");
+  const box = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (direct) return;
-    const m = url.match(/company-cam\/([^/]+)\/photos\/([^/]+)\/image/);
-    if (!m) return;
+    if (near || !box.current) return;
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) setNear(true); }, { rootMargin: "400px" });
+    io.observe(box.current);
+    return () => io.disconnect();
+  }, [near]);
+  const leadId = m?.[1] || "";
+  const photoId = m?.[2] || "";
+  useEffect(() => {
+    if (!leadId || !near) return;
     let dead = false;
-    let made = "";
-    void api.fetchCompanyCamPhotoUrl(m[1], m[2]).then((u) => { if (!dead && u) { made = u; setBlob(u); } });
-    return () => { dead = true; if (made) URL.revokeObjectURL(made); };
-  }, [url, direct]);
+    setBlob("");
+    void cachedPhoto(leadId, photoId, "thumb").then((u) => { if (!dead && u) setBlob((b) => b || u); });
+    if (size === "image") void cachedPhoto(leadId, photoId, "image").then((u) => { if (!dead && u) setBlob(u); });
+    return () => { dead = true; };
+  }, [leadId, photoId, near, size]);
   const src = direct ? url : blob;
-  return src ? <img src={src} alt={alt} loading="lazy" className={className} draggable={false} />
-    : <div className={cn(className, "animate-pulse bg-muted")} />;
+  return src ? <img src={src} alt={alt} className={className} draggable={false} />
+    : <div ref={box} className={cn(className, "animate-pulse bg-muted")} />;
 }
 
 const day = (iso: string) => {
@@ -142,7 +174,7 @@ function CustomerGallery({ leadId, onBack }: { leadId: string; onBack: () => voi
             <button type="button" onClick={() => setBig(null)} aria-label="Close" className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white"><X className="h-6 w-6" /></button>
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center px-2" onClick={(e) => e.stopPropagation()}>
-            <JobImg url={cur.url} alt={cur.label} className="max-h-full max-w-full object-contain" />
+            <JobImg url={cur.url} alt={cur.label} size="image" className="max-h-full max-w-full object-contain" />
           </div>
           <div className="flex items-center justify-between gap-2 p-3 text-white" onClick={(e) => e.stopPropagation()}>
             <button type="button" disabled={big === 0} onClick={() => setBig(big - 1)} className="flex h-12 w-12 items-center justify-center rounded-full bg-white/15 disabled:opacity-30" aria-label="Previous"><ChevronLeft className="h-6 w-6" /></button>
