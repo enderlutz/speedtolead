@@ -1437,7 +1437,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         blockers.append("#4: postal address for the email footer not set")
     blockers.append("#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
                     "unsubscribe to verify in GHL (Chrome audit)")
-    blockers.append("#5: final testimonial graphic from the original photos + reviewer consent")
+    blockers.append("#5: graphic picked (Majdi Radaideh); his OK confirmed by Alan; still needs his Google review link (exact words, 5 stars)")
     if not cfg["sequence_b_video_url"]:
         blockers.append("#6: no live, verified video page yet (the step waits; no approved no-video text)")
     blockers.append("#8: backyard photo permission + MMS-size copy")
