@@ -72,17 +72,15 @@ ASSETS: dict[str, dict] = {
                        "needs": "ready: approved by Alan 2026-12-05, served at /team/sterling_owner_email_portrait.jpg"},
     # The graphic Alan picked for #5 (2026-12-05), resized to 891x1100 for MMS,
     # nothing else changed. Featured customer: Majdi Radaideh (lead
-    # dfbb07b4…, 77024 Houston, deposit paid 2026-10-24). Stays NOT ready
-    # until the Google review itself (wording, 5 stars) is checked. His OK to
-    # be featured: confirmed by Alan 2026-12-05. Badge row to be confirmed.
+    # dfbb07b4…, 77024 Houston, deposit paid 2026-10-24). Review wording,
+    # 5 stars and his OK to be featured: all confirmed by Alan 2026-12-05.
     "testimonial_graphic": {"file": "sterling_testimonial_2026-12-05.jpg", "for": "#5",
                             "path": "/followups/sterling_testimonial_2026-12-05.jpg",
                             "version": "2026-12-05.v1", "bytes": 297_892, "format": "image/jpeg 891x1100",
                             "sha256": "b5cb50cd734b6df452f4ea3216d2f1fc70632fc7d6410b757f7260ae2dbfc025",
                             "owner_picked": "Alan 2026-12-05",
-                            "review_verified": False, "permission": "OK to feature him: confirmed by Alan 2026-12-05",
-                            "needs": "graphic picked by Alan 2026-12-05; still needs the Google review link "
-                                     "(exact wording + 5 stars); his OK confirmed by Alan 2026-12-05"},
+                            "review_verified": "matches his Google review, 5 stars: confirmed by Alan 2026-12-05", "permission": "OK to feature him: confirmed by Alan 2026-12-05",
+                            "needs": "ready: picked, review and his OK confirmed by Alan 2026-12-05"},
     "process_video": {"file": "Sterling-VSL-V1.mp4", "for": "#6",
                       "needs": "a live Sterling landing page URL, rights and audio confirmed"},
     "backyard_photo": {"file": "Screenshot 2026-12-05 at 2.13.43 PM.png", "for": "#8",

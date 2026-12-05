@@ -390,7 +390,7 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     assert "December" not in json.dumps(s7["previews"]["michael"]["no_offer"])
 
 
-def test_testimonial_graphic_is_the_picked_file_and_not_ready_until_verified():
+def test_testimonial_graphic_is_the_picked_verified_file():
     import hashlib
     from pathlib import Path as _P
     a = bp.ASSETS["testimonial_graphic"]
@@ -398,7 +398,7 @@ def test_testimonial_graphic_is_the_picked_file_and_not_ready_until_verified():
     data = f.read_bytes()
     assert len(data) == a["bytes"] and len(data) < 600_000          # safe MMS size
     assert hashlib.sha256(data).hexdigest() == a["sha256"]           # exact approved version
-    assert a["review_verified"] is False and a["permission"].startswith("OK to feature him")
+    assert a["review_verified"] and a["permission"].startswith("OK to feature him")
 
 
 def test_owner_portrait_is_the_approved_file_on_the_public_site(monkeypatch):

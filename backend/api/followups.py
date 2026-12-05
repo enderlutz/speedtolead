@@ -1397,7 +1397,9 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         cfg["owner_portrait_url"] = owner_letter.portrait_url(db2)
     finally:
         db2.close()
-    assets_ready = {"owner_portrait": bool(cfg["owner_portrait_url"])}
+    tg = bp.ASSETS["testimonial_graphic"]
+    assets_ready = {"owner_portrait": bool(cfg["owner_portrait_url"]),
+                    "testimonial_graphic": bool(tg.get("review_verified") and tg.get("permission"))}
 
     def facts(k: str) -> "bp.LeadFacts":
         s = _SAMPLE_LEADS[k]
@@ -1437,7 +1439,6 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         blockers.append("#4: postal address for the email footer not set")
     blockers.append("#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
                     "unsubscribe to verify in GHL (Chrome audit)")
-    blockers.append("#5: graphic picked (Majdi Radaideh); his OK confirmed by Alan; still needs his Google review link (exact words, 5 stars)")
     if not cfg["sequence_b_video_url"]:
         blockers.append("#6: no live, verified video page yet (the step waits; no approved no-video text)")
     blockers.append("#8: backyard photo permission + MMS-size copy")
