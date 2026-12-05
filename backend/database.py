@@ -5175,6 +5175,34 @@ class ContactRestriction(Base):
     created_at = Column(Text, default="")
 
 
+class SalesPromotion(Base):
+    """Promotion Manager (handoff 2026-12-05 §7): the one place an offer the
+    follow-ups may speak lives. Each row is an immutable version; a change
+    is a new version. Wording comes only from clauses_json (the exact
+    owner-approved sentence per place it is spoken). A follow-up resolves
+    the offer right before it goes out and snapshots what it said."""
+    __tablename__ = "sales_promotions"
+    __table_args__ = (Index("idx_sales_promotions_promo", "promo_id"),)
+
+    id = Column(Text, primary_key=True)                      # this version
+    promo_id = Column(Text, nullable=False)                  # stable across versions
+    version = Column(Integer, default=1)
+    name = Column(Text, default="")
+    benefit = Column(Text, default="")
+    conditions = Column(Text, default="")                    # booking conditions, plain words
+    scope = Column(Text, default="")                         # products / packages covered
+    eligible_json = Column(Text, default="[]")               # lead/project types; [] = all
+    starts_at = Column(Text, default="")                     # ISO, Houston midnight as UTC
+    ends_at = Column(Text, default="")                       # ISO, exclusive
+    clauses_json = Column(Text, default="{}")                # {clause_key: exact approved sentence}
+    status = Column(Text, default="draft")                   # draft | scheduled | active | expired | retired
+    approved_by = Column(Text, default="")
+    approved_at = Column(Text, default="")
+    history_json = Column(Text, default="[]")                # [{at, by, what}]
+    created_by = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
 # ── Phase 2D (2026-12-02): estimate history + project examples ─────────────
 # Both tables are written only behind sales_flags switches that ship off
 # (estimate_versions_on / estimate_corrections_on; project examples are only

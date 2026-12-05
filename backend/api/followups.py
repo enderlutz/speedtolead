@@ -1351,3 +1351,108 @@ def seed_sterling(user: dict = Depends(require_admin)):
         return {"seeded": seed_sterling_sequences(db)}
     finally:
         db.close()
+
+
+# ── Sequence B blueprint (handoff 2026-12-05) ──────────────────────────────
+# Read-only: the owner's approved post-estimate copy, rendered for three
+# made-up customers with and without an offer, the planned timing and the
+# blockers. Sends nothing, writes nothing.
+
+_SAMPLE_LEADS = {
+    "michael": {"label": "Michael (Cypress, $2,450, 4-year fence, full walkthrough, color explained)",
+                "name": "MICHAEL smith", "city": "Cypress", "agent": "Amy", "walkthrough": True,
+                "color_explained": "yes", "email_usable": True},
+    "john": {"label": "John (Woodlands, $2,100, busy, no walkthrough)",
+             "name": "John", "city": "The Woodlands", "agent": "Lilly", "walkthrough": False,
+             "color_explained": "unknown", "email_usable": True},
+    "james": {"label": "James (Katy, $1,850, missed call, no email, city unknown)",
+              "name": "James", "city": "", "agent": "Alan", "walkthrough": False,
+              "color_explained": "no", "email_usable": False},
+}
+
+
+@router.get("/followups/sequence-b-blueprint")
+def sequence_b_blueprint(user: dict = Depends(require_staff)):
+    from datetime import timedelta
+    from services import sequence_b_blueprint as bp
+    from services import promotions, contact_hours
+    from database import SystemConfig as _SC
+
+    db = get_db()
+    try:
+        cfg = {k: (_SC.get(db, k, "") or "").strip() for k in ("owner_portrait_url", "business_postal_address",
+                                                                "sequence_b_video_url")}
+        live_offer = None
+        try:
+            live_offer = promotions.active(db)
+        except Exception:  # noqa: BLE001 - table may not exist yet locally
+            live_offer = None
+    finally:
+        db.close()
+
+    preview_offer = {"clauses": promotions.CHRISTMAS_2026["clauses"], "name": promotions.CHRISTMAS_2026["name"]}
+    assets_ready = {"owner_portrait": bool(cfg["owner_portrait_url"])}
+
+    def facts(k: str) -> "bp.LeadFacts":
+        s = _SAMPLE_LEADS[k]
+        return bp.LeadFacts(name=s["name"], city=s["city"], agent=s["agent"], walkthrough=s["walkthrough"],
+                            color_explained=s["color_explained"], email_usable=s["email_usable"],
+                            assets_ready=assets_ready, video_url=cfg["sequence_b_video_url"])
+
+    def touches(n: int, k: str, offer) -> list[dict]:
+        return [{"variant": t.variant.key, "when": t.variant.when, "channel": t.send_kind,
+                 "subject": t.variant.subject, "text": t.rendered.text, "blocked": t.blocked,
+                 "dropped": t.rendered.dropped, "segments": t.rendered.segments,
+                 "encoding": t.rendered.encoding, "approved": t.variant.approved}
+                for t in bp.preview(n, facts(k), offer)]
+
+    # Example timing: estimate sent Thursday Dec 3, 2026, 4:40 PM Houston, walkthrough ended 4:55 PM.
+    anchor = datetime(2026, 12, 3, 22, 40, tzinfo=timezone.utc)
+    walk_end = anchor + timedelta(minutes=15)
+    timing = {r["number"]: r["due_local"] for r in bp.schedule(anchor, walkthrough_end=walk_end)}
+
+    slots = []
+    for s in bp.SLOTS:
+        row = {"number": s.number, "day": s.day, "purpose": s.purpose, "kind": s.kind, "status": s.status,
+               "notes": s.notes, "example_due": timing.get(s.number, ""),
+               "reminder_min": int(s.reminder.total_seconds() // 60) if s.reminder else None,
+               "grace_min": int(s.grace.total_seconds() // 60) if s.grace else None,
+               "variants": [{"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
+                             "body": v.body, "asset": v.asset, "approved": v.approved} for v in s.variants]}
+        if s.status != "placeholder":
+            row["previews"] = {k: {"offer": touches(s.number, k, preview_offer),
+                                   "no_offer": touches(s.number, k, None)} for k in _SAMPLE_LEADS}
+        slots.append(row)
+
+    blockers = []
+    if not cfg["owner_portrait_url"]:
+        blockers.append("#4: owner portrait not hosted yet (sterling_owner_email_portrait.jpg, rights to confirm)")
+    if not cfg["business_postal_address"]:
+        blockers.append("#4: postal address for the email footer not set")
+    blockers.append("#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
+                    "unsubscribe to verify in GHL (Chrome audit)")
+    blockers.append("#5: final testimonial graphic from the original photos + reviewer consent")
+    if not cfg["sequence_b_video_url"]:
+        blockers.append("#6: no live, verified video page yet (the step waits; no approved no-video text)")
+    blockers.append("#8: backyard photo permission + MMS-size copy")
+    blockers.append("#8 / #9: owner to approve the text-only #8 and the no-offer #9 wording")
+    blockers.append("#3: no approved project photos yet, so #3 uses its text versions")
+    blockers.append("Christmas offer: owner to confirm exact terms and approve it in the Promotion Manager")
+    blockers.append("Day 0 and Day 2 have two planned touches: spacing / collision rule to approve")
+    blockers.append("#10 to #27 not written; the sequence can never run past #9 or mark Campaign Completed")
+
+    return {
+        "version": bp.BLUEPRINT_VERSION,
+        "hours": "Weekdays 9 AM-7 PM, Sat-Sun 10 AM-5 PM; routine Sunday follow-ups from 12:05 PM (Houston)",
+        "example_anchor": contact_hours.describe(anchor),
+        "example_walkthrough_end": contact_hours.describe(walk_end),
+        "samples": {k: v["label"] for k, v in _SAMPLE_LEADS.items()},
+        "preview_offer": promotions.CHRISTMAS_2026["name"] + " (draft, terms to confirm)",
+        "live_offer": (live_offer or {}).get("name", ""),
+        "pre_sequence": [{"key": v.key, "channel": v.channel, "when": v.when, "body": v.body,
+                          "approved": v.approved} for v in bp.PRE_SEQUENCE],
+        "slots": slots,
+        "blockers": blockers,
+        "assets": bp.ASSETS,
+        "problems": bp.validate(),
+    }

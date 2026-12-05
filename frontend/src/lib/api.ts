@@ -7282,7 +7282,27 @@ function normBoard(r: unknown): SalesBoardColumn[] {
   });
 }
 
+// Sequence B owner blueprint (handoff 2026-12-05), read-only preview.
+export type BlueprintTouch = {
+  variant: string; when: string; channel: string; subject: string; text: string;
+  blocked: string; dropped: string[]; segments: number; encoding: string; approved: boolean;
+};
+export type BlueprintSlot = {
+  number: number; day: string; purpose: string; kind: string; status: "approved" | "pending" | "placeholder";
+  notes: string; example_due: string; reminder_min: number | null; grace_min: number | null;
+  variants: { key: string; channel: string; when: string; subject: string; body: string; asset: string; approved: boolean }[];
+  previews?: Record<string, { offer: BlueprintTouch[]; no_offer: BlueprintTouch[] }>;
+};
+export type SequenceBBlueprint = {
+  version: string; hours: string; example_anchor: string; example_walkthrough_end: string;
+  samples: Record<string, string>; preview_offer: string; live_offer: string;
+  pre_sequence: { key: string; channel: string; when: string; body: string; approved: boolean }[];
+  slots: BlueprintSlot[]; blockers: string[]; problems: string[];
+  assets: Record<string, { file: string; for: string; needs: string }>;
+};
+
 export const salesApi = {
+  sequenceBBlueprint: () => request<SequenceBBlueprint>("/api/followups/sequence-b-blueprint"),
   // BE1: closers + claims
   closers: async (): Promise<Closer[]> => {
     const r = await request<unknown>("/api/closers");

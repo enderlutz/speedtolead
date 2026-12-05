@@ -305,7 +305,15 @@ def mark_estimate_sent(db, lead, *, actor: str = "system", estimate_id: str = ""
                 est.sent_by = actor
                 stamped = True
         if lead is not None and not (getattr(lead, "seq_b_anchor_at", "") or ""):
-            lead.seq_b_anchor_at = _now()
+            # The FIRST successful send is the anchor (handoff 2026-12-05 §3):
+            # an older lead re-quoted today keeps its original estimate date.
+            now = _now()
+            first = ""
+            try:
+                first = _first_estimate_sent_at(db, lead)
+            except Exception:  # noqa: BLE001
+                first = ""
+            lead.seq_b_anchor_at = first if first and first < now else now
             stamped = True
         if stamped and not is_dashboard_owned(lead):
             db.commit()

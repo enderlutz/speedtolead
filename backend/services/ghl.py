@@ -719,6 +719,73 @@ def send_email(
     return False
 
 
+def send_email_tracked(
+    contact_id: str,
+    subject: str,
+    html_body: str,
+    *,
+    text_body: str = "",
+    location_id: str | None = None,
+    idempotency_key: str,
+    max_retries: int = 3,
+) -> dict:
+    """Sequence B email send that keeps GHL's ids (handoff 2026-12-05 §9A.3).
+
+    Unlike send_email() it never re-posts after the request may have reached
+    GHL: a read timeout or a 5xx answer is `unknown` (reconcile, never a
+    blind retry or a text fallback). Only a connection that never opened or
+    a 429 is retried. Same LC Email route and default sender as send_email.
+
+    Returns {"outcome": accepted|failed|unknown, "message_id",
+    "email_message_id", "status_code", "error"}."""
+    settings = get_settings()
+    payload: dict = {
+        "type": "Email",
+        "contactId": contact_id,
+        "subject": subject,
+        "html": html_body,
+        "locationId": location_id or settings.ghl_location_id,
+    }
+    if text_body:
+        payload["message"] = text_body  # plain-text part; whether GHL sends multipart is UNVERIFIED
+    headers = {**_headers(location_id), "Idempotency-Key": idempotency_key}
+    out = {"outcome": "failed", "message_id": "", "email_message_id": "", "status_code": None, "error": ""}
+    for attempt in range(max_retries):
+        try:
+            r = _client.post(f"{GHL_BASE}/conversations/messages", headers=headers, json=payload, timeout=20)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            out["error"] = f"connect: {e}"[:240]          # never reached GHL: safe to retry
+            time.sleep(min(2 ** attempt, 8))
+            continue
+        except httpx.TimeoutException as e:
+            out.update(outcome="unknown", error=f"timeout after send: {e}"[:240])
+            return out
+        except Exception as e:  # noqa: BLE001
+            out.update(outcome="unknown", error=str(e)[:240])
+            return out
+        out["status_code"] = r.status_code
+        if r.status_code == 429:
+            time.sleep(min(2 ** attempt, 10))
+            continue
+        if r.status_code >= 500:
+            out.update(outcome="unknown", error=f"GHL {r.status_code}: {r.text[:200]}")
+            return out
+        if r.status_code >= 400:
+            out.update(outcome="failed", error=f"GHL {r.status_code}: {r.text[:200]}")
+            return out
+        try:
+            body = r.json() or {}
+        except Exception:  # noqa: BLE001
+            body = {}
+        out["message_id"] = str(body.get("messageId") or body.get("id") or "")
+        out["email_message_id"] = str(body.get("emailMessageId") or "")
+        out["outcome"] = "accepted" if out["message_id"] else "unknown"
+        if not out["message_id"]:
+            out["error"] = "2xx without messageId"
+        return out
+    return out
+
+
 # --- Contact notes ---
 
 def add_contact_note(contact_id: str, body: str, location_id: str | None = None) -> str | None:

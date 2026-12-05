@@ -27,6 +27,7 @@ import { api, type BoardOverlap } from "@/lib/api";
 import { BOARDS, DECIDED, ISSUES, JOURNEY, NOT_RUNNING, SHARED, WORDS, type Chain, type Step } from "@/lib/ghlFollowupMap";
 import FollowUpSettingsCard from "@/components/FollowUpSettingsCard";
 import SalesSequencesPanel from "@/components/SalesSequencesPanel";
+import SequenceBBlueprintPanel from "@/components/SequenceBBlueprintPanel";
 import CardoneFollowUps from "@/pages/CardoneFollowUps";
 import { FOLLOWUP_VIEWS, isFollowUpView, type FollowUpView } from "@/pages/followUpViews";
 import { cn } from "@/lib/utils";
@@ -412,6 +413,7 @@ export default function FollowUpEngine({ embedded = false, view }: { embedded?: 
       {tab === "both" ? <BothTab /> : null}
       {tab === "plan" ? <CardoneFollowUps embedded /> : null}
       {tab === "ab" ? <SalesSequencesPanel /> : null}
+      {tab === "b2" ? <SequenceBBlueprintPanel /> : null}
       {tab === "engine" ? (
         <div className="space-y-3">
           <div className={cn(card, "flex gap-3 p-4")} style={{ borderColor: LINE }}>

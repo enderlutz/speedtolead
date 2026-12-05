@@ -51,7 +51,10 @@ def test_ghl_lead_unchanged(db, worker):
     assert _status(db, msg) == "sent"
     assert worker["sent"] == [("c-1", "Your estimate")]
     assert worker["tags"] == ["estimate sent"]
-    assert worker["stage"] == []                      # no stage move for GHL leads
+    # 2026-12-05: GHL leads now reach mark_estimate_sent too, which only
+    # stamps the Sequence B anchor for them (no stage move; that is tested
+    # in test_sequence_b_blueprint.test_scheduled_send_stamps_ghl_owned_leads).
+    assert worker["stage"] == [lead.id]
 
 
 def test_dashboard_lead_no_ghl_tag_and_moves_to_estimate_sent(db, worker):

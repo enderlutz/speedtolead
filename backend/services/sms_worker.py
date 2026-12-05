@@ -90,8 +90,11 @@ def _send_allowed(db, lead) -> tuple[bool, str]:
 def _mark_estimate_sent(db, lead, estimate_id: str = "") -> None:
     """Dashboard-owned leads move to estimate_sent once the text is out
     (no-op for GHL leads). Never breaks the worker. Phase 2B passes the
-    estimate so the sender and the first-presentation anchor are kept."""
-    if not _dashboard_owned(lead):
+    estimate so the sender and the first-presentation anchor are kept.
+    GHL-owned leads too (2026-12-05): their Sequence B anchor was never
+    stamped on a scheduled send; the stage itself still moves only for
+    dashboard-owned leads (mark_estimate_sent decides)."""
+    if lead is None:
         return
     try:
         from services.sales_stage import mark_estimate_sent
