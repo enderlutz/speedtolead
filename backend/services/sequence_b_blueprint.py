@@ -69,7 +69,7 @@ class Slot:
 # missing asset uses its text fallback or waits, never a placeholder.
 ASSETS: dict[str, dict] = {
     "owner_portrait": {"file": "sterling_owner_email_portrait.jpg", "for": "#4",
-                       "needs": "the file in the project, rights confirmed, hosted on our site"},
+                       "needs": "ready: approved by Alan 2026-12-05, served at /team/sterling_owner_email_portrait.jpg"},
     "testimonial_graphic": {"file": "final composite (from IMG_0016.jpeg / IMG_0014.jpeg / IMG_0017.jpeg)", "for": "#5",
                             "needs": "final graphic from original photos, reviewer consent, exact review text"},
     "process_video": {"file": "Sterling-VSL-V1.mp4", "for": "#6",

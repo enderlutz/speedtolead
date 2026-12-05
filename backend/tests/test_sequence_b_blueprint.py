@@ -388,3 +388,15 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     s7 = next(s for s in out["slots"] if s["number"] == 7)
     assert "December 25" in s7["previews"]["michael"]["offer"][0]["text"]
     assert "December" not in json.dumps(s7["previews"]["michael"]["no_offer"])
+
+
+def test_owner_portrait_is_the_approved_file_on_the_public_site(monkeypatch):
+    from pathlib import Path as _P
+    from types import SimpleNamespace
+    import config
+    f = _P(__file__).resolve().parents[2] / "frontend/public/team/sterling_owner_email_portrait.jpg"
+    assert f.exists() and f.stat().st_size < 300_000
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(frontend_url="https://estimate.sterlingfencetx.com"))
+    assert owner_letter.portrait_url() == "https://estimate.sterlingfencetx.com/team/sterling_owner_email_portrait.jpg"
+    monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(frontend_url="http://localhost:5173"))
+    assert owner_letter.portrait_url() == ""          # never an insecure image link

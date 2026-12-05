@@ -1391,6 +1391,12 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         db.close()
 
     preview_offer = {"clauses": promotions.CHRISTMAS_2026["clauses"], "name": promotions.CHRISTMAS_2026["name"]}
+    from services import owner_letter
+    db2 = get_db()
+    try:
+        cfg["owner_portrait_url"] = owner_letter.portrait_url(db2)
+    finally:
+        db2.close()
     assets_ready = {"owner_portrait": bool(cfg["owner_portrait_url"])}
 
     def facts(k: str) -> "bp.LeadFacts":
@@ -1426,7 +1432,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
 
     blockers = []
     if not cfg["owner_portrait_url"]:
-        blockers.append("#4: owner portrait not hosted yet (sterling_owner_email_portrait.jpg, rights to confirm)")
+        blockers.append("#4: owner portrait not reachable over https here (it is served from the public site in production)")
     if not cfg["business_postal_address"]:
         blockers.append("#4: postal address for the email footer not set")
     blockers.append("#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
@@ -1454,5 +1460,6 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         "slots": slots,
         "blockers": blockers,
         "assets": bp.ASSETS,
+        "owner_portrait_url": cfg["owner_portrait_url"],
         "problems": bp.validate(),
     }

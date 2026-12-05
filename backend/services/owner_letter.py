@@ -7,7 +7,8 @@ No link, no button, no promotion. Sender name / Reply-To are not set here
 per-message display name is still being verified in GHL).
 
 Needs, before it can go out (blocked otherwise):
-  * system_config `owner_portrait_url`   a public https URL we host (no customer data)
+  * the portrait: frontend/public/team/sterling_owner_email_portrait.jpg on the
+    public site (system_config `owner_portrait_url` overrides)
   * system_config `business_postal_address`  the address shown in the footer
 """
 from __future__ import annotations
@@ -16,6 +17,31 @@ import html as _html
 from dataclasses import dataclass
 
 PORTRAIT_ALT = "Alan, owner of Sterling Fence Staining"
+# The owner-approved portrait (Alan, 2026-12-05), resized to 652x800 / ~110 KB
+# for email and MMS, nothing else changed. Served by the public site.
+PORTRAIT_PATH = "/team/sterling_owner_email_portrait.jpg"
+PORTRAIT_ASSET = {"key": "owner_portrait", "file": "sterling_owner_email_portrait.jpg", "version": "2026-12-05.v1"}
+
+
+def portrait_url(db=None) -> str:
+    """system_config `owner_portrait_url` if set, else the public site's copy.
+    "" when neither is an https address (local dev)."""
+    url = ""
+    if db is not None:
+        try:
+            from database import SystemConfig
+            url = (SystemConfig.get(db, "owner_portrait_url", "") or "").strip()
+        except Exception:  # noqa: BLE001
+            url = ""
+    if not url:
+        try:
+            from config import get_settings
+            url = (get_settings().frontend_url or "").rstrip("/") + PORTRAIT_PATH
+        except Exception:  # noqa: BLE001
+            url = ""
+    return url if url.startswith("https://") else ""
+
+
 UNSUBSCRIBE_LINE = "If you'd rather not get these emails, reply UNSUBSCRIBE and we will stop."
 
 
