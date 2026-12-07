@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-08", title: "No more lifespans on the packages",
+    what: "The package cards no longer say how many years a finish lasts (\"Lasts 2–3 yrs*\", \"Usually lasts…\" on the laptop view, and on the pick-a-package pop-up), since we can't back a number of years yet and next to a 1-year warranty it reads like a promise. New lines: Essential \"Refreshes newer fences · Preserves natural wood color · Helps protect against moisture\"; Signature \"Enhances natural wood grain · Rich, natural color · Protects against sun and moisture\"; Legacy \"Bold, uniform finish · Hides imperfections and aging · Full-color coverage\" (no more \"Maximum sun protection (Texas-grade)\"). On a phone those lines are bigger, 14px instead of 12px. Prices, the free second coat box and the 1-year warranty line are unchanged. On every proposal, sent ones too." },
   { date: "2026-12-01", title: "Free second coat, with the days left",
     what: "Right under \"Choose a package\" every estimate shows a gold box: \"Second coat FREE until Christmas\", \"We usually put on one coat of stain. Book by Friday, December 25 and we put on a second coat for free. Two coats look more even and last longer.\" A red pill counts the days left (\"Last day today\" on the 25th). The Includes chip reads \"2 coats (2nd FREE)\". Both go away on their own after Dec 25. Review photos Google stopped serving now drop out instead of showing an empty box. On every proposal, sent ones too.",
     open: { label: "See it", to: "/new-proposal/mockup" } },

@@ -294,7 +294,10 @@ const BBB_BADGE_LIVE = false;
 // and the See-all button (Alan, 2026-11-06). Mockup first; true = on the
 // customer's page too.
 const REVIEW_COUNT_LIVE = false;
-const LASTS_V2: Record<PkgKey, string> = { essential: "2–3 yrs", signature: "4–5 yrs", legacy: "5–8 yrs" };
+// Lifespans (LASTS_V2, "Lasts 2–3 yrs*" etc.) came off every card on
+// 2026-12-08: Sterling has no multi-year field data behind them, and a
+// stated lifespan reads like a guarantee next to a 1-year warranty. Do not
+// put a number of years back on the proposal.
 const INCLUDES_V2 = ["Cleaning", "2 coats of stain", "Loose boards screwed in"];
 // The free second coat (Alan, 2026-12-01): we usually put on one coat; through
 // Christmas the second one is free. A customer who never picks up our call
@@ -332,47 +335,49 @@ function SecondCoatBanner({ daysLeft, wood }: { daysLeft: number; wood: boolean 
 }
 
 const PACKAGES: {
-  key: PkgKey; name: string; short: string; tag: string; lasts: string; photos: string[]; captions?: string[];
+  key: PkgKey; name: string; short: string; tag: string; photos: string[]; captions?: string[];
   best: string; lines: { icon: React.ElementType; text: string }[]; regular: number; price: number; popular?: boolean;
 }[] = [
   {
-    key: "essential", name: "Essential Seal", short: "Essential", tag: "Clear, no color", lasts: "1–2 yrs",
+    key: "essential", name: "Essential Seal", short: "Essential", tag: "Clear, no color",
     // The PDF's own photos, pulled out of the file: the clear pine fence
     // for Essential, the lighter and darker cedar pair for Signature, the
     // orange and dark brown pair for Legacy that Alan sent on 2026-10-10,
     // split down the middle so the two stack like Signature's.
     photos: ["/proposal-mockup/pkg-essential.jpg"],
     best: "Newer fences in good shape",
-    // The printed proposal's own lines (Alan, 2026-10-28).
+    // Package copy update (Alan, 2026-12-08): no lifespans on the cards;
+    // the packages differ by look, coverage and protection.
     lines: [
-      { icon: Sparkles, text: "Refresh for newer fences without adding color" },
-      { icon: Droplets, text: "Slows early moisture damage" },
+      { icon: Sparkles, text: "Refreshes newer fences" },
+      { icon: Leaf, text: "Preserves natural wood color" },
+      { icon: Droplets, text: "Helps protect against moisture" },
     ],
     regular: 1579.50, price: 1263.60,
   },
   {
-    key: "signature", name: "Signature Finish", short: "Signature", tag: "Semi-transparent", lasts: "3–4 yrs",
+    key: "signature", name: "Signature Finish", short: "Signature", tag: "Semi-transparent",
     photos: ["/proposal-mockup/pkg-signature-a.jpg", "/proposal-mockup/pkg-signature-b.jpg"], popular: true,
     best: "Weathered fences you still want to see the grain on",
     lines: [
-      { icon: Leaf, text: "Natural finish showing the wood grains" },
-      { icon: Shield, text: "Protects against sun, moisture & aging" },
+      { icon: Leaf, text: "Enhances natural wood grain" },
+      { icon: Paintbrush, text: "Rich, natural color" },
+      { icon: Shield, text: "Protects against sun and moisture" },
     ],
     regular: 1813.50, price: 1450.80,
   },
   {
-    key: "legacy", name: "Legacy Finish", short: "Legacy", tag: "Solid color", lasts: "4–7 yrs",
+    key: "legacy", name: "Legacy Finish", short: "Legacy", tag: "Solid color",
     // The orange is extended with its own panels at the real post spacing
     // (the next posts fall off the edge); the dark one's boards continue
     // along the slope of its rail. The ?v= changes whenever the files do,
     // so a phone that cached an earlier cut loads the new one.
     photos: ["/proposal-mockup/pkg-legacy-wide-a.jpg?v=3", "/proposal-mockup/pkg-legacy-wide-b.jpg?v=3"],
     best: "Older fences that need full coverage",
-    // "Solid color" is already the tag, so the first line is the bold finish.
     lines: [
-      { icon: Paintbrush, text: "Bold finish" },
-      { icon: Sparkles, text: "Hides imperfections & aging" },
-      { icon: Sun, text: "Maximum sun protection (Texas-grade)" },
+      { icon: Paintbrush, text: "Bold, uniform finish" },
+      { icon: Sparkles, text: "Hides imperfections and aging" },
+      { icon: Sun, text: "Full-color coverage" },
     ],
     regular: 2301.00, price: 1840.80,
   },
@@ -670,11 +675,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
   const coatDaysLeft = SECOND_COAT_LIVE || !dressed ? secondCoatDaysLeft() : null;
   const repairPriceList = REPAIRS_PRICE_LIST_LIVE || !dressed;
   const showBbb = BBB_BADGE_LIVE || !dressed;
-  const packages = useMemo(() => PACKAGES.map((base) => {
-    const p = copyV2 ? {
-      ...base, lasts: LASTS_V2[base.key],
-      lines: base.key === "essential" ? base.lines.map((l, i) => (i === 0 ? { ...l, text: "Refresh for newer fences" } : l)) : base.lines,
-    } : base;
+  const packages = useMemo(() => PACKAGES.map((p) => {
     if (!live?.tiers) return p;
     const regular = live.regular?.[p.key] ?? Math.round((live.tiers[p.key] / 0.8) * 100) / 100;
     return live.expired ? { ...p, price: regular, regular } : { ...p, price: live.tiers[p.key], regular };
@@ -1043,7 +1044,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
               </>
             ) : (
               <>
-                <SectionTitle title="Choose 1 of these 3" sub="Higher ones last longer." dark={wood} />
+                <SectionTitle title="Choose 1 of these 3" dark={wood} />
                 {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} />}
                 {/* The things people ask about before they pick, in one line each
                     (Alan, 2026-10-28: "the main three things people want to know
@@ -1089,10 +1090,13 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
                     <div className="flex flex-1 flex-col px-1 pb-1.5 pt-1">
                       <p className="font-heading text-[22px] font-bold leading-[24px]" style={{ color: s.name }}>{p.short}</p>
                       <p className="mt-0.5 text-[12px] font-bold uppercase leading-[14px] tracking-[0.02em]" style={{ color: s.muted }}>{p.tag}</p>
-                      <p className="text-[12px] font-semibold leading-[14px]" style={{ color: s.muted }}>Lasts {p.lasts}*</p>
-                      <ul className="mt-1 flex-1 space-y-0.5">
+                      {/* Benefits at 14px (was 12px), using the row the
+                          lifespan line gave back (2026-12-08); 13px and hyphens
+                          only under 360px, where "imperfections" would
+                          otherwise run into Legacy's gold frame. */}
+                      <ul className="mt-1.5 flex-1 space-y-1">
                         {p.lines.map((l) => (
-                          <li key={l.text} className="flex items-start gap-1 text-[12px] font-medium leading-[15px]"><Check className="mt-0.5 h-3 w-3 shrink-0" style={{ color: p.key === "legacy" ? s.name : s.accent }} />{l.text}</li>
+                          <li key={l.text} className="flex items-start gap-0.5 text-[13px] font-medium leading-[16px] [overflow-wrap:break-word] max-[359px]:[hyphens:auto] min-[360px]:text-[14px] min-[360px]:leading-[17px]"><Check className="mt-[2px] h-3 w-3 shrink-0" style={{ color: p.key === "legacy" ? s.name : s.accent }} />{l.text}</li>
                         ))}
                       </ul>
                       <div className="mt-1 rounded-lg px-1 py-1" style={s.priceBox}>
@@ -1149,7 +1153,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
                       </div>
                     </div>
                     <div className="flex flex-1 flex-col p-4">
-                      <p className="text-center text-[14px] font-bold uppercase tracking-[0.1em]" style={{ color: s.muted }}>{p.tag}<br /><span className="whitespace-nowrap">Usually lasts {p.lasts}*</span></p>
+                      <p className="text-center text-[14px] font-bold uppercase tracking-[0.1em]" style={{ color: s.muted }}>{p.tag}</p>
                       <ul className="mt-3 flex-1 space-y-1.5">
                         {p.lines.map((l) => (
                           <li key={l.text} className="flex items-start gap-2 text-[15px] font-medium"><Check className="mt-0.5 h-4 w-4 shrink-0" style={{ color: p.key === "legacy" ? s.name : s.accent }} />{l.text}</li>
@@ -1702,7 +1706,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
                   className="flex min-h-[60px] w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left ring-1 ring-[#15130F]/15 active:scale-[0.98]">
                   <span className="min-w-0">
                     <span className="block font-heading text-[19px] font-bold leading-tight">{p.name}</span>
-                    <span className="block text-[14px] text-[#15130F]/75">{p.tag} · usually lasts {p.lasts}</span>
+                    <span className="block text-[14px] text-[#15130F]/75">{p.tag}</span>
                   </span>
                   <span className="shrink-0 font-heading text-[19px] font-bold tabular-nums">{formatCurrency(p.price + repairs)}</span>
                 </button>
