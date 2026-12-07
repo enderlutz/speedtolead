@@ -763,6 +763,78 @@ def map_backfill_status(user: dict = Depends(require_staff)):
     return dict(_map_backfill)
 
 
+@router.get("/closed-jobs-map")
+def closed_jobs_map(user: dict = Depends(require_staff)):
+    """Closed jobs map (Alan, 2026-12-08): only customers who paid — the $250
+    or the whole job — from any money source (sale_lifecycle.paid_lead_ids).
+    Each pin says where the job stands:
+      done        a job marked completed, or its last date has passed
+      scheduled   a job on the calendar today or later
+      unscheduled paid, no job on the calendar yet
+    Coords come from the lead, then the job; a few missing ones are geocoded
+    per request (capped) and cached on the lead."""
+    from zoneinfo import ZoneInfo
+    from services.sale_lifecycle import paid_lead_ids
+    from services.geocoder import geocode_address
+    settings = get_settings()
+    map_key = settings.google_maps_browser_key or settings.google_maps_api_key
+    today = datetime.now(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+    db = get_db()
+    try:
+        ids = paid_lead_ids(db)
+        leads = (db.query(Lead).filter(Lead.id.in_(ids), Lead.is_test.isnot(True)).all()) if ids else []
+        jobs_by_lead: dict[str, list] = {}
+        if ids:
+            for j in (db.query(ScheduledJob)
+                      .filter(ScheduledJob.lead_id.in_(ids), ScheduledJob.status != "cancelled").all()):
+                jobs_by_lead.setdefault(j.lead_id, []).append(j)
+        geocoded = 0
+        missing = 0
+        out = []
+        for lead in leads:
+            jobs = jobs_by_lead.get(lead.id, [])
+            dates = sorted(((j.internal_job_date or j.job_date) or "") for j in jobs)
+            last = dates[-1] if dates else ""
+            if any((j.status or "") == "completed" for j in jobs) or (last and last < today):
+                group = "done"
+            elif last:
+                group = "scheduled"
+            else:
+                group = "unscheduled"
+            lat, lng = lead.lat, lead.lng
+            if not _in_home_region(lat, lng):
+                jl = next((j for j in jobs if _in_home_region(j.lat, j.lng)), None)
+                if jl:
+                    lat, lng = jl.lat, jl.lng
+            if not _in_home_region(lat, lng) and (lead.address or "").strip() and geocoded < _MAP_GEOCODE_CAP:
+                geocoded += 1
+                try:
+                    geo = geocode_address(lead.address, lead.zip_code or "", api_key=map_key)
+                    if geo and geo.get("lat") and geo.get("lng"):
+                        lead.lat, lead.lng = float(geo["lat"]), float(geo["lng"])
+                        db.commit()
+                        lat, lng = lead.lat, lead.lng
+                except Exception as e:  # noqa: BLE001
+                    logger.warning(f"Closed-jobs map geocode for lead {lead.id} failed: {e}")
+            if not _in_home_region(lat, lng):
+                missing += 1
+                continue
+            upcoming = [d for d in dates if d >= today]
+            out.append({
+                "id": lead.id,
+                "contact_name": lead.contact_name or "",
+                "address": lead.address or "",
+                "lat": lat,
+                "lng": lng,
+                "group": group,
+                "job_date": (upcoming[0] if upcoming and group == "scheduled" else last),
+            })
+        return {"jobs": out, "paid_total": len(leads), "no_location": missing,
+                "maps_api_key": map_key or ""}
+    finally:
+        db.close()
+
+
 @router.get("/leads/{lead_id}")
 def get_lead(lead_id: str):
     db = get_db()

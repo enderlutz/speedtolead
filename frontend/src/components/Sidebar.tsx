@@ -98,7 +98,8 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   // Right under Project Manager, above Opportunities (Alan, 2026-10-29).
   { to: "/invoice-queue", icon: FileText, label: "Invoice Queue", perm: "invoice_queue", divisions: ["fence"] },
   // Opportunities (2026-10-28): Sterling Leads A and B in one tab, both boards at once or one at a time.
-  { to: "/opportunities", icon: KanbanSquare, label: "Opportunities", perm: "leads", divisions: ["fence"] },
+  // Renamed Sales board (2026-12-08): the GHL A/B boards are hidden; Sales board + Closed jobs map.
+  { to: "/opportunities", icon: KanbanSquare, label: "Sales board", perm: "leads", divisions: ["fence"] },
   { to: "/leads-brick", icon: Users, label: "Brick Leads", perm: "leads", divisions: ["brick"] },
   { to: "/fence-photos", icon: Images, label: "Fence Photos", perm: "fence_photos", divisions: ["fence"] },
   // { to: "/video-estimates", icon: Video, label: "Video Estimates", perm: "leads", divisions: ["fence"] }, // hidden 2026-09-28 (page/route kept)

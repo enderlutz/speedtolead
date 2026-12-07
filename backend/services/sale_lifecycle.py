@@ -346,6 +346,31 @@ def has_recorded_money(db, lead, now_iso: str = "") -> bool:
     return False
 
 
+def paid_lead_ids(db) -> set[str]:
+    """Every lead with money on record: the same sources as
+    has_recorded_money (no date cut-off), in a handful of bulk queries
+    instead of a dozen per lead. Used by the Closed jobs map (Alan,
+    2026-12-08: "anybody that's closed a job and paid $250, or jobs that
+    we've already got paid for")."""
+    from database import (Lead, SalePayment, CustomerPayment, PayLink, QuickbooksInvoice, ScheduledJob, Sale)
+    ids: set[str] = set()
+
+    def add(q) -> None:
+        ids.update(r[0] for r in q.all() if r[0])
+
+    add(db.query(Lead.id).filter((Lead.deposit_status == "paid")
+                                 | (Lead.deposit_paid_at.isnot(None) & (Lead.deposit_paid_at != ""))))
+    add(db.query(SalePayment.lead_id).filter(SalePayment.status.in_(COUNTED + ("unverified",))))
+    add(db.query(Sale.lead_id).filter(Sale.status != "cancelled", Sale.first_verified_payment_at != ""))
+    add(db.query(CustomerPayment.lead_id).filter(CustomerPayment.amount_cents > 0))
+    add(db.query(PayLink.lead_id).filter(PayLink.kind.in_(COLLECT_KINDS),
+                                         (PayLink.status == "paid")
+                                         | (PayLink.paid_at.isnot(None) & (PayLink.paid_at != ""))))
+    add(db.query(QuickbooksInvoice.lead_id).filter(QuickbooksInvoice.amount_paid > 0))
+    add(db.query(ScheduledJob.lead_id).filter(ScheduledJob.payment_status == "paid"))
+    return ids
+
+
 def has_open_sale(db, lead) -> bool:
     """A won sale (any door, override included) that isn't cancelled."""
     lid = getattr(lead, "id", "") or ""

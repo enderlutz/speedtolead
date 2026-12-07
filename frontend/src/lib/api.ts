@@ -3093,6 +3093,13 @@ export const api = {
     const qs = q.toString();
     return request<LeadMapData>(`/api/leads-map${qs ? `?${qs}` : ""}`);
   },
+  // Closed jobs map: only customers who paid the $250 or the whole job.
+  getClosedJobsMap: () =>
+    request<{
+      jobs: { id: string; contact_name: string; address: string; lat: number; lng: number;
+              group: "done" | "scheduled" | "unscheduled"; job_date: string }[];
+      paid_total: number; no_location: number; maps_api_key: string;
+    }>(`/api/closed-jobs-map`),
   startLeadMapBackfill: (force?: boolean) =>
     request<{ status: string }>(`/api/leads-map/backfill${force ? "?force=true" : ""}`, { method: "POST" }),
   getLeadMapBackfillStatus: () =>
