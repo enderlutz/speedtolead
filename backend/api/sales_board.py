@@ -154,7 +154,7 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Dep
 # supposed to be on the follow-up track"); nobody is placed by the calendar.
 # Reads only.
 
-HOT_FROM, HOT_TO = 6, 12            # where people usually close: extra calls
+HOT_FROM, HOT_TO = 5, 12            # where people usually close: extra calls
 TRACK_CARD_LIMIT = 60
 
 

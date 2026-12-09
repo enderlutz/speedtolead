@@ -1,17 +1,17 @@
 // Sales board > Follow-up track (Alan, 2026-12-09): "1 through 27 at the top,
 // and it shows which customers are in which follow-up", so a VA sees the calls
-// she owes today, plus everyone on follow-ups 6 to 12, where people usually
-// close. Only customers really enrolled in Sequence B are on it (Alan, same
+// she owes today. Follow-ups 5 to 12, where people usually close, are
+// outlined in gold on the strip (no separate box for them: Alan, 2026-12-09). Only customers really enrolled in Sequence B are on it (Alan, same
 // day); nobody is placed by the calendar. Reads
 // GET /api/sales-board/followup-track; nothing here sends or changes anything.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Flame, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getCurrentUser, salesApi, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
-type Pick = number | "calls" | "hot";
+type Pick = number | "calls";
 const KIND: Record<string, { label: string; icon: typeof Phone }> = {
   call_task: { label: "Phone call", icon: Phone },
   sms: { label: "Text", icon: MessageSquare },
@@ -33,13 +33,12 @@ export default function FollowUpTrack() {
   useEffect(() => { load(); const t = setInterval(load, 120_000); return () => clearInterval(t); }, [load]);
 
   const callsToday = data ? data.calls_today.lilly + data.calls_today.alan : 0;
-  const current: Pick = pick ?? (callsToday > 0 ? "calls" : "hot");
+  const current: Pick = pick ?? "calls";
 
   const shown = useMemo(() => {
     if (!data) return [] as { col: FollowupTrackColumn; card: FollowupTrackCard }[];
     const all = data.columns.flatMap((col) => col.cards.map((card) => ({ col, card })));
     if (current === "calls") return all.filter((x) => x.card.call_today);
-    if (current === "hot") return all.filter((x) => x.col.hot);
     return all.filter((x) => x.col.number === current);
   }, [data, current]);
 
@@ -56,7 +55,6 @@ export default function FollowUpTrack() {
   const col = typeof current === "number" ? data.columns.find((c) => c.number === current) : undefined;
   const hidden = col ? col.count - col.cards.length : 0;
   const title = current === "calls" ? "Calls to make today"
-    : current === "hot" ? `Follow-ups ${data.hot.from} to ${data.hot.to}: where people usually close. Call these on top of the texts.`
     : col ? `Follow-up ${col.number}: ${col.purpose}` : "";
 
   return (
@@ -67,25 +65,15 @@ export default function FollowUpTrack() {
         </p>
       ) : null}
 
-      {/* The two lists a VA works from. */}
-      <div className="grid gap-2 sm:grid-cols-2">
-        <button type="button" onClick={() => setPick("calls")}
-          className={cn("flex min-h-16 items-center gap-3 rounded-2xl border-2 bg-emerald-50 p-3 text-left text-emerald-950", current === "calls" ? "border-emerald-600" : "border-transparent")}>
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Phone className="h-6 w-6" /></span>
-          <span className="min-w-0">
-            <span className="block text-[18px] font-extrabold leading-tight">{callsToday} {callsToday === 1 ? "call" : "calls"} to make today</span>
-            <span className="block text-[14px]">Lilly {data.calls_today.lilly} · Alan {data.calls_today.alan}</span>
-          </span>
-        </button>
-        <button type="button" onClick={() => setPick("hot")}
-          className={cn("flex min-h-16 items-center gap-3 rounded-2xl border-2 bg-amber-50 p-3 text-left text-amber-950", current === "hot" ? "border-amber-600" : "border-transparent")}>
-          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white"><Flame className="h-6 w-6" /></span>
-          <span className="min-w-0">
-            <span className="block text-[18px] font-extrabold leading-tight">{data.hot.count} on follow-ups {data.hot.from} to {data.hot.to}</span>
-            <span className="block text-[14px]">Where people usually close. Extra calls go here.</span>
-          </span>
-        </button>
-      </div>
+      {/* The list a VA works from. */}
+      <button type="button" onClick={() => setPick("calls")}
+        className={cn("flex min-h-16 w-full items-center gap-3 rounded-2xl border-2 bg-emerald-50 p-3 text-left text-emerald-950", current === "calls" ? "border-emerald-600" : "border-transparent")}>
+        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Phone className="h-6 w-6" /></span>
+        <span className="min-w-0">
+          <span className="block text-[18px] font-extrabold leading-tight">{callsToday} {callsToday === 1 ? "call" : "calls"} to make today</span>
+          <span className="block text-[14px]">Lilly {data.calls_today.lilly} · Alan {data.calls_today.alan}</span>
+        </span>
+      </button>
 
       {/* 1 through 27 across the top. */}
       <div className="rounded-2xl border bg-card p-2">
