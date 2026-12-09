@@ -16,4 +16,11 @@ export const FOLLOWUP_VIEWS: { key: FollowUpView; label: string; hint: string }[
   { key: "engine", label: "Engine", hint: "The dashboard's own text sender, off until the move is planned" },
 ];
 
+// Design Lab gives the two Sterling sequences a section of their own, "A&B
+// sequence" (Alan, 2026-12-09: "on its own tab so I can see it easier"), so
+// they come off the Follow-ups row there.
+export const SEQUENCE_VIEW_KEYS: FollowUpView[] = ["ab", "b2"];
+export const SEQUENCE_VIEWS = FOLLOWUP_VIEWS.filter((v) => SEQUENCE_VIEW_KEYS.includes(v.key));
+export const FOLLOWUP_ROW_VIEWS = FOLLOWUP_VIEWS.filter((v) => !SEQUENCE_VIEW_KEYS.includes(v.key));
+
 export const isFollowUpView = (s: string | null | undefined): s is FollowUpView => FOLLOWUP_VIEWS.some((v) => v.key === s);
