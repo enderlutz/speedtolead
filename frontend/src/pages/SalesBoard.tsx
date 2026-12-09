@@ -1,5 +1,5 @@
 // Sales board (sprint 2026-12-01, audit §4): the one sales pipeline in five
-// stages: New lead · Info needed · Estimate sent · Won · Closed. Won means
+// stages: New lead · Info needed · Estimate presented · Closed Won · Closed lost (+ Campaign completed, to the right). Closed Won means
 // the $250 or a full payment came in, not "said yes". Each column shows how
 // many and how much money. On a phone one column at a time (picked up top);
 // on a laptop all five side by side. Tapping a card opens the lead.
@@ -65,19 +65,20 @@ export default function SalesBoard() {
   return (
     <div className="space-y-3">
       {/* Phone: pick one column. */}
-      <div className="grid grid-cols-5 gap-1 rounded-xl bg-muted/60 p-1 lg:hidden" role="tablist" aria-label="Stages">
+      <div className="flex gap-1 overflow-x-auto rounded-xl bg-muted/60 p-1 lg:hidden" role="tablist" aria-label="Stages">
         {cols.map((c) => (
           <button key={c.key} type="button" role="tab" aria-selected={pick === c.key} onClick={() => setPick(c.key)}
-            className={cn("flex min-h-14 flex-col items-center justify-center rounded-lg px-0.5 leading-tight",
+            className={cn("flex min-h-14 w-[22%] shrink-0 flex-col items-center justify-center rounded-lg px-0.5 leading-tight",
               pick === c.key ? "bg-ink text-white shadow-sm dark:bg-gold dark:text-ink" : "text-muted-foreground")}>
             <span className="text-center text-[13px] font-bold">{c.label}</span>
             <span className="text-sm tabular-nums">{c.count}</span>
           </button>
         ))}
       </div>
-      <div className="grid gap-3 lg:grid-cols-5">
+      {/* Laptop: five side by side; the sixth (Campaign completed) sits to the right, one swipe away, never stacked under. */}
+      <div className="grid gap-3 lg:flex lg:overflow-x-auto lg:pb-2">
         {cols.map((c) => (
-          <Column key={c.key} col={c} className={pick === c.key ? "" : "hidden lg:flex"} />
+          <Column key={c.key} col={c} className={cn("lg:w-[calc((100%-3rem)/5)] lg:shrink-0", pick === c.key ? "" : "hidden lg:flex")} />
         ))}
       </div>
     </div>

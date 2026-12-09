@@ -13,12 +13,12 @@ import { HubHeader, type HubTab } from "@/components/HubHeader";
 
 type Tab = "board" | "track" | "map";
 const TABS: HubTab<Tab>[] = [
-  { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate sent · Won · Closed" },
+  { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate presented · Closed Won · Closed lost" },
   { key: "track", label: "Follow-up track", icon: ListOrdered, hint: "Follow-ups 1 to 27 · who is on which one · calls to make today" },
   { key: "map", label: "Closed jobs map", icon: MapPin, hint: "Everyone who paid the $250 or the whole job" },
 ];
 const NOTE: Record<Tab, string> = {
-  board: "The dashboard's own five stages · Won = $250 or full payment received · tap a card to open the lead",
+  board: "Closed Won = $250 or full payment received · swipe right for Campaign completed · tap a card to open the lead",
   track: "Only customers enrolled in Sequence B, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
 };

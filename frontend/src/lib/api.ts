@@ -7244,7 +7244,7 @@ export const SALES_STAGES: { key: SalesStage; label: string }[] = [
   { key: "new_lead", label: "New lead" },
   { key: "info_needed", label: "Info needed" },
   { key: "estimate_sent", label: "Estimate presented" },
-  { key: "won", label: "Won" },
+  { key: "won", label: "Closed Won" },
   { key: "closed", label: "Closed lost" },
   { key: "campaign_completed", label: "Campaign completed" },
 ];

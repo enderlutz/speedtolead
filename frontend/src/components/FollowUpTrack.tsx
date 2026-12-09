@@ -18,6 +18,8 @@ const KIND: Record<string, { label: string; icon: typeof Phone }> = {
   mms: { label: "Picture text", icon: ImageIcon },
   email: { label: "Email", icon: Mail },
 };
+/** "Day 4, whole day" -> "Day 4": the short day shown above each number. */
+const dayOf = (day: string) => (day.match(/Day\s*\d+/i)?.[0] ?? day);
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
 export default function FollowUpTrack() {
@@ -95,9 +97,10 @@ export default function FollowUpTrack() {
             return (
               <button key={c.number} type="button" role="tab" aria-selected={on} onClick={() => setPick(c.number)}
                 title={`${c.day} · ${c.purpose}`}
-                className={cn("relative flex min-h-[84px] w-[58px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-1 leading-tight",
+                className={cn("relative flex min-h-[100px] w-[62px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-1 leading-tight",
                   on ? "border-ink bg-ink text-white dark:border-gold dark:bg-gold dark:text-ink"
                     : c.hot ? "border-amber-400 bg-amber-50 text-amber-950" : "border-transparent bg-muted/60")}>
+                <span className={cn("whitespace-nowrap text-[12px] font-semibold", !on && "text-muted-foreground")}>{dayOf(c.day)}</span>
                 <span className="text-[18px] font-extrabold tabular-nums">{c.number}</span>
                 <Icon className={cn("h-4 w-4", c.kind === "call_task" && !on && "text-emerald-600")} />
                 <span className="text-[14px] font-semibold tabular-nums">{c.count}</span>
@@ -109,7 +112,7 @@ export default function FollowUpTrack() {
           })}
         </div>
         <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-2 text-[13px] text-muted-foreground">
-          <span>Top number = the follow-up</span><span>Bottom number = customers on it</span>
+          <span>Day = days after the estimate</span><span>Big number = the follow-up</span><span>Bottom number = customers on it</span>
           <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5 text-emerald-600" />a call step</span>
           <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded border-2 border-amber-400 bg-amber-50" />{data.hot.from} to {data.hot.to}, where people close</span>
         </p>
