@@ -37,7 +37,7 @@ from services.followup_copy import Rendered, first_name, render
 # Bump on every change to wording, timing, status or assets of a slot.
 # v2 (2026-12-08/09): #7 Lilly's whole 4th day, #9 Day 10 10 AM, #10 This Old
 # House article, #11 V3 owner video + video email, #12-27 latest drafts.
-BLUEPRINT_VERSION = "sterling-b-2026-12-09.v2"
+BLUEPRINT_VERSION = "sterling-b-2026-12-09.v3"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -231,8 +231,10 @@ SLOTS: tuple[Slot, ...] = (
                      "Missed, voicemail or busy (no walkthrough)"),
          )),
     Slot(2, "Day 0 +60 min", "Customer assistance", "call_task", "approved", offset=60 * M, from_walkthrough=True,
-         reminder=15 * M, grace=30 * M,
-         notes="Help, not a close. Reminder 15 min after due; backup text 30 min after due if never attempted.",
+         reminder=60 * M, grace=120 * M,
+         notes="Help, not a close. Owner 2026-12-09: the clock only runs while we are open. 1 hour after the "
+               "estimate the call window opens; 2 hours to call or leave a voicemail (one reminder at the "
+               "halfway mark, PROPOSED); the backup text goes when the 2 hours run out with no call made.",
          variants=(
              Variant("walkthrough_call", "call_script",
                      "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
@@ -375,7 +377,7 @@ SLOTS: tuple[Slot, ...] = (
                      "Photo unavailable: same words, needs owner review before use", approved=False),
          )),
     Slot(9, "Day 10, 10 AM", "Seasonal invitation", "sms", "approved", offset=10 * D, at_local=(10, 0),
-         notes="10:00 AM Houston on the 10th calendar day (Sunday: 12:05 PM). Invitation to a real offer, "
+         notes="10:00 AM Houston on the 10th calendar day (Sunday: 11:00 AM). Invitation to a real offer, "
                "never an invented event. Replies go to Amy / Lilly.",
          variants=(
              Variant("offer", "sms", "Hey [first_name]! [offer:s9_sms] Would you be interested?",
@@ -556,7 +558,7 @@ SLOTS: tuple[Slot, ...] = (
     Slot(18, "Day 100, 10 AM", "Coffee on us ($5 Starbucks gift)", "sms", "approved",
          offset=100 * D, at_local=(10, 0),
          notes="Owner 2026-12-05: goodwill, nothing to buy. Morning only ('Good morning'): if 10 AM falls on "
-               "a Sunday (opens 12:05) it moves to Monday 10 AM, never a 'Good morning' after noon. On yes: "
+               "a Sunday it goes at the 11 AM opening, never a 'Good morning' after noon. On yes: "
                "one gift task to Lilly, bought by hand only after they accept, one gift per customer ever, "
                "cost recorded, never the gift code in reports. A yes is not buying interest.",
          variants=(
@@ -891,16 +893,26 @@ def due_at(n: int, anchor: datetime, *, walkthrough_end: Optional[datetime] = No
             raw = datetime(day.year, day.month, day.day, s.at_local[0], s.at_local[1],
                            tzinfo=hours.CENTRAL).astimezone(timezone.utc)
     if s.kind == "call_task":
-        return hours.call_slot(raw, s.grace or timedelta(0))
+        # Timed call (#2): the wait runs on the paused clock (open hours only).
+        return hours.add_open(base, s.offset or timedelta(0))
     out = hours.next_open(raw)
     if n in MORNING_ONLY:
-        # "Good morning" never goes out after noon: a Sunday (opens 12:05)
+        # "Good morning" never goes out after noon (Sunday opens 11:00, still morning)
         # moves to the next day's 10 AM.
         while out.astimezone(hours.CENTRAL).hour >= 12:
             nd = out.astimezone(hours.CENTRAL).date() + timedelta(days=1)
             out = hours.next_open(datetime(nd.year, nd.month, nd.day, 10, 0,
                                            tzinfo=hours.CENTRAL).astimezone(timezone.utc))
     return out
+
+
+def backup_text_at(n: int, opens: datetime) -> Optional[datetime]:
+    """When the timed call's backup text is due: the call window's opening
+    plus the grace, on the paused clock. None for anything but a timed call."""
+    s = slot(n)
+    if s.kind != "call_task" or s.call_day or s.grace is None:
+        return None
+    return hours.add_open(opens, s.grace, end_ok=True)
 
 
 def schedule(anchor: datetime, *, walkthrough_end: Optional[datetime] = None) -> list[dict]:
@@ -1081,7 +1093,7 @@ OPEN_ITEMS: tuple[str, ...] = (
     "#14: picture texts not wired into the engine yet (three photos in one text)",
     "#15: who takes the video calls, their hours and how they're booked (owner to set)",
     "#16 (pending): approve both texts, the AI-preview label and who checks each preview",
-    "#17: Alan's call list on the dashboard, his 4 PM / 3 PM reminder and the 7 PM report are "
+    "#17: Alan's call list on the dashboard, his 4 PM / 3 PM reminder and the closing-time report are "
     "not built yet (same engine work as #7/#12); Alan's own alerts stay on",
     "#18: gift budget for every yes, how the $5 card is bought/sent, Lilly's gift task; 'Good morning' only before noon",
     "#19: owner's 'same neighborhood' rule; per send a real job in the next 14 days, that family's OK to use "

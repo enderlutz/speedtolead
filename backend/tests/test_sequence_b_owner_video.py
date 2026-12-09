@@ -117,7 +117,7 @@ def test_video_letter_html_text_and_blocks(monkeypatch):
                                     postal_address="a").blocked == "video wording has no video spot"
 
 
-def test_day_21_10am_and_sunday_moves_to_1205():
+def test_day_21_10am_and_sunday_moves_to_opening():
     from datetime import datetime
     from services.contact_hours import CENTRAL
     def at(y, mo, d, h, mi):
@@ -125,7 +125,7 @@ def test_day_21_10am_and_sunday_moves_to_1205():
     d = bp.due_at(11, at(2026, 12, 7, 15, 30)).astimezone(CENTRAL)
     assert (d.month, d.day, d.hour, d.minute) == (12, 28, 10, 0)
     d = bp.due_at(11, at(2026, 12, 13, 18, 0)).astimezone(CENTRAL)          # Day 21 = Sun Jan 3
-    assert d.strftime("%a %H:%M") == "Sun 12:05"
+    assert d.strftime("%a %H:%M") == "Sun 11:00"
     d = bp.due_at(11, at(2027, 2, 21, 9, 0)).astimezone(CENTRAL)            # across DST (Mar 14)
-    assert (d.month, d.day, d.hour) == (3, 14, 12)                         # a Sunday -> 12:05
+    assert (d.month, d.day, d.hour) == (3, 14, 11)                         # a Sunday -> 11:00
     assert bp.due_at(12, at(2026, 12, 7, 15, 30)) is not None                 # #12 unchanged: own rules

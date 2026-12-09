@@ -2,7 +2,7 @@
 2026-12-05 §6 and §5 #4). Pure functions: they say what should happen next;
 the engine does it. No database, no sends.
 
-Manual call, timed (#2: reminder +15 min, grace +30 min). Full-day calls
+Manual call, timed (#2: 2 open hours to call, one reminder halfway). Full-day calls
 (#7, #12; owner 2026-12-05) use day_call_decision below: same outcome rules,
 but the whole working day to call, one afternoon reminder, the backup text
 at the end-of-day cutoff.
@@ -48,9 +48,14 @@ class Decision:
 
 def call_decision(*, due: datetime, now: datetime, reminder: timedelta, grace: timedelta,
                   attempts: list[dict], call_allowed: bool, sms_allowed: bool,
-                  reminded: bool = False, backup_sent: bool = False) -> Decision:
+                  reminded: bool = False, backup_sent: bool = False,
+                  remind_at: Optional[datetime] = None, backup_at: Optional[datetime] = None) -> Decision:
     """attempts: [{"outcome": answered|voicemail|no_answer_no_voicemail|
-    in_progress|unknown, "at": datetime}] — provider-verified only."""
+    in_progress|unknown, "at": datetime}] — provider-verified only.
+    `remind_at` / `backup_at`: the paused-clock moments from contact_hours
+    (open hours only); without them it is plain due + reminder / grace."""
+    remind_at = remind_at or due + reminder
+    backup_at = backup_at or due + grace
     if backup_sent:
         return Decision("done", "backup_already_sent")
     if not call_allowed:
@@ -68,11 +73,11 @@ def call_decision(*, due: datetime, now: datetime, reminder: timedelta, grace: t
         return Decision("done", "no_voicemail_text_not_allowed")
     if outcomes:  # only unknown outcomes so far
         return Decision("reconcile", "attempt_outcome_unknown")
-    if now >= due + grace:
+    if now >= backup_at:
         if sms_allowed:
             return Decision("send_backup", "missed_never_attempted", va_missed=True)
         return Decision("suppress", "missed_never_attempted_text_not_allowed", va_missed=True)
-    if now >= due + reminder and not reminded:
+    if now >= remind_at and not reminded:
         return Decision("remind", "reminder_due")
     return Decision("wait", "before_due" if now < due else "within_grace")
 

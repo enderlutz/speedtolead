@@ -68,3 +68,44 @@ def test_a_call_already_made_drops_off_the_count(db, monkeypatch):
     card = out["columns"][6]["cards"][0]
     assert card["called"] and card["call_today"]
     assert out["calls_today"]["lilly"] == 0 and out["columns"][6]["calls_today"] == 0
+
+
+def test_timed_call_shows_waiting_then_a_two_hour_countdown(db, monkeypatch):
+    """#2 (Alan, 2026-12-09): the customer sits on the call with a timer for
+    the hour of waiting, then a countdown of the 2 hours left to call before
+    the text sends."""
+    from database import CallRecording
+
+    def card(now):
+        monkeypatch.setattr(clock, "now_utc", lambda: now)
+        out = sb.followup_track(user={"sub": "t"})
+        return out, out["columns"][1]["cards"][0]
+
+    lead = _lead(db, "Just Estimated")
+    opens = NOW + timedelta(minutes=40)                                    # call window opens 2:40 PM Wed
+    _enroll(db, lead, 2, opens)
+    out, c = card(NOW)
+    assert c["call_state"] == "waiting" and c["open_seconds_left"] == 40 * 60 and out["open_now"]
+    assert c["call_opens_label"] == "Wed Dec 9, 2:40 PM" and c["text_at_label"] == "Wed Dec 9, 4:40 PM"
+    assert out["columns"][0]["count"] == 0                                 # not shown on #1 any more
+    out, c = card(opens + timedelta(minutes=30))
+    assert c["call_state"] == "open" and c["open_seconds_left"] == 90 * 60 and c["call_today"] and not c["called"]
+    out, c = card(opens + timedelta(hours=2))
+    assert c["call_state"] == "text_due" and c["open_seconds_left"] == 0
+    db.add(CallRecording(id=str(uuid.uuid4()), lead_id=lead.id, created_at=(opens + timedelta(minutes=50)).isoformat()))
+    db.commit()
+    out, c = card(opens + timedelta(hours=1))
+    assert c["call_state"] == "called" and c["called"]
+
+
+def test_timed_call_window_survives_the_engine_moving_on(db, monkeypatch):
+    """Once the engine has made the call task it points at #3; the card stays
+    on #2 with the countdown, timed from the estimate."""
+    monkeypatch.setattr(clock, "now_utc", lambda: NOW)
+    lead = _lead(db, "Window Open")
+    db.add(FollowUpRun(id=str(uuid.uuid4()), lead_id=lead.id, sequence_id="seq-b", family="B", current_step=2,
+                       next_due_at=(NOW + timedelta(hours=22)).isoformat(),
+                       anchor_at=(NOW - timedelta(hours=2)).isoformat(), status="active", test_mode=False))
+    db.commit()
+    c = sb.followup_track(user={"sub": "t"})["columns"][1]["cards"][0]     # estimate noon, call 1 PM, text 3 PM
+    assert c["call_state"] == "open" and c["open_seconds_left"] == 60 * 60 and c["text_at_label"] == "Wed Dec 9, 3:00 PM"

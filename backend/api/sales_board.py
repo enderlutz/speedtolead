@@ -176,6 +176,8 @@ def followup_track(user: dict = Depends(require_staff)):
         now = clock.now_utc()
         today = now.astimezone(clock.CENTRAL).date()
         slots = {s.number: s for s in bp.SLOTS}
+        # The timed call (#2): 1 open hour of waiting, then 2 open hours to call.
+        timed = {n for n, s in slots.items() if s.kind == "call_task" and not s.call_day and s.grace is not None}
         cols: dict[int, list] = {n: [] for n in slots}
         runs: dict[str, FollowUpRun] = {}
         for r in (db.query(FollowUpRun)
@@ -196,7 +198,13 @@ def followup_track(user: dict = Depends(require_staff)):
             pending = min(max((r.current_step or 0) + 1, 1), len(slots))      # engine position is slot - 1
             due = _aware(r.deferred_until if r.status == "deferred" and r.deferred_until else r.next_due_at)
             anchor = _aware(r.anchor_at) or _aware(r.started_at) or now
-            if due is not None and due > now and pending > 1:
+            if due is not None and due > now and pending in timed:
+                # waiting on the timed call: they sit on it with a countdown
+                # to the call window (Alan, 2026-12-09)
+                cur, cur_due = pending, due
+                nxt = pending + 1 if pending < len(slots) else 0
+                nxt_due = bp.due_at(nxt, anchor) if nxt else None
+            elif due is not None and due > now and pending > 1:
                 # the pending one has not come due: they are on the one before it
                 cur, cur_due, nxt, nxt_due = pending - 1, None, pending, due
             else:
@@ -223,6 +231,12 @@ def followup_track(user: dict = Depends(require_staff)):
         for l, anchor, cur, cur_due, nxt, nxt_due in placed:
             s = slots[cur]
             is_call = s.kind == "call_task"
+            if is_call and cur_due is None:
+                # the engine already made the task and moved on: time the call from the blueprint
+                try:
+                    cur_due = bp.due_at(cur, anchor)
+                except Exception:  # noqa: BLE001
+                    cur_due = None
             due_day = cur_due.astimezone(clock.CENTRAL).date() if cur_due else None
             lc = clock.parse_iso(str(last_call.get(l.id) or ""))
             if lc is not None and lc.tzinfo is None:
@@ -231,6 +245,21 @@ def followup_track(user: dict = Depends(require_staff)):
             call_today = bool(is_call and due_day == today)
             if call_today and not called_since:
                 calls_today[s.assignee if s.assignee == "alan" else "lilly"] += 1
+            # Timed call: waiting (the hour before the window) -> open (2 open
+            # hours to call) -> text_due (nobody called; the backup text's turn).
+            call_state, opens_iso, text_iso, text_label, left = "", "", "", "", 0
+            if cur in timed and cur_due:
+                text_at = bp.backup_text_at(cur, cur_due)
+                opens_iso, text_iso = cur_due.isoformat(), text_at.isoformat()
+                text_label = hours.describe(text_at)
+                if called_since:
+                    call_state = "called"
+                elif now < cur_due:
+                    call_state, left = "waiting", int(hours.open_left(now, cur_due).total_seconds())
+                elif now < text_at:
+                    call_state, left = "open", int(hours.open_left(now, text_at).total_seconds())
+                else:
+                    call_state = "text_due"
             in_hot = HOT_FROM <= cur <= HOT_TO
             hot += 1 if in_hot else 0
             cols[cur].append({
@@ -241,6 +270,8 @@ def followup_track(user: dict = Depends(require_staff)):
                 "on_since": hours.describe(cur_due) if cur_due else "",
                 "call_today": call_today, "call_overdue": bool(is_call and due_day and due_day < today and not called_since),
                 "called": called_since,
+                "call_state": call_state, "call_opens_at": opens_iso, "call_opens_label": hours.describe(cur_due) if call_state else "",
+                "text_at": text_iso, "text_at_label": text_label, "open_seconds_left": left,
                 "last_call_at": lc.isoformat() if lc else "",
                 "next": nxt, "next_due": hours.describe(nxt_due) if nxt_due else "",
                 "_sort": anchor.isoformat(),
@@ -270,6 +301,7 @@ def followup_track(user: dict = Depends(require_staff)):
                      "Nobody is enrolled in Sequence B yet. Sequence B is not switched on, so this track is empty. "
                      "Customers show up here on their follow-up once they are enrolled."),
             "generated_at": now.isoformat(),
+            "open_now": hours.is_open(now),
         }
     finally:
         db.close()

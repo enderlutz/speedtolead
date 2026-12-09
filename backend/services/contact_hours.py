@@ -1,19 +1,21 @@
-"""Approved contact hours for the new Sequence B (handoff 2026-12-05 §6).
+"""Approved contact hours for the new Sequence B (owner 2026-12-09,
+replacing the 2026-12-05 handoff §6 hours).
 
-Staffed hours, America/Chicago (DST-safe):
-  Monday-Friday   9:00 AM - 7:00 PM
-  Saturday       10:00 AM - 5:00 PM
-  Sunday         10:00 AM - 5:00 PM staffed, but ROUTINE follow-ups no
-                 earlier than 12:05 PM (a customer's own request or a brand
-                 new inquiry may be handled from 10:00 AM)
+Hours, America/Chicago (DST-safe):
+  Monday-Friday   8:00 AM - 7:30 PM
+  Saturday       10:00 AM - 6:00 PM
+  Sunday         11:00 AM - 5:00 PM
 
 Staffing hours are not legal permission: consent/opt-out checks stay in
 services/eligibility.py and contact_restrictions. This module only answers
 "when is the next moment this touch may happen".
 
-Deferred manual calls (#2 handoff §6): a call that can't happen today starts
-one hour after opening the next allowed day (weekday 10:00, Saturday 11:00,
-Sunday 1:05 PM), and only when the whole grace window fits before closing.
+The timed call (#2, owner 2026-12-09) runs on a PAUSED CLOCK: the clock only
+counts while we are open. Estimate sent -> 1 open hour of waiting -> the call
+window opens -> 2 open hours to call or leave a voicemail -> the backup text.
+At closing the clock stops and it picks up at the next opening, so an
+estimate at 6:30 PM on a weekday opens its call at 8:00 AM the next day and
+its backup text is due at 10:00 AM. See add_open / call_window.
 
 Pure functions, no database. The old 8-8 / Sunday 9-5 window in
 eligibility.py is untouched; the live engine is off and the new sequence
@@ -28,10 +30,10 @@ from zoneinfo import ZoneInfo
 
 CENTRAL = ZoneInfo("America/Chicago")
 
-WEEKDAY = (time(9, 0), time(19, 0))
-SATURDAY = (time(10, 0), time(17, 0))
-SUNDAY_STAFFED = (time(10, 0), time(17, 0))
-SUNDAY_ROUTINE_START = time(12, 5)
+WEEKDAY = (time(8, 0), time(19, 30))
+SATURDAY = (time(10, 0), time(18, 0))
+SUNDAY_STAFFED = (time(11, 0), time(17, 0))
+SUNDAY_ROUTINE_START = time(11, 0)
 
 DEFERRED_CALL_DELAY = timedelta(hours=1)  # opening + 1 h for a call moved to the next day
 
@@ -84,8 +86,52 @@ def next_open(when: datetime, routine: bool = True, need: timedelta = timedelta(
     raise RuntimeError("no open window in 9 days")  # pragma: no cover
 
 
+def add_open(start: datetime, delta: timedelta, routine: bool = True, *, end_ok: bool = False) -> datetime:
+    """`start` plus `delta` of OPEN time: the clock pauses at closing and
+    picks up at the next opening. UTC.
+
+    A result that lands exactly on closing rolls to the next opening (a call
+    window can't open at the moment we close), unless `end_ok`, where the
+    closing moment itself is allowed (the backup text may go at closing)."""
+    w = _aware(start).astimezone(CENTRAL)
+    left = delta
+    for _ in range(40):
+        op, cl = window(w, routine)
+        cur = max(w, op)
+        if cur < cl:
+            room = cl - cur
+            if left < room or (end_ok and left == room):
+                return (cur + left).astimezone(timezone.utc)
+            left -= room
+        w = datetime.combine(w.date() + timedelta(days=1), time(0, 0), tzinfo=CENTRAL)
+    raise RuntimeError("no open time in 40 days")  # pragma: no cover
+
+
+def open_left(now: datetime, until: datetime, routine: bool = True) -> timedelta:
+    """Open time between `now` and `until` (zero when `until` has passed):
+    what a countdown shows, so a night in between doesn't count."""
+    w, u = _aware(now).astimezone(CENTRAL), _aware(until).astimezone(CENTRAL)
+    total = timedelta(0)
+    for _ in range(40):
+        if w >= u:
+            break
+        op, cl = window(w, routine)
+        lo, hi = max(w, op), min(cl, u)
+        if hi > lo:
+            total += hi - lo
+        w = datetime.combine(w.date() + timedelta(days=1), time(0, 0), tzinfo=CENTRAL)
+    return total
+
+
+def call_window(base: datetime, wait: timedelta, grace: timedelta, routine: bool = True) -> tuple[datetime, datetime]:
+    """(call opens, backup text due) for the timed call, on the paused clock. UTC."""
+    opens = add_open(base, wait, routine)
+    return opens, add_open(opens, grace, routine, end_ok=True)
+
+
 def deferred_call_start(day: datetime, routine: bool = True) -> datetime:
-    """Opening + 1 h on that Central day (weekday 10:00, Sat 11:00, Sun 1:05 PM). UTC."""
+    """Opening + 1 h on that Central day. UTC. (The old #2 rule; #2 now uses
+    call_window.)"""
     start, _ = window(day, routine)
     return (start + DEFERRED_CALL_DELAY).astimezone(timezone.utc)
 

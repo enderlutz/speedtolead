@@ -229,7 +229,7 @@ def test_17_alan_whole_day_exact_words():
                                   "reach out and see if there's anything we could have done differently to earn your "
                                   "business. I'd love to hear your thoughts!")
     assert not any("[offer" in v.body for v in s.variants)               # no automatic offer
-    a = datetime(2026, 12, 7, 15, 30, tzinfo=c)                          # Mon Dec 7 -> Sun Mar 7, opens 12:05
-    assert bp.due_at(17, a).astimezone(c).strftime("%a %Y-%m-%d %H:%M") == "Sun 2027-03-07 12:05"
-    a = datetime(2026, 12, 9, 15, 30, tzinfo=c)                          # Wed Dec 9 -> Tue Mar 9, 9 AM
-    assert bp.due_at(17, a).astimezone(c).strftime("%a %H:%M") == "Tue 09:00"
+    a = datetime(2026, 12, 7, 15, 30, tzinfo=c)                          # Mon Dec 7 -> Sun Mar 7, opens 11:00
+    assert bp.due_at(17, a).astimezone(c).strftime("%a %Y-%m-%d %H:%M") == "Sun 2027-03-07 11:00"
+    a = datetime(2026, 12, 9, 15, 30, tzinfo=c)                          # Wed Dec 9 -> Tue Mar 9, 8 AM
+    assert bp.due_at(17, a).astimezone(c).strftime("%a %H:%M") == "Tue 08:00"

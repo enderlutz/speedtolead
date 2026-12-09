@@ -78,18 +78,18 @@ def test_calls_pending_and_owned():
 def test_days_and_times():
     assert _when(18) == "Wed Mar 17, 10:00 AM"
     assert _when(19) == "Tue Apr 6, 10:00 AM"
-    assert _when(23) == "Wed Aug 4, 9:00 AM"
+    assert _when(23) == "Wed Aug 4, 8:00 AM"
     assert _when(23, datetime.fromisoformat("2026-12-10T15:00:00+00:00")) == "Sat Aug 7, 10:00 AM"
-    assert _when(26, WED) == "Thu Nov 4, 9:00 AM"
-    assert _when(27) == "Tue Dec 7, 9:00 AM"
+    assert _when(26, WED) == "Thu Nov 4, 8:00 AM"
+    assert _when(27) == "Tue Dec 7, 8:00 AM"
 
 
 def test_good_morning_never_after_noon():
-    # Fri Dec 11 + 100 days = Sun Mar 21 (opens 12:05) -> Mon Mar 22, 10 AM
-    assert _when(18, datetime.fromisoformat("2026-12-11T16:00:00+00:00")) == "Mon Mar 22, 10:00 AM"
-    # other 10 AM texts still go Sunday 12:05 (Day 180 from Tue Dec 8 = Sun Jun 6)
+    # Fri Dec 11 + 100 days = Sun Mar 21: Sunday opens 11 AM, still morning
+    assert _when(18, datetime.fromisoformat("2026-12-11T16:00:00+00:00")) == "Sun Mar 21, 11:00 AM"
+    # other 10 AM texts go at the Sunday opening too (Day 180 from Tue Dec 8 = Sun Jun 6)
     a = datetime.fromisoformat("2026-12-08T16:00:00+00:00")
-    assert hours.describe(bp.due_at(21, a)) == "Sun Jun 6, 12:05 PM"
+    assert hours.describe(bp.due_at(21, a)) == "Sun Jun 6, 11:00 AM"
 
 
 def test_no_offer_or_link_in_later_steps():

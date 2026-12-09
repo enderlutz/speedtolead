@@ -6,7 +6,7 @@
 // GET /api/sales-board/followup-track; nothing here sends or changes anything.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Hourglass, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { getCurrentUser, salesApi, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
@@ -21,16 +21,30 @@ const KIND: Record<string, { label: string; icon: typeof Phone }> = {
 /** "Day 4, whole day" -> "Day 4": the short day shown above each number. */
 const dayOf = (day: string) => (day.match(/Day\s*\d+/i)?.[0] ?? day);
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+/** 5400 -> "1 h 30 min", 2520 -> "42 min". */
+const span = (sec: number) => {
+  const m = Math.ceil(sec / 60);
+  if (m <= 1) return "under a minute";
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim() : `${m} min`;
+};
+/** The timers on the timed call (#2) only run while we are open: seconds
+ *  left now, counted down from what the server said when it built the page. */
+type Clock = { now: number; builtAt: number; open: boolean };
+const leftNow = (sec: number, c: Clock) => Math.max(0, sec - (c.open ? Math.max(0, (c.now - c.builtAt) / 1000) : 0));
 
 export default function FollowUpTrack() {
   const [data, setData] = useState<FollowupTrack | null>(null);
   const [err, setErr] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
 
+  const [loadedAt, setLoadedAt] = useState(() => Date.now());
   const load = useCallback(() => {
-    salesApi.followupTrack().then((d) => { setData(d); setErr(""); }).catch((e) => setErr(errMessage(e, "Couldn't load the follow-up track")));
+    salesApi.followupTrack().then((d) => { setData(d); setLoadedAt(Date.now()); setErr(""); }).catch((e) => setErr(errMessage(e, "Couldn't load the follow-up track")));
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 120_000); return () => clearInterval(t); }, [load]);
+  // Ticks the call timers between reloads.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
 
   const callsToday = data ? data.calls_today.lilly + data.calls_today.alan : 0;
   const current: Pick = pick ?? "calls";
@@ -52,6 +66,7 @@ export default function FollowUpTrack() {
     );
   }
 
+  const clock: Clock = { now, builtAt: loadedAt, open: !!data.open_now };
   const col = typeof current === "number" ? data.columns.find((c) => c.number === current) : undefined;
   const hidden = col ? col.count - col.cards.length : 0;
   const title = current === "calls" ? "Calls to make today"
@@ -120,7 +135,7 @@ export default function FollowUpTrack() {
           </p>
         ) : (
           <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {shown.map(({ col: c, card }) => <TrackCard key={card.id} col={c} card={card} showStep={typeof current !== "number"} />)}
+            {shown.map(({ col: c, card }) => <TrackCard key={card.id} col={c} card={card} showStep={typeof current !== "number"} clock={clock} />)}
           </div>
         )}
         {hidden > 0 ? <p className="p-2 text-center text-sm text-muted-foreground">+{hidden} more not shown (newest estimates first)</p> : null}
@@ -129,8 +144,10 @@ export default function FollowUpTrack() {
   );
 }
 
-function TrackCard({ col, card: l, showStep }: { col: FollowupTrackColumn; card: FollowupTrackCard; showStep: boolean }) {
+function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn; card: FollowupTrackCard; showStep: boolean; clock: Clock }) {
   const admin = getCurrentUser()?.role === "admin";
+  const left = leftNow(l.open_seconds_left ?? 0, clock);
+  const chip = "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-bold";
   return (
     <Link to={`/leads/${l.id}`} className="block min-h-11 rounded-xl border bg-card p-3 transition hover:border-gold hover:shadow-sm">
       <div className="flex items-start justify-between gap-2">
@@ -142,7 +159,21 @@ function TrackCard({ col, card: l, showStep }: { col: FollowupTrackColumn; card:
         {showStep ? `Follow-up ${col.number} · ` : ""}Day {l.day} since the estimate
       </p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        {l.called ? (
+        {l.call_state === "waiting" ? (
+          // The hour after the estimate: nobody calls yet.
+          <span className={cn(chip, "bg-slate-200 text-slate-900")}>
+            <Hourglass className="h-4 w-4" />
+            {clock.open && left > 0 ? `Waiting on call · opens in ${span(left)}` : `Waiting on call · opens ${l.call_opens_label}`}
+          </span>
+        ) : l.call_state === "open" && left > 0 ? (
+          // The 2 hours to call or leave a voicemail before the backup text.
+          <span className={cn(chip, left <= 30 * 60 ? "bg-red-600 text-white" : "bg-emerald-600 text-white")}>
+            <Phone className="h-4 w-4" />
+            {clock.open ? `Call now · ${span(left)} left before the text sends` : `Call when we open · ${span(left)} left, text sends ${l.text_at_label}`}
+          </span>
+        ) : l.call_state === "open" || l.call_state === "text_due" ? (
+          <span className={cn(chip, "bg-amber-100 text-amber-900")}><Phone className="h-4 w-4" />Time is up, no call made · the backup text goes instead</span>
+        ) : l.called ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[13px] font-bold text-emerald-900"><CheckCircle2 className="h-4 w-4" />Called</span>
         ) : l.call_today ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[13px] font-bold text-white"><Phone className="h-4 w-4" />{col.who} calls today</span>

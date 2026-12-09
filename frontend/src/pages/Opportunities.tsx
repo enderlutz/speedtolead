@@ -13,8 +13,8 @@ import { HubHeader, type HubTab } from "@/components/HubHeader";
 
 type Tab = "board" | "track" | "map";
 const TABS: HubTab<Tab>[] = [
-  { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate presented · Closed Won · Closed lost" },
   { key: "track", label: "Follow-up track", icon: ListOrdered, hint: "Follow-ups 1 to 27 · who is on which one · calls to make today" },
+  { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate presented · Closed Won · Closed lost" },
   { key: "map", label: "Closed jobs map", icon: MapPin, hint: "Everyone who paid the $250 or the whole job" },
 ];
 const NOTE: Record<Tab, string> = {
@@ -23,11 +23,12 @@ const NOTE: Record<Tab, string> = {
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
 };
 
-/** `forced` is kept so the old routes still compile; every address opens the Sales board. */
+/** `forced` is kept so the old routes still compile; every address opens this page, on the Follow-up track. */
 export default function Opportunities(_props: { forced?: string } = {}) {
   const [params, setParams] = useSearchParams();
   const t = params.get("tab");
-  const tab: Tab = t === "map" ? "map" : t === "track" ? "track" : "board";
+  // Follow-up track is the first tab and the one the page opens on (Alan, 2026-12-09).
+  const tab: Tab = t === "map" ? "map" : t === "board" ? "board" : "track";
   const pick = (k: Tab) =>
     setParams((p) => { const n = new URLSearchParams(p); n.set("tab", k); return n; }, { replace: true });
 

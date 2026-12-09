@@ -1479,7 +1479,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         "engine": engine,
         "overview": [{"number": s.number, "day": s.day, "purpose": s.purpose, "channel": bp.channel_label(s),
                       "kind": s.kind, "status": s.status} for s in bp.SLOTS],
-        "hours": "Weekdays 9 AM-7 PM, Sat-Sun 10 AM-5 PM; routine Sunday follow-ups from 12:05 PM (Houston)",
+        "hours": "Weekdays 8 AM-7:30 PM, Saturday 10 AM-6 PM, Sunday 11 AM-5 PM (Houston)",
         "example_anchor": contact_hours.describe(anchor),
         "example_walkthrough_end": contact_hours.describe(walk_end),
         "example_customer": "Michael in Cypress (example name and city; the real customer's go in)",

@@ -170,32 +170,43 @@ def test_texts_are_one_bill_plain_ascii():
 # ── approved hours and timing ────────────────────────────────────────────
 
 def test_hours_windows():
-    assert hours.is_open(ct(2026, 12, 7, 9, 0)) and not hours.is_open(ct(2026, 12, 7, 8, 59))   # Mon
-    assert not hours.is_open(ct(2026, 12, 7, 19, 0))
-    assert hours.is_open(ct(2026, 12, 5, 10, 0)) and not hours.is_open(ct(2026, 12, 5, 17, 0))  # Sat
-    assert not hours.is_open(ct(2026, 12, 6, 11, 0))                                             # Sun routine
-    assert hours.is_open(ct(2026, 12, 6, 11, 0), routine=False)                                  # Sun requested
-    assert local(hours.next_open(ct(2026, 12, 6, 10, 0))) == "Sun 12:05"
-    assert local(hours.next_open(ct(2026, 12, 7, 19, 30))) == "Tue 09:00"
+    # Owner 2026-12-09: Mon-Fri 8:00 AM - 7:30 PM, Sat 10 - 6, Sun 11 - 5.
+    assert hours.is_open(ct(2026, 12, 7, 8, 0)) and not hours.is_open(ct(2026, 12, 7, 7, 59))   # Mon
+    assert hours.is_open(ct(2026, 12, 7, 19, 29)) and not hours.is_open(ct(2026, 12, 7, 19, 30))
+    assert hours.is_open(ct(2026, 12, 5, 10, 0)) and not hours.is_open(ct(2026, 12, 5, 9, 59))  # Sat
+    assert hours.is_open(ct(2026, 12, 5, 17, 59)) and not hours.is_open(ct(2026, 12, 5, 18, 0))
+    assert hours.is_open(ct(2026, 12, 6, 11, 0)) and not hours.is_open(ct(2026, 12, 6, 10, 59))  # Sun
+    assert not hours.is_open(ct(2026, 12, 6, 17, 0))
+    assert local(hours.next_open(ct(2026, 12, 6, 10, 0))) == "Sun 11:00"
+    assert local(hours.next_open(ct(2026, 12, 7, 19, 30))) == "Tue 08:00"
 
 
 def test_hours_follow_daylight_saving():
-    # Clocks change Sun Mar 14, 2027: Monday 9:00 AM is 15:00 UTC before, 14:00 UTC after.
-    assert hours.next_open(ct(2027, 3, 8, 7, 0)).hour == 15
-    assert hours.next_open(ct(2027, 3, 15, 7, 0)).hour == 14
+    # Clocks change Sun Mar 14, 2027: Monday 8:00 AM is 14:00 UTC before, 13:00 UTC after.
+    assert hours.next_open(ct(2027, 3, 8, 7, 0)).hour == 14
+    assert hours.next_open(ct(2027, 3, 15, 7, 0)).hour == 13
 
 
-def test_deferred_calls_need_the_whole_grace():
-    # #2 at 6:45 PM Monday: 30 min grace doesn't fit -> Tuesday 10:00
-    assert local(hours.call_slot(ct(2026, 12, 7, 18, 45), timedelta(minutes=30))) == "Tue 10:00"
-    assert local(hours.call_slot(ct(2026, 12, 7, 18, 0), timedelta(minutes=30))) == "Mon 18:00"
-    # Friday night -> Saturday 11:00; Saturday night -> Sunday 1:05 PM
-    assert local(hours.call_slot(ct(2026, 12, 4, 20, 0), timedelta(minutes=30))) == "Sat 11:00"
-    assert local(hours.call_slot(ct(2026, 12, 5, 17, 30), timedelta(minutes=30))) == "Sun 13:05"
-    # a 2 h grace (no longer used by #7) at 5:30 PM weekday -> next day 10:00
-    assert local(hours.call_slot(ct(2026, 12, 8, 17, 30), timedelta(hours=2))) == "Wed 10:00"
-    # early morning -> same morning's deferred start
-    assert local(hours.call_slot(ct(2026, 12, 8, 6, 0), timedelta(minutes=30))) == "Tue 10:00"
+def test_timed_call_runs_on_a_paused_clock():
+    """Owner 2026-12-09: estimate -> 1 open hour -> call window -> 2 open
+    hours -> backup text. The clock stops at closing, resumes at opening."""
+    H1, H2 = timedelta(hours=1), timedelta(hours=2)
+    W = lambda *a: tuple(local(x) for x in hours.call_window(ct(*a), H1, H2))  # noqa: E731
+    assert W(2026, 12, 7, 14, 0) == ("Mon 15:00", "Mon 17:00")       # a normal afternoon
+    assert W(2026, 12, 7, 18, 30) == ("Tue 08:00", "Tue 10:00")      # the hour is up at closing -> next morning
+    assert W(2026, 12, 7, 18, 0) == ("Mon 19:00", "Tue 09:30")       # 30 min tonight, 1.5 h tomorrow
+    assert W(2026, 12, 7, 16, 30) == ("Mon 17:30", "Mon 19:30")      # the text may go at closing itself
+    assert W(2026, 12, 7, 21, 0) == ("Tue 09:00", "Tue 11:00")       # sent after hours: clock starts at 8
+    assert W(2026, 12, 8, 6, 0) == ("Tue 09:00", "Tue 11:00")        # sent before opening
+    assert W(2026, 12, 11, 19, 0) == ("Sat 10:30", "Sat 12:30")      # Fri night -> Saturday (opens 10)
+    assert W(2026, 12, 12, 17, 30) == ("Sun 11:30", "Sun 13:30")     # Sat evening -> Sunday (opens 11)
+    assert W(2026, 12, 13, 16, 30) == ("Mon 08:30", "Mon 10:30")     # Sun evening -> Monday
+    assert local(bp.due_at(2, ct(2026, 12, 7, 18, 30))) == "Tue 08:00"
+    assert local(bp.backup_text_at(2, bp.due_at(2, ct(2026, 12, 7, 18, 30)))) == "Tue 10:00"
+    assert bp.backup_text_at(7, ct(2026, 12, 7, 9, 0)) is None       # whole-day calls have their own rule
+    # the countdown counts open time only: 7:00 PM Mon -> 9:30 AM Tue is 2 hours, not 14.5
+    assert hours.open_left(ct(2026, 12, 7, 19, 0), ct(2026, 12, 8, 9, 30)) == timedelta(hours=2)
+    assert hours.open_left(ct(2026, 12, 8, 10, 0), ct(2026, 12, 8, 9, 30)) == timedelta(0)
 
 
 def test_schedule_from_the_anchor():
@@ -203,14 +214,14 @@ def test_schedule_from_the_anchor():
     walk_end = anchor + timedelta(minutes=15)
     d = {n: bp.due_at(n, anchor, walkthrough_end=walk_end) for n in range(1, 10)}
     assert local(d[1]) == "Thu 17:00"                     # walkthrough end + 5 min
-    assert local(d[2]) == "Thu 17:55"                     # + 60 min, grace fits before 7 PM
+    assert local(d[2]) == "Thu 17:55"                     # + 60 open minutes
     assert local(d[3]) == "Fri 16:40"
     assert local(d[4]) == "Sat 16:40"
-    assert local(d[5]) == "Sun 12:05"                     # 7:40 PM Sat is closed -> next routine opening
-    assert local(d[7]) == "Mon 09:00"                     # Day 4 = Mon: the whole day from opening
+    assert local(d[5]) == "Sun 11:00"                     # 7:40 PM Sat is closed -> Sunday opening
+    assert local(d[7]) == "Mon 08:00"                     # Day 4 = Mon: the whole day from opening
     late = ct(2026, 12, 3, 17, 30)                        # time of day no longer matters for #7
-    assert local(bp.due_at(7, late)) == "Mon 09:00"
-    assert local(d[9]) == "Sun 12:05"                     # Day 10 is Sunday: 10 AM target -> 12:05 PM opening
+    assert local(bp.due_at(7, late)) == "Mon 08:00"
+    assert local(d[9]) == "Sun 11:00"                     # Day 10 is Sunday: 10 AM target -> 11 AM opening
 
 
 def test_5_follows_the_actual_4_and_requote_does_not_matter():
@@ -254,13 +265,13 @@ def test_7_and_12_are_full_day_calls_no_two_hour_grace():
     for n in (7, 12):
         s = bp.slot(n)
         assert s.call_day and s.reminder is None and s.grace is None
-    s2 = bp.slot(2)                                                    # #2 keeps 15 / 30 min
-    assert not s2.call_day and s2.reminder == timedelta(minutes=15) and s2.grace == timedelta(minutes=30)
-    # Mon 3:30 PM estimate -> #7 Fri 9:00 (not Fri 3:30 PM), #12 Wed Jan 6 9:00
+    s2 = bp.slot(2)                                                    # #2: 1 h wait, 2 h to call
+    assert not s2.call_day and s2.offset == timedelta(hours=1) and s2.grace == timedelta(hours=2)
+    # Mon 3:30 PM estimate -> #7 Fri 8:00 (not Fri 3:30 PM), #12 Wed Jan 6 8:00
     a = ct(2026, 12, 7, 15, 30)
-    assert local(bp.due_at(7, a)) == "Fri 09:00" and local(bp.due_at(12, a)) == "Wed 09:00"
+    assert local(bp.due_at(7, a)) == "Fri 08:00" and local(bp.due_at(12, a)) == "Wed 08:00"
     assert local(bp.due_at(12, ct(2026, 12, 10, 18, 30))) == "Sat 10:00"            # Day 30 = Sat Jan 9
-    assert local(bp.due_at(12, ct(2027, 2, 12, 10, 0))) == "Sun 12:05"              # Sun Mar 14, DST day
+    assert local(bp.due_at(12, ct(2027, 2, 12, 10, 0))) == "Sun 11:00"              # Sun Mar 14, DST day
 
 
 def _times(y, mo, d):
@@ -269,10 +280,10 @@ def _times(y, mo, d):
 
 def test_day_call_times_by_day():
     fmt = lambda t: {k: local(v) for k, v in t.items()}  # noqa: E731
-    assert fmt(_times(2026, 12, 11)) == {"open": "Fri 09:00", "reminder": "Fri 16:00", "cutoff": "Fri 18:45", "report": "Fri 19:00"}
-    assert fmt(_times(2026, 12, 12)) == {"open": "Sat 10:00", "reminder": "Sat 15:00", "cutoff": "Sat 16:45", "report": "Sat 17:00"}
-    assert fmt(_times(2026, 12, 13)) == {"open": "Sun 12:05", "reminder": "Sun 15:00", "cutoff": "Sun 16:45", "report": "Sun 17:00"}
-    assert _times(2027, 3, 14)["open"].hour == 17                    # 12:05 CDT after the clock change
+    assert fmt(_times(2026, 12, 11)) == {"open": "Fri 08:00", "reminder": "Fri 16:00", "cutoff": "Fri 19:15", "report": "Fri 19:30"}
+    assert fmt(_times(2026, 12, 12)) == {"open": "Sat 10:00", "reminder": "Sat 15:00", "cutoff": "Sat 17:45", "report": "Sat 18:00"}
+    assert fmt(_times(2026, 12, 13)) == {"open": "Sun 11:00", "reminder": "Sun 15:00", "cutoff": "Sun 16:45", "report": "Sun 17:00"}
+    assert _times(2027, 3, 14)["open"].hour == 16                    # 11:00 CDT after the clock change
 
 
 def test_full_day_call_outcomes():
@@ -280,19 +291,19 @@ def test_full_day_call_outcomes():
     at = lambda h, m=0: ct(2026, 12, 11, h, m)  # noqa: E731
     base = dict(times=t, call_allowed=True, sms_allowed=True)
     D = tr.day_call_decision
-    assert D(now=at(8, 59), attempts=[], **base).reason == "before_open"
+    assert D(now=at(7, 59), attempts=[], **base).reason == "before_open"
     assert D(now=at(13), attempts=[], **base).action == "wait"                     # no 2-hour timer
     assert D(now=at(16), attempts=[], **base).action == "remind"
     assert D(now=at(16, 30), attempts=[], reminded=True, **base).action == "wait"
-    miss = D(now=at(18, 45), attempts=[], **base)
+    miss = D(now=at(19, 15), attempts=[], **base)
     assert miss.action == "send_backup" and miss.va_missed
     assert D(now=at(10), attempts=[{"outcome": "answered"}], **base).action == "done"
     assert D(now=at(10), attempts=[{"outcome": "voicemail"}], **base).action == "done"
     nv = D(now=at(10), attempts=[{"outcome": "no_answer_no_voicemail"}], **base)
     assert nv.action == "send_backup" and nv.reason == "no_voicemail" and not nv.va_missed   # right away
-    assert D(now=at(18, 50), attempts=[{"outcome": "in_progress"}], **base).action == "wait"  # past cutoff
-    assert D(now=at(18, 50), attempts=[{"outcome": "unknown"}], **base).action == "reconcile"
-    assert D(now=at(18, 50), attempts=[], backup_sent=True, **base).action == "done"
+    assert D(now=at(19, 20), attempts=[{"outcome": "in_progress"}], **base).action == "wait"  # past cutoff
+    assert D(now=at(19, 20), attempts=[{"outcome": "unknown"}], **base).action == "reconcile"
+    assert D(now=at(19, 20), attempts=[], backup_sent=True, **base).action == "done"
     txt = D(now=at(9), attempts=[], times=t, call_allowed=False, sms_allowed=True)
     assert txt.action == "send_backup" and not txt.va_missed                       # text-only customer
     assert D(now=at(9), attempts=[], times=t, call_allowed=False, sms_allowed=False).action == "suppress"
@@ -492,9 +503,9 @@ def test_owner_portrait_is_the_approved_file_on_the_public_site(monkeypatch):
 def test_9_is_10am_on_day_10_whatever_time_the_estimate_went_out():
     assert local(bp.due_at(9, ct(2026, 12, 7, 10, 0))) == "Thu 10:00"       # Mon 10 AM -> Thu Dec 17
     assert local(bp.due_at(9, ct(2026, 12, 8, 23, 30))) == "Fri 10:00"      # late Tue night -> Fri Dec 18
-    assert local(bp.due_at(9, ct(2026, 12, 10, 18, 30))) == "Sun 12:05"     # Day 10 is a Sunday
+    assert local(bp.due_at(9, ct(2026, 12, 10, 18, 30))) == "Sun 11:00"     # Day 10 is a Sunday
     d = bp.due_at(9, ct(2027, 3, 4, 16, 0))                                   # Day 10 = Sun Mar 14 (DST starts)
-    assert local(d) == "Sun 12:05" and d.hour == 17                          # 12:05 CDT = 17:05 UTC
+    assert local(d) == "Sun 11:00" and d.hour == 16                          # 11:00 CDT = 16:00 UTC
     assert bp.slot(8).at_local is None and local(bp.due_at(8, ct(2026, 12, 7, 10, 0))) == "Sat 10:00"
 
 
@@ -536,7 +547,7 @@ def test_10_exact_text_and_url():
 
 def test_10_is_10am_on_day_14_and_11_never_runs():
     assert local(bp.due_at(10, ct(2026, 12, 7, 10, 0))) == "Mon 10:00"       # Mon Dec 7 -> Mon Dec 21
-    assert local(bp.due_at(10, ct(2026, 12, 6, 18, 0))) == "Sun 12:05"       # Day 14 is a Sunday
+    assert local(bp.due_at(10, ct(2026, 12, 6, 18, 0))) == "Sun 11:00"       # Day 14 is a Sunday
     assert local(bp.due_at(9, ct(2026, 12, 7, 10, 0))) == "Thu 10:00"        # #9 unchanged
     assert not bp.slot(16).executable and bp.slot(16).status == "pending"
 
@@ -577,7 +588,7 @@ def test_11_simple_email_exact_and_day_21_at_10am():
     assert "Christmas" not in t.rendered.text                                  # never an offer
     assert bp.preview(11, bp.LeadFacts(), None)[0].rendered.text.startswith("Hey there,")
     assert local(bp.due_at(11, ct(2026, 12, 7, 15, 30))) == "Mon 10:00"       # Dec 7 -> Mon Dec 28
-    assert local(bp.due_at(11, ct(2026, 12, 13, 18, 0))) == "Sun 12:05"       # Day 21 is a Sunday
+    assert local(bp.due_at(11, ct(2026, 12, 13, 18, 0))) == "Sun 11:00"       # Day 21 is a Sunday
 
 
 def test_11_no_email_is_skipped_never_texted_and_video_stays_off():
@@ -614,7 +625,7 @@ def test_13_exact_words_day_40_and_waits_without_the_picture():
     assert missing.variant.key == "text_only" and missing.blocked == "wording not approved yet"
     assert bp.ASSETS["transformation_day40"]["file"] == "not picked yet"
     assert local(bp.due_at(13, ct(2026, 12, 7, 15, 30))) == "Sat 10:00"      # Day 40 = Sat Jan 16
-    assert local(bp.due_at(13, ct(2027, 2, 2, 9, 0))) == "Sun 12:05"         # Sun Mar 14, clock change
+    assert local(bp.due_at(13, ct(2027, 2, 2, 9, 0))) == "Sun 11:00"         # Sun Mar 14, clock change
 
 
 def test_endpoint_overview_and_engine_match(db):
