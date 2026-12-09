@@ -455,8 +455,15 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     out = followups.sequence_b_blueprint(user={"sub": "alan", "role": "admin"})
     assert out["problems"] == [] and len(out["slots"]) == 27 and not sent
     s7 = next(s for s in out["slots"] if s["number"] == 7)
-    assert "December 25" in s7["previews"]["michael"]["offer"][0]["text"]
-    assert "December" not in json.dumps(s7["previews"]["michael"]["no_offer"])
+    vs = {v["key"]: v for v in s7["versions"]}
+    assert set(vs) == {v.key for v in bp.slot(7).variants}            # every version shown, not one customer's
+    assert "December 25" in vs["call_offer"]["text"] and vs["call_offer"]["offer_bits"]
+    assert "December" not in vs["call"]["text"] and "Michael" in vs["call"]["text"]
+    s14 = next(s for s in out["slots"] if s["number"] == 14)
+    assert [m["type"] for m in s14["versions"][0]["media"]] == ["image"] * 3
+    s22 = next(s for s in out["slots"] if s["number"] == 22)
+    assert s22["versions"][0]["media"][0]["type"] == "missing"
+    assert all("[" not in v["text"] for s in out["slots"] for v in s["versions"] if not v["unrendered"])
 
 
 def test_testimonial_graphic_is_the_picked_verified_file():

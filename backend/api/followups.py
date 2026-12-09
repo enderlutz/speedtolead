@@ -8,6 +8,7 @@ The richer workflow editor lands in Phase 4.
 """
 from __future__ import annotations
 import json
+import re
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -1358,17 +1359,9 @@ def seed_sterling(user: dict = Depends(require_admin)):
 # made-up customers with and without an offer, the planned timing and the
 # blockers. Sends nothing, writes nothing.
 
-_SAMPLE_LEADS = {
-    "michael": {"label": "Michael (Cypress, $2,450, 4-year fence, full walkthrough, color explained)",
-                "name": "MICHAEL smith", "city": "Cypress", "agent": "Amy", "walkthrough": True,
-                "color_explained": "yes", "email_usable": True, "tiers": {"signature": 2450, "legacy": 3050}},
-    "john": {"label": "John (Woodlands, $2,100, busy, no walkthrough)",
-             "name": "John", "city": "The Woodlands", "agent": "Lilly", "walkthrough": False,
-             "color_explained": "unknown", "email_usable": True, "tiers": {"signature": 2100, "legacy": 2600}},
-    "james": {"label": "James (Katy, $1,850, missed call, no email, city unknown)",
-              "name": "James", "city": "", "agent": "Alan", "walkthrough": False,
-              "color_explained": "no", "email_usable": False, "tiers": {"signature": 1850, "legacy": 2300}},
-}
+# #14's shelf check runs against one example estimate (Signature $2,450 /
+# Legacy $3,050, 900 sq ft) so the screen can say exactly why it waits.
+_EXAMPLE_TIERS = {"signature": 2450, "legacy": 3050}
 
 
 def _engine_sequence_b_status(db, bp) -> dict:
@@ -1424,12 +1417,10 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
     db2 = get_db()
     try:
         cfg["owner_portrait_url"] = owner_letter.portrait_url(db2)
-        assets_ready = live.assets_ready(db2)       # the same check the engine makes at send time
         engine = _engine_sequence_b_status(db2, bp)
     finally:
         db2.close()
 
-    art = bp.ASSETS["article_protect_investment"]      # last recorded link check; no live fetch here
 
     # #14: the planned inventory upgrade, checked against the real stain
     # shelf (read-only). Photos/committed gallons/profit rule aren't set yet,
@@ -1446,24 +1437,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         stock = {}
     finally:
         db3.close()
-    upgrade = {k: iu.check(iu.INVENTORY_UPGRADE_2026_12, estimate={"tiers": v["tiers"]}, sqft=900, stock=stock)
-               for k, v in _SAMPLE_LEADS.items()}
-
-    def facts(k: str) -> "bp.LeadFacts":
-        s = _SAMPLE_LEADS[k]
-        return bp.LeadFacts(name=s["name"], city=s["city"], agent=s["agent"], walkthrough=s["walkthrough"],
-                            color_explained=s["color_explained"], email_usable=s["email_usable"],
-                            assets_ready=assets_ready, video_url=cfg["sequence_b_video_url"],
-                            article_url=live.article_url(),
-                            upgrade_savings=upgrade[k].values.get("upgrade_savings", ""),
-                            upgrade_blocked=upgrade[k].blocked[0] if upgrade[k].blocked else "")
-
-    def touches(n: int, k: str, offer) -> list[dict]:
-        return [{"variant": t.variant.key, "when": t.variant.when, "channel": t.send_kind,
-                 "subject": t.variant.subject, "text": t.rendered.text, "blocked": t.blocked,
-                 "dropped": t.rendered.dropped, "segments": t.rendered.segments,
-                 "encoding": t.rendered.encoding, "approved": t.variant.approved}
-                for t in bp.preview(n, facts(k), offer)]
+    upgrade = iu.check(iu.INVENTORY_UPGRADE_2026_12, estimate={"tiers": _EXAMPLE_TIERS}, sqft=900, stock=stock)
 
     # Example timing: estimate sent Thursday Dec 3, 2026, 4:40 PM Houston, walkthrough ended 4:55 PM.
     anchor = datetime(2026, 12, 3, 22, 40, tzinfo=timezone.utc)
@@ -1479,9 +1453,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
                "call_day": bool(s.call_day), "assignee": s.assignee,
                "variants": [{"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
                              "body": v.body, "asset": v.asset, "approved": v.approved} for v in s.variants]}
-        if s.status != "placeholder":
-            row["previews"] = {k: {"offer": touches(s.number, k, preview_offer),
-                                   "no_offer": touches(s.number, k, None)} for k in _SAMPLE_LEADS}
+        row["versions"] = bp.example_versions(s.number, preview_offer["clauses"])
         slots.append(row)
 
     blockers = []
@@ -1491,9 +1463,15 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         blockers.append("#4: postal address for the email footer not set")
     if not cfg["sequence_b_video_url"]:
         blockers.append("#6: video page built at /difference (not live until pushed + checked on iPhone and Android); then set sequence_b_video_url. The step waits until then")
-    for reason in upgrade["michael"].blocked:
+    for reason in upgrade.blocked:
         blockers.append(f"#14: {reason}")
     blockers.extend(bp.OPEN_ITEMS)
+    # each step also lists what it waits on, right under its words
+    for row in slots:
+        n = row["number"]
+        tag = re.compile(rf"#{n}(?!\d)")
+        row["waiting"] = [b for b in blockers if tag.search(b)] or (
+            [bp.LATER_HOLDS[n]] if n in bp.LATER_HOLDS else [])
 
     return {
         "version": bp.BLUEPRINT_VERSION,
@@ -1504,7 +1482,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         "hours": "Weekdays 9 AM-7 PM, Sat-Sun 10 AM-5 PM; routine Sunday follow-ups from 12:05 PM (Houston)",
         "example_anchor": contact_hours.describe(anchor),
         "example_walkthrough_end": contact_hours.describe(walk_end),
-        "samples": {k: v["label"] for k, v in _SAMPLE_LEADS.items()},
+        "example_customer": "Michael in Cypress (example name and city; the real customer's go in)",
         "preview_offer": promotions.CHRISTMAS_2026["name"] + " (draft, terms to confirm)",
         "live_offer": (live_offer or {}).get("name", ""),
         "pre_sequence": [{"key": v.key, "channel": v.channel, "when": v.when, "body": v.body,

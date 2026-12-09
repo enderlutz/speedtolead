@@ -7299,12 +7299,18 @@ export type BlueprintSlot = {
   notes: string; example_due: string; reminder_min: number | null; grace_min: number | null; call_day?: boolean; assignee?: string;
   variants: { key: string; channel: string; when: string; subject: string; body: string; asset: string; approved: boolean }[];
   previews?: Record<string, { offer: BlueprintTouch[]; no_offer: BlueprintTouch[] }>;
+  versions?: BlueprintVersion[]; waiting?: string[];
+};
+export type BlueprintMedia = { type: "image" | "video" | "link" | "missing"; url?: string; poster?: string; page?: string; label?: string; source?: string; note?: string };
+export type BlueprintVersion = {
+  key: string; channel: string; when: string; subject: string; text: string; approved: boolean; uses_offer: boolean;
+  filled: string[]; offer_bits: string[]; media: BlueprintMedia[]; segments: number; unrendered: string;
 };
 export type BlueprintOverviewRow = { number: number; day: string; purpose: string; channel: string; kind: string; status: BlueprintSlot["status"] };
 export type BlueprintEngineStatus = { saved: boolean; steps: number; matches: boolean; enabled: number; approved: number; versions: string[]; note: string };
 export type SequenceBBlueprint = {
   version: string; fingerprint?: string; engine?: BlueprintEngineStatus; overview?: BlueprintOverviewRow[]; hours: string; example_anchor: string; example_walkthrough_end: string;
-  samples: Record<string, string>; preview_offer: string; live_offer: string;
+  samples?: Record<string, string>; example_customer?: string; preview_offer: string; live_offer: string;
   pre_sequence: { key: string; channel: string; when: string; body: string; approved: boolean }[];
   slots: BlueprintSlot[]; blockers: string[]; problems: string[];
   assets: Record<string, { file: string; for: string; needs: string }>;

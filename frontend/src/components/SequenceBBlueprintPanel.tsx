@@ -2,14 +2,15 @@
 // All 27 post-estimate follow-ups straight from the versioned blueprint
 // (backend services/sequence_b_blueprint.py), the same file the engine's
 // Sequence B is built from and renders at send time. Overview = all 27 on
-// one screen; Details = pick a made-up customer and offer on/off to read
-// exactly what each would get and when.
+// one screen; Details = every version of each follow-up side by side, labelled
+// with the kind of customer who gets it, filled in for one example customer,
+// with the real picture / video / link / email look (Alan 2026-12-09).
 // Read only: GET /api/followups/sequence-b-blueprint. Nothing sends.
 import { useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Eye, Loader2, Mail, MessageSquare, Phone, Voicemail } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink, Eye, ImageOff, Loader2, Mail, MessageSquare, Phone, Voicemail } from "lucide-react";
 import { Panel } from "@/components/Panel";
 import { ACCENT } from "@/lib/accents";
-import { salesApi, type BlueprintOverviewRow, type BlueprintSlot, type BlueprintTouch, type SequenceBBlueprint } from "@/lib/api";
+import { salesApi, type BlueprintMedia, type BlueprintOverviewRow, type BlueprintSlot, type BlueprintVersion, type SequenceBBlueprint } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
 const CHANNEL: Record<string, { label: string; icon: React.ElementType }> = {
@@ -28,26 +29,11 @@ const STATUS: Record<BlueprintSlot["status"], { label: string; cls: string }> = 
   placeholder: { label: "Not written", cls: "bg-stone-200 text-stone-700" },
 };
 
-const BLOCKED: Record<string, string> = {
-  missing_agent: "needs the real caller's name",
-  missing_video_url: "waits for a live, checked video page",
-  unverified_video_url: "video link isn't a secure https link",
-  missing_verified_article_url: "no article yet",
-  missing_offer_clause: "offer wording missing",
-  missing_upgrade_savings: "no Signature/Legacy prices to compare",
-  "wording not approved yet": "wording waiting on Alan",
-  "not approved": "not approved",
-  "calendar label only": "label only, never runs",
-};
-
-const blockedText = (b: string) => BLOCKED[b] || b.replace("asset not ready: ", "photo/file not ready: ").replace(/_/g, " ");
-
 export default function SequenceBBlueprintPanel() {
   const [data, setData] = useState<SequenceBBlueprint | null>(null);
   const [err, setErr] = useState("");
-  const [who, setWho] = useState("michael");
-  const [offer, setOffer] = useState(true);
-  const [open, setOpen] = useState<Record<number, boolean>>({ 1: true });
+  const [open, setOpen] = useState<Record<number, boolean>>({});
+  const [allOpen, setAllOpen] = useState(true);
   const [mode, setMode] = useState<"overview" | "details">("overview");
 
   useEffect(() => {
@@ -126,32 +112,16 @@ export default function SequenceBBlueprintPanel() {
       {mode === "details" ? (<>
       <Panel icon={Eye} accent={ACCENT.emerald} title="Sequence B, after the estimate (new)"
         sub={`Preview only: nothing here sends or is switched on. ${data.hours}.`}>
-        <div className="space-y-3 text-[15px]">
-          <div>
-            <p className="mb-1.5 font-bold">Show it for</p>
-            <div className="flex flex-wrap gap-2">
-              {Object.entries(data.samples).map(([k, label]) => (
-                <button key={k} type="button" onClick={() => setWho(k)}
-                  className={cn("min-h-11 rounded-full px-4 text-left text-[14px] font-semibold ring-1",
-                    who === k ? "bg-ink text-white ring-ink" : "bg-white text-ink ring-[#E4DCCB]")}>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {[true, false].map((on) => (
-              <button key={String(on)} type="button" onClick={() => setOffer(on)}
-                className={cn("min-h-11 rounded-full px-4 text-[14px] font-semibold ring-1",
-                  offer === on ? "bg-ink text-white ring-ink" : "bg-white text-ink ring-[#E4DCCB]")}>
-                {on ? `With offer: ${data.preview_offer}` : "No active offer"}
-              </button>
-            ))}
-          </div>
+        <div className="space-y-2 text-[15px]">
+          <p>Every version of each follow-up, with who gets which. Filled in for <span className="font-semibold">{data.example_customer || "Michael in Cypress"}</span>; <Fill>highlighted</Fill> words change per customer, <Offer>gold</Offer> words are the offer sentence (only while an offer is on).</p>
           <p className="text-[14px] text-muted-foreground">
-            Times shown for an estimate sent {data.example_anchor} with the walkthrough ending {data.example_walkthrough_end} (Houston).
-            {data.live_offer ? ` Live offer right now: ${data.live_offer}.` : " No offer is approved in the Promotion Manager yet."}
+            Example times are for an estimate sent {data.example_anchor} with the walkthrough ending {data.example_walkthrough_end} (Houston).
+            {data.live_offer ? ` Live offer right now: ${data.live_offer}.` : ` Offer shown: ${data.preview_offer}; no offer is approved in the Promotion Manager yet.`}
           </p>
+          <button type="button" onClick={() => { setAllOpen((v) => !v); setOpen({}); }}
+            className="min-h-11 rounded-full bg-white px-4 text-[14px] font-semibold text-ink ring-1 ring-[#E4DCCB]">
+            {allOpen ? "Close all 27" : "Open all 27"}
+          </button>
         </div>
       </Panel>
 
@@ -165,8 +135,8 @@ export default function SequenceBBlueprintPanel() {
 
       <ol className="space-y-2">
         {live.map((s) => (
-          <SlotRow key={s.number} s={s} who={who} offer={offer} channelLabel={overview.find((o) => o.number === s.number)?.channel}
-            open={!!open[s.number]} onToggle={() => setOpen((o) => ({ ...o, [s.number]: !o[s.number] }))} />
+          <SlotRow key={s.number} s={s} channelLabel={overview.find((o) => o.number === s.number)?.channel}
+            open={open[s.number] ?? allOpen} onToggle={() => setOpen((o) => ({ ...o, [s.number]: !(o[s.number] ?? allOpen) }))} />
         ))}
       </ol>
 
@@ -193,11 +163,114 @@ export default function SequenceBBlueprintPanel() {
   );
 }
 
-function SlotRow({ s, who, offer, open, onToggle, channelLabel }: { s: BlueprintSlot; who: string; offer: boolean; open: boolean; onToggle: () => void; channelLabel?: string }) {
+const Fill = ({ children }: { children: React.ReactNode }) => <span className="rounded bg-sky-100 px-0.5 font-semibold text-sky-950">{children}</span>;
+const Offer = ({ children }: { children: React.ReactNode }) => <span className="rounded bg-[#F3E3B5] px-0.5 text-[#5B4300]">{children}</span>;
+
+// The words with the per-customer bits and the offer sentence marked.
+function Marked({ v }: { v: BlueprintVersion }) {
+  const marks = [...v.offer_bits.map((t) => ({ t, offer: true })), ...v.filled.map((t) => ({ t, offer: false }))]
+    .filter((m) => m.t).sort((a, b) => b.t.length - a.t.length);
+  if (!marks.length) return <>{v.text}</>;
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`(${marks.map((m) => esc(m.t)).join("|")})`, "g");
+  return <>{v.text.split(re).map((part, i) => {
+    const m = marks.find((x) => x.t === part);
+    if (!m) return <span key={i}>{part}</span>;
+    return m.offer ? <Offer key={i}>{part}</Offer> : <Fill key={i}>{part}</Fill>;
+  })}</>;
+}
+
+function Media({ m, compact }: { m: BlueprintMedia; compact?: boolean }) {
+  if (m.type === "image") {
+    return (
+      <figure className="overflow-hidden rounded-xl bg-white ring-1 ring-black/5">
+        <img src={m.url} alt={m.label || ""} loading="lazy" className={cn("w-full object-cover", compact ? "aspect-[3/4]" : "max-h-[420px] object-contain")} />
+        {m.label ? <figcaption className="px-2 py-1 text-[13px] font-semibold">{m.label}</figcaption> : null}
+      </figure>
+    );
+  }
+  if (m.type === "video") {
+    return (
+      <div className="overflow-hidden rounded-xl bg-black">
+        <video controls playsInline preload="none" poster={m.poster} className="mx-auto max-h-[460px] w-full">
+          <source src={m.url} type="video/mp4" />
+        </video>
+        <p className="bg-ink px-2 py-1 text-[13px] text-white">Opens the page {m.page} · {m.label}</p>
+      </div>
+    );
+  }
+  if (m.type === "link") {
+    return (
+      <a href={m.url} target="_blank" rel="noreferrer" className="flex min-h-11 items-start gap-2 rounded-xl bg-white p-3 ring-1 ring-black/10 hover:bg-ivory">
+        <ExternalLink className="mt-0.5 h-4 w-4 shrink-0" />
+        <span className="min-w-0"><span className="block text-[13px] font-bold uppercase tracking-wide text-muted-foreground">{m.source}</span>
+          <span className="block text-[15px] font-semibold">{m.label}</span>
+          <span className="block break-all text-[13px] text-muted-foreground">{m.url}</span></span>
+      </a>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/60 p-3 text-[14px] text-amber-950">
+      <ImageOff className="mt-0.5 h-4 w-4 shrink-0" />
+      <span><span className="font-bold">Picture {m.label === "not picked yet" ? "not picked yet" : "not made yet"}.</span> {m.note}</span>
+    </div>
+  );
+}
+
+function MediaBlock({ media }: { media: BlueprintMedia[] }) {
+  if (!media.length) return null;
+  if (media.length > 1) return <div className="grid grid-cols-3 gap-2">{media.map((m, i) => <Media key={i} m={m} compact />)}</div>;
+  return <Media m={media[0]} />;
+}
+
+function VersionCard({ v, who }: { v: BlueprintVersion; who: string }) {
+  const ch = CHANNEL[v.channel] || CHANNEL.sms;
+  const CI = ch.icon;
+  const isText = ["sms", "mms", "backup_sms"].includes(v.channel);
+  const label = v.channel === "call_script" ? `${who} says on the call` : v.channel === "voicemail" ? `${who}'s voicemail` : ch.label;
+  return (
+    <div className="flex flex-col gap-2 rounded-2xl border bg-[#FBF8F1] p-3">
+      <div className="flex flex-wrap items-center gap-2 text-[14px]">
+        <span className="inline-flex items-center gap-1.5 font-bold"><CI className="h-4 w-4" />{label}</span>
+        <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-bold", v.approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>
+          {v.approved ? "Approved" : "Not approved yet"}</span>
+        {v.segments > 1 ? <span className="text-[12px] text-muted-foreground">{v.segments} texts long</span> : null}
+      </div>
+      <p className="text-[14px] text-muted-foreground"><span className="font-semibold text-ink">Who gets this:</span> {v.when}</p>
+
+      {isText ? (
+        <div className="max-w-[26rem] space-y-1.5 rounded-[1.25rem] rounded-bl-md bg-[#E9E9EB] p-2.5 text-[15px] leading-relaxed text-black">
+          <MediaBlock media={v.media} />
+          <p className="whitespace-pre-wrap px-1">{v.text ? <Marked v={v} /> : null}</p>
+        </div>
+      ) : v.channel === "email" ? (
+        <div className="overflow-hidden rounded-xl bg-white ring-1 ring-black/10">
+          <div className="border-b px-3 py-2 text-[14px]">
+            <p><span className="text-muted-foreground">From:</span> <span className="font-semibold">Alan | Sterling Fence Staining</span></p>
+            <p><span className="text-muted-foreground">Subject:</span> <span className="font-semibold">{v.subject || "(no subject)"}</span></p>
+          </div>
+          <div className="space-y-3 p-3 text-[15px] leading-relaxed">
+            {v.media.filter((m) => m.type === "image").map((m, i) => (
+              <img key={i} src={m.url} alt={m.label || ""} className="h-20 w-20 rounded-full object-cover ring-2 ring-[#C9A44C]" />))}
+            <p className="whitespace-pre-wrap"><Marked v={v} /></p>
+            {v.media.filter((m) => m.type !== "image").map((m, i) => <Media key={i} m={m} />)}
+          </div>
+        </div>
+      ) : (
+        <div className={cn("rounded-xl p-3 text-[15px] leading-relaxed", v.channel === "voicemail" ? "bg-white ring-1 ring-black/10" : "bg-white ring-1 ring-[#C9A44C]/60")}>
+          <p className="whitespace-pre-wrap"><Marked v={v} /></p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SlotRow({ s, open, onToggle, channelLabel }: { s: BlueprintSlot; open: boolean; onToggle: () => void; channelLabel?: string }) {
   const ch = CHANNEL[s.kind] || CHANNEL.sms;
   const Icon = ch.icon;
-  const touches: BlueprintTouch[] = s.previews?.[who]?.[offer ? "offer" : "no_offer"] ?? [];
+  const versions = s.versions ?? [];
   const st = STATUS[s.status];
+  const who = s.assignee === "alan" ? "Alan" : "Lilly";
   return (
     <li id={`seqb-slot-${s.number}`} className="scroll-mt-4 rounded-2xl border bg-white">
       <button type="button" onClick={onToggle} className="flex min-h-14 w-full items-center gap-3 p-3 text-left">
@@ -207,6 +280,7 @@ function SlotRow({ s, who, offer, open, onToggle, channelLabel }: { s: Blueprint
           <span className="flex flex-wrap items-center gap-x-2 text-[14px] text-muted-foreground">
             <span>{s.day}</span>
             <span className="inline-flex items-center gap-1"><Icon className="h-4 w-4" />{channelLabel || ch.label}</span>
+            {versions.length > 1 ? <span>· {versions.length} versions</span> : null}
             {s.example_due ? <span>· e.g. {s.example_due}</span> : null}
           </span>
         </span>
@@ -216,29 +290,20 @@ function SlotRow({ s, who, offer, open, onToggle, channelLabel }: { s: Blueprint
       {open ? (
         <div className="space-y-3 border-t p-3">
           {s.call_day ? (
-            <p className="text-[14px] text-muted-foreground">{s.assignee === "alan" ? "Alan (not the VA)" : s.assignee ? `${s.assignee[0].toUpperCase()}${s.assignee.slice(1)}` : "Lilly"} has the whole day. One team reminder in the afternoon (4 PM weekdays, 3 PM weekends) · backup text 15 min before closing if never called · no answer and no voicemail = text right away. Voicemail left = no text.</p>
+            <p className="text-[14px] text-muted-foreground">{who} has the whole day. One team reminder in the afternoon (4 PM weekdays, 3 PM weekends) · backup text 15 min before closing if never called · no answer and no voicemail = text right away. Voicemail left = no text.</p>
           ) : null}
           {s.grace_min ? (
             <p className="text-[14px] text-muted-foreground">Reminder to the VA {s.reminder_min} min after due · backup text {s.grace_min} min after due if never called. Voicemail left = no text.</p>
           ) : null}
-          {touches.map((t) => {
-            const c = CHANNEL[t.channel] || CHANNEL.sms;
-            const CI = c.icon;
-            return (
-              <div key={t.variant}>
-                <p className="mb-1 flex flex-wrap items-center gap-2 text-[14px] font-semibold">
-                  <CI className="h-4 w-4" />{c.label}<span className="font-normal text-muted-foreground">· {t.when}</span>
-                </p>
-                {t.subject ? <p className="text-[14px]"><span className="font-semibold">Subject:</span> {t.subject}</p> : null}
-                {t.text ? <p className="whitespace-pre-wrap rounded-xl bg-ivory p-3 text-[15px] leading-relaxed">{t.text}</p> : null}
-                <p className="mt-1 flex flex-wrap gap-2 text-[13px]">
-                  {t.blocked ? <span className="rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-900">Can't go out yet: {blockedText(t.blocked)}</span> : null}
-                  {t.dropped.map((d) => <span key={d} className="rounded-full bg-stone-100 px-2 py-0.5">{d === "first_name" ? "no first name: \"there\"" : `${d.replace(/_/g, " ")} unknown: left out`}</span>)}
-                  {t.segments ? <span className="rounded-full bg-stone-100 px-2 py-0.5">{t.segments} text{t.segments > 1 ? "s" : ""} ({t.encoding})</span> : null}
-                </p>
-              </div>
-            );
-          })}
+          <div className={cn("grid gap-3", versions.length > 1 && "lg:grid-cols-2")}>
+            {versions.map((v) => <VersionCard key={v.key} v={v} who={who} />)}
+          </div>
+          {s.waiting?.length ? (
+            <div className="rounded-xl bg-amber-50 p-3 text-[14px] text-amber-950">
+              <p className="mb-1 font-bold">Waiting on</p>
+              <ul className="list-disc space-y-0.5 pl-5">{s.waiting.map((w) => <li key={w}>{w}</li>)}</ul>
+            </div>
+          ) : null}
           {s.notes ? <p className="text-[14px] text-muted-foreground">{s.notes}</p> : null}
         </div>
       ) : null}

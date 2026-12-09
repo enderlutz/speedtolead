@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from services import contact_hours as hours
-from services.followup_copy import Rendered, render
+from services.followup_copy import Rendered, first_name, render
 
 # Bump on every change to wording, timing, status or assets of a slot.
 # v2 (2026-12-08/09): #7 Lilly's whole 4th day, #9 Day 10 10 AM, #10 This Old
@@ -976,6 +976,63 @@ def channel_label(s: Slot) -> str:
         who = {"lilly": "Lilly", "alan": "Alan"}.get(s.assignee, "Lilly")   # "" = the follow-up caller (Lilly)
         return f"Call ({who})"
     return CHANNEL_LABEL.get(s.kind, s.kind)
+
+
+# ── The screen's "every version" view (Alan 2026-12-09) ──────────────────
+# Each slot shows every version of its words side by side, labelled with the
+# kind of customer who gets it, filled in for one example customer, with the
+# real picture / video / link that goes with it. Reads nothing, sends nothing.
+
+SITE = "https://estimate.sterlingfencetx.com"
+EXAMPLE_VALUES = {"first_name": "Michael", "city": "Cypress", "verified_project_city": "Cypress",
+                  "video_url": f"{SITE}/difference", "owner_video_url": f"{SITE}/owner-message",
+                  "upgrade_savings": "600", "verified_family_name": "Johnson"}
+
+
+def _media(asset: str) -> list[dict]:
+    """What the customer sees besides the words: a picture, a video or a
+    link card; 'missing' (with what it still needs) when it isn't made."""
+    a = ASSETS.get(asset) or {}
+    if not asset:
+        return []
+    if asset == "owner_portrait":
+        return [{"type": "image", "url": "/team/sterling_owner_email_portrait.jpg", "label": "Alan's photo"}]
+    if asset == "testimonial_graphic":
+        return [{"type": "image", "url": a.get("path", ""), "label": "Majdi Radaideh's review"}]
+    if asset in ("process_video", "owner_video"):
+        return [{"type": "video", "url": a.get("path", ""), "poster": a.get("thumbnail", ""),
+                 "page": a.get("page", ""), "label": a.get("file", "")}]
+    if asset == "article_protect_investment":
+        return [{"type": "link", "url": a.get("url", ""), "label": a.get("title", ""),
+                 "source": a.get("publication", "")}]
+    if asset == "inventory_colors":
+        return [{"type": "image", "url": f"/followups/sterling_color_{c}_2026-12-05.jpg",
+                 "label": c.replace("_", " ").title()} for c in ("pine_bark", "chocolate_chip", "october_brown")]
+    return [{"type": "missing", "label": a.get("file", asset), "note": a.get("needs", "")}]
+
+
+def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]:
+    """Every version of slot n, filled in for the example customer (Michael
+    in Cypress), offer versions with the preview offer's sentences."""
+    s = slot(n)
+    agent = {"alan": "Alan"}.get(s.assignee, "Lilly")
+    values = dict(EXAMPLE_VALUES, agent=agent,
+                  verified_article_url=(ASSETS.get("article_protect_investment") or {}).get("url", ""))
+    clauses = offer_clauses or {}
+    out = []
+    for v in s.variants:
+        body = v.body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
+        r = render(body, values, clauses, channel=v.channel)
+        text = r.text or body                     # unrenderable = show the raw words, never hide them
+        filled = [x for x in {first_name(values["first_name"]), values["city"], agent,
+                              values["upgrade_savings"], values["verified_family_name"]}
+                  if x and x in text and f"[{x}]" not in body]
+        offer_bits = [c for c in clauses.values() if c and c in text]
+        out.append({"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
+                    "text": text, "approved": v.approved, "uses_offer": "[offer:" in v.body,
+                    "filled": filled, "offer_bits": offer_bits, "media": _media(v.asset),
+                    "segments": r.segments, "unrendered": r.blocked})
+    return out
 
 
 def engine_steps() -> list[dict]:
