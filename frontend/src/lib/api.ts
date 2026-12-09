@@ -7258,6 +7258,21 @@ export interface SalesBoardCard {
   owner: string;
   note: string;
 }
+// Sales board > Follow-up track: where each estimate-sent customer is in
+// Sequence B (1..27) by the calendar. Read-only.
+export interface FollowupTrackCard {
+  id: string; name: string; address: string; day: number; estimate_sent_at: string; signature_value: number;
+  on_since: string; call_today: boolean; call_overdue: boolean; called: boolean; last_call_at: string;
+  next: number; next_due: string;
+}
+export interface FollowupTrackColumn {
+  number: number; day: string; purpose: string; kind: string; who: string; hot: boolean;
+  count: number; calls_today: number; cards: FollowupTrackCard[];
+}
+export interface FollowupTrack {
+  columns: FollowupTrackColumn[]; total: number; calls_today: { lilly: number; alan: number };
+  hot: { from: number; to: number; count: number }; finished: number; engine_on: boolean; note: string; generated_at: string;
+}
 export interface SalesBoardColumn { key: SalesStage; label: string; count: number; money: number; leads: SalesBoardCard[] }
 
 function normBoard(r: unknown): SalesBoardColumn[] {
@@ -7387,6 +7402,7 @@ export const salesApi = {
     normFlags(await request<unknown>("/api/sales-flags", { method: "POST", body: JSON.stringify({ key, on }) })),
   // BE3: sales board
   salesBoard: async (): Promise<SalesBoardColumn[]> => normBoard(await request<unknown>("/api/sales-board")),
+  followupTrack: () => request<FollowupTrack>("/api/sales-board/followup-track"),
   setSalesStage: (leadId: string, to: SalesStage, reason = "") =>
     request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/sales-stage`, { method: "POST", body: JSON.stringify({ to, reason }) }),
 };

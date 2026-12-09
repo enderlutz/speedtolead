@@ -5,25 +5,29 @@
 // arrive through the server (webhook + poller) whatever this page shows.
 // Old addresses (/opportunities, /leads, /leads-b, /sales-board) all open here.
 import { useSearchParams } from "react-router-dom";
-import { MapPin, Trophy } from "lucide-react";
+import { ListOrdered, MapPin, Trophy } from "lucide-react";
 import SalesBoard from "@/pages/SalesBoard";
 import ClosedJobsMap from "@/components/ClosedJobsMap";
+import FollowUpTrack from "@/components/FollowUpTrack";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
 
-type Tab = "board" | "map";
+type Tab = "board" | "track" | "map";
 const TABS: HubTab<Tab>[] = [
   { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate sent · Won · Closed" },
+  { key: "track", label: "Follow-up track", icon: ListOrdered, hint: "Follow-ups 1 to 27 · who is on which one · calls to make today" },
   { key: "map", label: "Closed jobs map", icon: MapPin, hint: "Everyone who paid the $250 or the whole job" },
 ];
 const NOTE: Record<Tab, string> = {
   board: "The dashboard's own five stages · Won = $250 or full payment received · tap a card to open the lead",
+  track: "Everyone with an estimate who hasn't paid, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
 };
 
 /** `forced` is kept so the old routes still compile; every address opens the Sales board. */
 export default function Opportunities(_props: { forced?: string } = {}) {
   const [params, setParams] = useSearchParams();
-  const tab: Tab = params.get("tab") === "map" ? "map" : "board";
+  const t = params.get("tab");
+  const tab: Tab = t === "map" ? "map" : t === "track" ? "track" : "board";
   const pick = (k: Tab) =>
     setParams((p) => { const n = new URLSearchParams(p); n.set("tab", k); return n; }, { replace: true });
 
@@ -32,7 +36,7 @@ export default function Opportunities(_props: { forced?: string } = {}) {
       <HubHeader icon={Trophy} title="Sales board"
         subtitle="Every lead on its sales stage, and a map of the jobs we've closed."
         tabs={TABS} tab={tab} onTab={pick} note={NOTE[tab]} />
-      {tab === "board" ? <SalesBoard /> : <ClosedJobsMap />}
+      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : <ClosedJobsMap />}
     </div>
   );
 }

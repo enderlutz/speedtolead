@@ -147,6 +147,155 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Dep
         db.close()
 
 
+# ── Follow-up track (Alan, 2026-12-09) ────────────────────────────────────
+# "1 through 27 at the top, and which customers are in which follow-up", so a
+# VA sees the calls she owes today. Sequence B is switched off, so nobody is
+# enrolled: each customer is placed by the calendar, counted from the day the
+# newest estimate went out, with the blueprint's own timing. Reads only.
+
+HOT_FROM, HOT_TO = 6, 12            # where people usually close: extra calls
+TRACK_MAX_DAYS = 400                # past Day 365 + a month = finished, not shown
+TRACK_CARD_LIMIT = 60
+
+
+def _track_position(anchor: datetime, now: datetime) -> tuple[int, datetime | None, int, datetime | None]:
+    """(follow-up they are on, when it came due, next follow-up, when it is due)."""
+    from services import sequence_b_blueprint as bp
+    cur, cur_due, nxt, nxt_due = 0, None, 0, None
+    for sl_ in bp.SLOTS:
+        d = bp.due_at(sl_.number, anchor)
+        if d is None:
+            continue
+        if d <= now:
+            cur, cur_due = sl_.number, d
+        else:
+            nxt, nxt_due = sl_.number, d
+            break
+    return cur, cur_due, nxt, nxt_due
+
+
+@router.get("/sales-board/followup-track")
+def followup_track(user: dict = Depends(require_staff)):
+    from sqlalchemy import func
+    from database import CallRecording
+    from services import sequence_b_blueprint as bp
+    from services import contact_hours as hours
+    db = get_db()
+    try:
+        now = clock.now_utc()
+        today = now.astimezone(clock.CENTRAL).date()
+        sent: dict[str, str] = {}
+        for lead_id, at in (db.query(Estimate.lead_id, func.max(Estimate.sent_at))
+                            .filter(Estimate.sent_at.isnot(None), Estimate.sent_at != "")
+                            .group_by(Estimate.lead_id).all()):
+            if lead_id and at:
+                sent[lead_id] = at
+        paid = sl.paid_lead_ids(db)
+        said_no = ss._SAID_NO_STATUSES
+        slots = {s.number: s for s in bp.SLOTS}
+        cols: dict[int, list] = {n: [] for n in slots}
+        counts = {"finished": 0}
+        ids = [i for i in sent if i not in paid]
+        leads = []
+        for i in range(0, len(ids), 500):
+            leads += db.query(Lead).filter(Lead.id.in_(ids[i:i + 500])).all()
+        placed = []
+        for l in leads:
+            if l.is_test or l.do_not_contact or (l.closed_reason or "") or (l.status or "") in said_no:
+                continue
+            if (l.kanban_column or "") == "archived" or (l.division or "") == "brick":
+                continue
+            stage_id = l.ghl_pipeline_stage_id or ""
+            if stage_id in ss._DECLINED_STAGE_IDS or stage_id == ps.TOTAL_STAGE_CLOSED:
+                continue
+            if (l.sales_stage or "") in ("won", "closed", "campaign_completed"):
+                continue
+            anchor = clock.parse_iso(sent[l.id])
+            if anchor is None:
+                continue
+            if anchor.tzinfo is None:
+                anchor = anchor.replace(tzinfo=timezone.utc)
+            if (now - anchor).days > TRACK_MAX_DAYS:
+                counts["finished"] += 1
+                continue
+            cur, cur_due, nxt, nxt_due = _track_position(anchor, now)
+            if cur == 0:                       # sent minutes ago: #1 is next
+                cur, cur_due = 1, None
+            placed.append((l, anchor, cur, cur_due, nxt, nxt_due))
+
+        # Newest call with each customer, so a VA sees who was already rung.
+        last_call: dict[str, tuple] = {}
+        pids = [p[0].id for p in placed]
+        for i in range(0, len(pids), 500):
+            for lead_id, at in (db.query(CallRecording.lead_id, func.max(CallRecording.created_at))
+                                .filter(CallRecording.lead_id.in_(pids[i:i + 500]))
+                                .group_by(CallRecording.lead_id).all()):
+                if lead_id and at:
+                    last_call[lead_id] = at
+        sigs = _signatures(db, pids)
+
+        calls_today = {"lilly": 0, "alan": 0}
+        hot = 0
+        for l, anchor, cur, cur_due, nxt, nxt_due in placed:
+            s = slots[cur]
+            is_call = s.kind == "call_task"
+            due_day = cur_due.astimezone(clock.CENTRAL).date() if cur_due else None
+            lc = clock.parse_iso(str(last_call.get(l.id) or ""))
+            if lc is not None and lc.tzinfo is None:
+                lc = lc.replace(tzinfo=timezone.utc)
+            called_since = bool(is_call and cur_due and lc and lc >= cur_due)
+            call_today = bool(is_call and due_day == today)
+            if call_today and not called_since:
+                calls_today[s.assignee if s.assignee == "alan" else "lilly"] += 1
+            in_hot = HOT_FROM <= cur <= HOT_TO
+            hot += 1 if in_hot else 0
+            cols[cur].append({
+                "id": l.id, "name": l.contact_name or "", "address": l.address or "",
+                "day": max(0, (today - anchor.astimezone(clock.CENTRAL).date()).days),
+                "estimate_sent_at": anchor.isoformat(),
+                "signature_value": round(sigs.get(l.id, 0.0), 2),
+                "on_since": hours.describe(cur_due) if cur_due else "",
+                "call_today": call_today, "call_overdue": bool(is_call and due_day and due_day < today and not called_since),
+                "called": called_since,
+                "last_call_at": lc.isoformat() if lc else "",
+                "next": nxt, "next_due": hours.describe(nxt_due) if nxt_due else "",
+                "_sort": anchor.isoformat(),
+            })
+
+        engine_on = (db.query(FollowUpRun.id)
+                     .filter(FollowUpRun.family == "B", FollowUpRun.status.in_(("active", "deferred")),
+                             FollowUpRun.test_mode.is_(False)).first()) is not None
+        columns = []
+        for n, s in slots.items():
+            # calls owed today on top, then newest estimate first
+            rows = sorted(cols[n], key=lambda c: c["_sort"], reverse=True)
+            rows = sorted(rows, key=lambda c: (not c["call_today"], c["called"]))
+            for c in rows:
+                c.pop("_sort", None)
+            columns.append({
+                "number": n, "day": s.day, "purpose": s.purpose, "kind": s.kind,
+                "who": ("Alan" if s.assignee == "alan" else "Lilly") if s.kind == "call_task" else "",
+                "hot": HOT_FROM <= n <= HOT_TO,
+                "count": len(rows),
+                "calls_today": sum(1 for c in rows if c["call_today"] and not c["called"]),
+                "cards": rows[:TRACK_CARD_LIMIT],
+            })
+        return {
+            "columns": columns,
+            "total": len(placed),
+            "calls_today": calls_today,
+            "hot": {"from": HOT_FROM, "to": HOT_TO, "count": hot},
+            "finished": counts["finished"],
+            "engine_on": engine_on,
+            "note": ("" if engine_on else
+                     "Sequence B is not switched on yet, so nothing here is being sent by it. Each customer is placed "
+                     "by the calendar, counted from the day their newest estimate went out."),
+            "generated_at": now.isoformat(),
+        }
+    finally:
+        db.close()
+
+
 class SalesStageBody(BaseModel):
     to: str
     reason: str = ""
