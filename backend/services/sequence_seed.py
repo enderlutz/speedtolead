@@ -108,71 +108,21 @@ TEXTS_A: list[str] = [
     "Hi, it's Alan from Sterling Fence Staining. It's been about a year since you asked about your fence. If you still want a price, text me the address. If not, no worries, this is my last text.",
 ]
 
-TEXTS_B: list[str] = [
-    # 1 d0 call (closer)
-    "Closer's first call on the estimate. Goal: walk the three packages, offer two real open days, ask for the $250 to hold the day. " + PENDING,
-    # 2 d0 +1h call (closer)
-    "Closer's second try within the hour. Same goal. No answer: the estimate still goes out by 6 PM. " + PENDING,
-    # 3 d1 sms
-    "{{greeting}}, it's Alan, the project manager at Sterling Fence Staining. Did you get a chance to look at your estimate? Happy to answer any question. {{current_offer}}",
-    # 4 d2 email
-    "Subject: Your fence estimate\nHi, it's Alan with Sterling Fence Staining. Your estimate shows three packages side by side so you can pick what fits. If you have a question about colors, sides or timing, just reply. {{current_offer}}",
-    # 5 d3 call
-    "Call. Goal: answer questions, offer two real open days, ask for the $250 to hold the day. Price or discount question = Ready to close (a closer calls).",
-    # 6 d4 sms
-    "Hi, it's Alan at Sterling. We are booking the next couple of weeks now. Want me to hold a day for your fence? It takes $250 to hold it and the rest is paid when we finish.",
-    # 7 d5 email
-    "Subject: Not sure on the color?\nHi, it's Alan with Sterling Fence Staining. We bring color sticks on cleaning day so you can see them on your own fence before we stain. Reply with any question.",
-    # 8 d6 sms
-    "Hi, it's Alan from Sterling Fence Staining. Any questions on your estimate? If something on it doesn't look right, tell me and I will fix it.",
-    # 9 d7 sms
-    "Hi, it's Alan at Sterling. Checking in one more time this week on your fence estimate. Reply here or call this number when it works for you.",
-    # 10 d12 call
-    "Call. Goal: find the hold up (price, timing, spouse, other quotes). Offer two open days. Buy signal = Ready to close.",
-    # 11 d21 mail
-    MAIL_NOTE,
-    # 12 d30 call
-    "Monthly call. Goal: is the fence still on the list? Get a yes / no / later. Later = set a defer date.",
-    # 13 d40 sms
-    "Hi, it's Alan from Sterling Fence Staining. Is your fence still on the list? Your estimate is still there. Reply and I can hold a day for you.",
-    # 14 d50 email
-    "Subject: Your fence estimate is still here\nHi, it's Alan with Sterling Fence Staining. When you are ready, reply to this email or text us and we will hold a day for you. The rest is paid when the job is done.",
-    # 15 d60 sms
-    "Hi, it's Alan at Sterling. A clean, stained fence lasts years longer. Want me to hold a day for yours? Just reply here.",
-    # 16 d75 call
-    "Call. Goal: still on the list? Offer two open days, or set a date to call back.",
-    # 17 d90 sms
-    "Hi, it's Alan from Sterling Fence Staining checking in on your fence. If you want, I can send a fresh estimate and hold a day for you.",
-    # 18 d105 email
-    "Subject: Want a fresh estimate?\nHi, it's Alan with Sterling Fence Staining. It has been a few months. If your fence is still on the list, reply and I will send a fresh estimate with open days.",
-    # 19 d120 mail
-    MAIL_NOTE,
-    # 20 d140 sms
-    "Hi, it's Alan at Sterling Fence Staining. Spring is our busy time. Want to get your fence on the calendar before the rush?",
-    # 21 d160 email
-    "Subject: Getting on the calendar\nHi, it's Alan with Sterling Fence Staining. If you want your fence done this season, reply and I will send open days. It takes $250 to hold a day.",
-    # 22 d180 call
-    "Six-month call. Goal: still interested? Offer a fresh estimate, or close it out if they say no.",
-    # 23 d210 sms
-    "Hi, it's Alan from Sterling Fence Staining. Is your fence still on the list this year? Reply and I will send open days.",
-    # 24 d240 email
-    "Subject: Checking in about your fence\nHi, it's Alan with Sterling Fence Staining. If you still want your fence cleaned and stained, reply and I will send a fresh estimate. If not, no problem.",
-    # 25 d270 mail
-    MAIL_NOTE,
-    # 26 d300 sms
-    "Hi, it's Alan at Sterling Fence Staining. Still thinking about your fence? Reply here and I will send open days.",
-    # 27 d330 call
-    "Last call of the year. Goal: book it, or get a clear no so we stop.",
-    # 28 d365 sms
-    "Hi, it's Alan from Sterling Fence Staining. It's been about a year since your fence estimate. If you still want it done, reply here. If not, no worries, this is my last text.",
-]
+# Sequence B's steps are NOT written here any more (2026-12-09): they are
+# built from services/sequence_b_blueprint.py (engine_steps()), the same file
+# the Follow-ups preview reads, so the screen and the engine can't disagree.
+# The retired 28-touch draft lives on only as test data
+# (tests/_legacy_b_fixture.py).
 
-SEQUENCES = [
-    ("A", SEQ_A_NAME, "Info needed: no address or scope yet. Clock starts when the lead comes in. "
-                      "Ends when the estimate goes out (moved_to_B).", TEXTS_A),
-    ("B", SEQ_B_NAME, "Estimate sent, no sale. Clock starts when the estimate is delivered. "
-                      "Same steps for never reached (class 2) and talked, didn't buy (class 3).", TEXTS_B),
-]
+SEQ_A_DESCRIPTION = ("Info needed: no address or scope yet. Clock starts when the lead comes in. "
+                     "Ends when the estimate goes out (moved_to_B).")
+
+
+def seq_b_description() -> str:
+    from services import sequence_b_blueprint as bp
+    return (f"Estimate sent, no sale. Clock starts at the first estimate send. Same steps for never reached "
+            f"(class 2) and talked, didn't buy (class 3). Built from blueprint {bp.BLUEPRINT_VERSION} "
+            f"(fingerprint {bp.fingerprint()}).")
 
 
 def check_text(kind: str, text: str) -> list[str]:
@@ -193,12 +143,28 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def seed_sterling_sequences(db) -> dict:
-    """Create Sequence A and B if missing. Returns {family: {id, created, steps}}."""
+def _blueprint_b_rows() -> list[dict]:
+    from services import sequence_b_blueprint as bp
+    return [{"day_offset": r["day_offset"], "kind": r["kind"], "template": r["label"],
+             "variants": json.dumps({"_blueprint": r["ref"]})} for r in bp.engine_steps()]
+
+
+def _text_rows(texts: list[str]) -> list[dict]:
+    assert len(texts) == len(CADENCE), len(texts)
+    return [{"day_offset": float(day), "kind": kind, "template": text, "variants": json.dumps({})}
+            for (day, kind), text in zip(CADENCE, texts)]
+
+
+def seed_sterling_sequences(db, *, b_texts: list[str] | None = None) -> dict:
+    """Create Sequence A and B if missing. Returns {family: {id, created, steps}}.
+    B comes from the blueprint; `b_texts` (tests only) swaps in a plain
+    28-text sequence to exercise the engine's generic mechanics."""
     from database import FollowUpSequence, FollowUpStep
     out: dict = {}
-    for family, name, description, texts in SEQUENCES:
-        assert len(texts) == len(CADENCE), (family, len(texts))
+    plans = [("A", SEQ_A_NAME, SEQ_A_DESCRIPTION, _text_rows(TEXTS_A)),
+             ("B", SEQ_B_NAME, seq_b_description() if b_texts is None else "test sequence",
+              _blueprint_b_rows() if b_texts is None else _text_rows(b_texts))]
+    for family, name, description, rows in plans:
         seq = db.query(FollowUpSequence).filter(FollowUpSequence.name == name).first()
         if seq is not None:
             n = db.query(FollowUpStep).filter(FollowUpStep.sequence_id == seq.id).count()
@@ -211,17 +177,18 @@ def seed_sterling_sequences(db) -> dict:
             send_window_start_hour=8, send_window_end_hour=20, timezone="America/Chicago",
             created_at=_now(), updated_at=_now(), created_by="system", family=family,
         ))
-        for i, ((day, kind), text) in enumerate(zip(CADENCE, texts)):
+        for i, r in enumerate(rows):
+            kind = r["kind"]
             db.add(FollowUpStep(
                 id=str(uuid.uuid4()), sequence_id=seq_id, position=i,
-                delay_hours=round(day * 24, 2), wait_kind="hours",
+                delay_hours=round(r["day_offset"] * 24, 2), wait_kind="hours",
                 channel="email" if kind == "email" else "sms",
-                action_kind="send_message", variants=json.dumps({}),
-                message_template=text, use_ai_personalization=False,
+                action_kind="send_message", variants=r["variants"],
+                message_template=r["template"], use_ai_personalization=False,
                 created_at=_now(), updated_at=_now(),
-                day_offset=float(day), kind=kind, approved_at="", approved_by="", enabled=False,
+                day_offset=float(r["day_offset"]), kind=kind, approved_at="", approved_by="", enabled=False,
             ))
         db.commit()
-        out[family] = {"id": seq_id, "created": True, "steps": len(CADENCE)}
-        logger.info(f"Seeded {name} ({len(CADENCE)} draft steps, all disabled)")
+        out[family] = {"id": seq_id, "created": True, "steps": len(rows)}
+        logger.info(f"Seeded {name} ({len(rows)} draft steps, all disabled)")
     return out

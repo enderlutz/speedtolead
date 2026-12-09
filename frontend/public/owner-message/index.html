@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Follow-up #11 (Sequence B, Day 21): Alan's owner message. A plain page,
+     no login, no form, no menu, no offer, no autoplay (owner brief
+     2026-12-08). The video is Sterling-Day21-Owner-Message-V3.mp4 unchanged
+     (sha256 7088f6f0...). The Day 3 video (/difference) is separate. -->
+<title>A message from Alan</title>
+<meta name="description" content="A short message from Alan, owner of Sterling Fence Staining.">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sterling Fence Staining">
+<meta property="og:title" content="A message from Alan">
+<meta property="og:description" content="A short message from Alan, owner of Sterling Fence Staining.">
+<meta property="og:url" content="https://estimate.sterlingfencetx.com/owner-message">
+<meta property="og:image" content="https://estimate.sterlingfencetx.com/owner-message/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Alan from Sterling Fence Staining in front of a stained fence">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root { --ink:#1c1917; --muted:#57534e; --gold:#b8892f; --bg:#ffffff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); }
+  body { font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         -webkit-text-size-adjust:100%; }
+  main { max-width:480px; margin:0 auto; padding:16px 16px 32px; }
+  .logo { display:block; height:44px; width:auto; margin:4px auto 14px; }
+  .rule { height:1px; background:var(--gold); opacity:.6; margin:0 0 16px; }
+  h1 { font-size:26px; line-height:1.2; margin:0 0 6px; text-align:center; font-weight:700; }
+  .stage { position:relative; margin:16px auto 0; border-radius:16px; overflow:hidden; background:#000;
+           aspect-ratio:9/16; width:min(100%, calc(78vh * 9 / 16)); }
+  .stage video { display:block; width:100%; height:100%; object-fit:contain; background:#000; }
+  /* On the fence, not on Alan's face (poster = the frame at 1.0 s). */
+  .play { position:absolute; left:72%; top:48%; transform:translate(-50%,-50%); width:84px; height:84px;
+          border-radius:50%; border:3px solid rgba(255,255,255,.9);
+          background:rgba(28,25,23,.82); color:#fff; display:flex; align-items:center; justify-content:center;
+          cursor:pointer; box-shadow:0 6px 24px rgba(0,0,0,.35); touch-action:manipulation; }
+  .play svg { width:40px; height:40px; margin-left:6px; }
+  .play:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
+  .hint { text-align:center; color:var(--muted); font-size:15px; margin:12px 0 0; }
+  details { margin:18px 0 0; font-size:15px; color:var(--muted); }
+  summary { cursor:pointer; min-height:44px; display:flex; align-items:center; justify-content:center; color:var(--ink); }
+  details p { margin:6px 0 0; }
+  .note { text-align:center; color:var(--muted); font-size:13px; margin:18px 0 0; }
+  footer { text-align:center; color:var(--muted); font-size:14px; margin-top:18px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/sterling-logo.png" alt="Sterling Fence Staining">
+  <div class="rule"></div>
+  <h1>A message from Alan</h1>
+  <div class="stage">
+    <video id="v" src="/owner-message/sterling-owner-message-v3.mp4" poster="/owner-message/poster.jpg"
+           controls playsinline preload="metadata"
+           aria-label="Alan, owner of Sterling Fence Staining, with a short message"></video>
+    <button class="play" id="play" type="button" aria-label="Play the video">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+    </button>
+  </div>
+  <p class="hint">Tap play. Turn your sound on. About 20 seconds.</p>
+  <details>
+    <summary>Read what Alan says</summary>
+    <p>Hey! Alan here, the owner of Sterling Fence Staining! I want you to know that we genuinely want to earn
+      your business. So let me ask you something. What's holding you back? Is it pricing, timing, or a question
+      we haven't answered yet? Just reply to this email and give us the opportunity to help. We'd absolutely
+      love to work with you!</p>
+  </details>
+  <!-- Disclosure wording PROPOSED, waiting on Alan (brief §4). -->
+  <p class="note">Filmed on a Sterling job. Voice and lip-sync finished with AI editing tools.</p>
+  <footer>Sterling Fence Staining · Houston, Texas</footer>
+</main>
+<script>
+(function () {
+  var VERSION = "sterling-owner-message-v3";
+  var v = document.getElementById("v"), btn = document.getElementById("play");
+  btn.addEventListener("click", function () { v.play(); });
+  v.addEventListener("play", function () { btn.style.display = "none"; });
+
+  // Anonymous code from the email link (?v=...). It is not a name, email or
+  // address. Without one nothing is recorded.
+  var code = "";
+  try { code = (new URLSearchParams(location.search).get("v") || "").slice(0, 40); } catch (e) {}
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) return;
+
+  var team = "";
+  try { var m = document.cookie.match(/(?:^|;\s*)at_team=([^;]*)/); team = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
+  var sent = {};
+  function send(e) {
+    if (sent[e]) return; sent[e] = true;
+    var h = { "Content-Type": "application/json" };
+    if (team) h["X-Team-Device"] = team;
+    try {
+      fetch("/api/public/video/event", { method: "POST", headers: h, keepalive: true, credentials: "same-origin",
+        body: JSON.stringify({ v: code, e: e, ver: VERSION }) });
+    } catch (err) {}
+  }
+  send("open");                       // page opened (not proof of watching)
+  v.addEventListener("play", function () { send("play"); });
+  v.addEventListener("timeupdate", function () {
+    if (!v.duration) return;
+    var p = v.currentTime / v.duration;
+    if (p >= 0.25) send("p25");
+    if (p >= 0.5) send("p50");
+    if (p >= 0.75) send("p75");
+  });
+  v.addEventListener("ended", function () { send("p100"); });
+})();
+</script>
+</body>
+</html>

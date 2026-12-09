@@ -669,7 +669,8 @@ def test_an_agreed_reconnect_is_never_merged_away(db):
 
 def _seed(db):
     from services.sequence_seed import seed_sterling_sequences
-    out = seed_sterling_sequences(db)
+    from _legacy_b_fixture import TEXTS_B  # engine mechanics on a plain-text B
+    out = seed_sterling_sequences(db, b_texts=TEXTS_B)
     for fam in ("A", "B"):
         for s in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out[fam]["id"]).all():
             s.enabled = True

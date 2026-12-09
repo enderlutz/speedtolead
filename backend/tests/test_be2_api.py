@@ -24,7 +24,7 @@ def test_seed_then_list_family_with_steps(db):
     out = api.list_sequences(family="B", user=ADMIN)["sequences"]
     assert len(out) == 1 and out[0]["family"] == "B"
     steps = out[0]["steps"]
-    assert len(steps) == 28
+    assert len(steps) == 27          # Sequence B = the blueprint's 27 slots
     s = steps[2]
     assert s["day_offset"] == 1 and s["kind"] == "sms" and s["text"] and s["enabled"] is False and s["approved_at"] == ""
     # without family the old shape is unchanged
@@ -55,7 +55,9 @@ def test_sales_flags(db):
 
 def test_shadow_report_groups_what_would_send(db, monkeypatch):
     now = datetime.now(timezone.utc).replace(microsecond=0)
-    api.seed_sterling(ADMIN)
+    from services.sequence_seed import seed_sterling_sequences
+    from _legacy_b_fixture import TEXTS_B   # engine mechanics on a plain-text B
+    seed_sterling_sequences(db, b_texts=TEXTS_B)
     for st in db.query(FollowUpStep).filter(FollowUpStep.position >= 2).all():
         st.enabled, st.approved_at = True, now.isoformat()
     lead = Lead(id=str(uuid.uuid4()), contact_name="Test Person", ghl_contact_id=str(uuid.uuid4()),

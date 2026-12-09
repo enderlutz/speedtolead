@@ -39,6 +39,20 @@ PEOPLE: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
 
 DOUBLE_DIAL_GAP = timedelta(minutes=10)
 
+# Proactive calling target (owner handoff 2026-12-05): Olga and Gioconda
+# (Lily) 25 calls each Monday-Friday, 50 together; no weekend number; not
+# Alan. A floor, never a cap on owed call-backs. OFF until the owner confirms
+# what counts as one call (today's rule: her name reached the customer).
+PROACTIVE_TARGETS_ON = False
+DAILY_TARGET: dict[str, int] = {"Olga": 25, "Gioconda": 25}
+
+
+def target_for(label: str, day) -> int:
+    """Calls `label` is asked to make on `day` (a date). 0 = no number."""
+    if day.weekday() >= 5:
+        return 0
+    return DAILY_TARGET.get(label, 0)
+
 # Words that can sit where a name would ("I'm calling from Sterling", "this is
 # just a quick call from Sterling") — none of them put a name in anyone's ear.
 _NOT_A_NAME = {

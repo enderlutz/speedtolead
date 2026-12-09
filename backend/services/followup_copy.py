@@ -99,11 +99,15 @@ def render(template: str, values: dict, offer_clauses: Optional[dict] = None, *,
             if text != before:
                 r.dropped.append(opt)
 
-    for req in ("agent", "video_url", "verified_article_url"):
+    for req in ("agent", "video_url", "owner_video_url", "verified_article_url", "upgrade_savings",
+                "verified_family_name"):
         if f"[{req}]" in text:
             val = (values.get(req) or "").strip()
             if not val:
                 r.blocked = f"missing_{req}"
+                return r
+            if req.endswith("_url") and not (val.startswith("https://") and " " not in val):
+                r.blocked = f"unverified_{req}"           # never an http or broken link
                 return r
             text = text.replace(f"[{req}]", val)
 

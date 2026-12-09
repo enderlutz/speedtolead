@@ -1361,14 +1361,42 @@ def seed_sterling(user: dict = Depends(require_admin)):
 _SAMPLE_LEADS = {
     "michael": {"label": "Michael (Cypress, $2,450, 4-year fence, full walkthrough, color explained)",
                 "name": "MICHAEL smith", "city": "Cypress", "agent": "Amy", "walkthrough": True,
-                "color_explained": "yes", "email_usable": True},
+                "color_explained": "yes", "email_usable": True, "tiers": {"signature": 2450, "legacy": 3050}},
     "john": {"label": "John (Woodlands, $2,100, busy, no walkthrough)",
              "name": "John", "city": "The Woodlands", "agent": "Lilly", "walkthrough": False,
-             "color_explained": "unknown", "email_usable": True},
+             "color_explained": "unknown", "email_usable": True, "tiers": {"signature": 2100, "legacy": 2600}},
     "james": {"label": "James (Katy, $1,850, missed call, no email, city unknown)",
               "name": "James", "city": "", "agent": "Alan", "walkthrough": False,
-              "color_explained": "no", "email_usable": False},
+              "color_explained": "no", "email_usable": False, "tiers": {"signature": 1850, "legacy": 2300}},
 }
+
+
+def _engine_sequence_b_status(db, bp) -> dict:
+    """Does the engine's saved Sequence B match this blueprint? Read-only."""
+    from services.sequence_seed import SEQ_B_NAME
+    out = {"saved": False, "steps": 0, "matches": False, "enabled": 0, "approved": 0,
+           "versions": [], "note": ""}
+    try:
+        seq = db.query(FollowUpSequence).filter(FollowUpSequence.name == SEQ_B_NAME).first()
+        if seq is None:
+            out["note"] = ("Not saved in the engine yet. When it is (Follow-ups, seed), its 27 steps are built "
+                           "from this blueprint, all switched off.")
+            return out
+        steps = db.query(FollowUpStep).filter(FollowUpStep.sequence_id == seq.id).all()
+    except Exception as e:  # noqa: BLE001 - table missing locally
+        out["note"] = f"Engine tables not readable here ({str(e)[:80]})"
+        return out
+    from services import followup_engine as fe
+    refs = [fe._blueprint_ref(st) for st in steps]
+    out.update(saved=True, steps=len(steps),
+               enabled=sum(1 for st in steps if st.enabled),
+               approved=sum(1 for st in steps if (st.approved_at or "").strip()),
+               versions=sorted({f"{r.get('version')} / {r.get('fingerprint')}" for r in refs if r}))
+    out["matches"] = (len(steps) == len(bp.SLOTS) and all(r and fe._blueprint_current(r) for r in refs))
+    if not out["matches"]:
+        out["note"] = ("The engine's saved Sequence B is not this blueprint (older copy). Its stale steps are "
+                       "blocked, never sent; it has to be rebuilt from this version before anything goes out.")
+    return out
 
 
 @router.get("/followups/sequence-b-blueprint")
@@ -1392,20 +1420,43 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
 
     preview_offer = {"clauses": promotions.CHRISTMAS_2026["clauses"], "name": promotions.CHRISTMAS_2026["name"]}
     from services import owner_letter
+    from services import sequence_b_live as live
     db2 = get_db()
     try:
         cfg["owner_portrait_url"] = owner_letter.portrait_url(db2)
+        assets_ready = live.assets_ready(db2)       # the same check the engine makes at send time
+        engine = _engine_sequence_b_status(db2, bp)
     finally:
         db2.close()
-    tg = bp.ASSETS["testimonial_graphic"]
-    assets_ready = {"owner_portrait": bool(cfg["owner_portrait_url"]),
-                    "testimonial_graphic": bool(tg.get("review_verified") and tg.get("permission"))}
+
+    art = bp.ASSETS["article_protect_investment"]      # last recorded link check; no live fetch here
+
+    # #14: the planned inventory upgrade, checked against the real stain
+    # shelf (read-only). Photos/committed gallons/profit rule aren't set yet,
+    # so this shows exactly why it waits.
+    from services import inventory_upgrade as iu
+    from database import StainInventoryItem as _Stain
+    stock: dict = {}
+    db3 = get_db()
+    try:
+        for r in db3.query(_Stain).all():
+            stock[r.id] = {"gallons": r.gallons, "finish_type": r.finish_type, "active": r.active,
+                           "last_counted_at": r.last_counted_at or ""}
+    except Exception:  # noqa: BLE001 - table may not exist locally
+        stock = {}
+    finally:
+        db3.close()
+    upgrade = {k: iu.check(iu.INVENTORY_UPGRADE_2026_12, estimate={"tiers": v["tiers"]}, sqft=900, stock=stock)
+               for k, v in _SAMPLE_LEADS.items()}
 
     def facts(k: str) -> "bp.LeadFacts":
         s = _SAMPLE_LEADS[k]
         return bp.LeadFacts(name=s["name"], city=s["city"], agent=s["agent"], walkthrough=s["walkthrough"],
                             color_explained=s["color_explained"], email_usable=s["email_usable"],
-                            assets_ready=assets_ready, video_url=cfg["sequence_b_video_url"])
+                            assets_ready=assets_ready, video_url=cfg["sequence_b_video_url"],
+                            article_url=live.article_url(),
+                            upgrade_savings=upgrade[k].values.get("upgrade_savings", ""),
+                            upgrade_blocked=upgrade[k].blocked[0] if upgrade[k].blocked else "")
 
     def touches(n: int, k: str, offer) -> list[dict]:
         return [{"variant": t.variant.key, "when": t.variant.when, "channel": t.send_kind,
@@ -1425,6 +1476,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
                "notes": s.notes, "example_due": timing.get(s.number, ""),
                "reminder_min": int(s.reminder.total_seconds() // 60) if s.reminder else None,
                "grace_min": int(s.grace.total_seconds() // 60) if s.grace else None,
+               "call_day": bool(s.call_day), "assignee": s.assignee,
                "variants": [{"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
                              "body": v.body, "asset": v.asset, "approved": v.approved} for v in s.variants]}
         if s.status != "placeholder":
@@ -1437,19 +1489,18 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         blockers.append("#4: owner portrait not reachable over https here (it is served from the public site in production)")
     if not cfg["business_postal_address"]:
         blockers.append("#4: postal address for the email footer not set")
-    blockers.append("#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
-                    "unsubscribe to verify in GHL (Chrome audit)")
     if not cfg["sequence_b_video_url"]:
-        blockers.append("#6: no live, verified video page yet (the step waits; no approved no-video text)")
-    blockers.append("#8: backyard photo permission + MMS-size copy")
-    blockers.append("#8 / #9: owner to approve the text-only #8 and the no-offer #9 wording")
-    blockers.append("#3: no approved project photos yet, so #3 uses its text versions")
-    blockers.append("Christmas offer: owner to confirm exact terms and approve it in the Promotion Manager")
-    blockers.append("Day 0 and Day 2 have two planned touches: spacing / collision rule to approve")
-    blockers.append("#10 to #27 not written; the sequence can never run past #9 or mark Campaign Completed")
+        blockers.append("#6: video page built at /difference (not live until pushed + checked on iPhone and Android); then set sequence_b_video_url. The step waits until then")
+    for reason in upgrade["michael"].blocked:
+        blockers.append(f"#14: {reason}")
+    blockers.extend(bp.OPEN_ITEMS)
 
     return {
         "version": bp.BLUEPRINT_VERSION,
+        "fingerprint": bp.fingerprint(),
+        "engine": engine,
+        "overview": [{"number": s.number, "day": s.day, "purpose": s.purpose, "channel": bp.channel_label(s),
+                      "kind": s.kind, "status": s.status} for s in bp.SLOTS],
         "hours": "Weekdays 9 AM-7 PM, Sat-Sun 10 AM-5 PM; routine Sunday follow-ups from 12:05 PM (Houston)",
         "example_anchor": contact_hours.describe(anchor),
         "example_walkthrough_end": contact_hours.describe(walk_end),

@@ -2,7 +2,11 @@
 2026-12-05 §6 and §5 #4). Pure functions: they say what should happen next;
 the engine does it. No database, no sends.
 
-Manual call (#2: reminder +15 min, grace +30 min; #7: +60 min / +120 min):
+Manual call, timed (#2: reminder +15 min, grace +30 min). Full-day calls
+(#7, #12; owner 2026-12-05) use day_call_decision below: same outcome rules,
+but the whole working day to call, one afternoon reminder, the backup text
+at the end-of-day cutoff.
+Outcome rules:
   * call not allowed (text-only / known unavailable) -> permitted text at
     due, no VA penalty; nothing allowed -> suppressed, logged
   * verified answer or verified voicemail -> done, no automatic text
@@ -107,3 +111,38 @@ def email_decision(*, email_usable: bool, sms_allowed: bool, state: Optional[str
     if st in TERMINAL_EMAIL:
         return Decision("send_text", f"email_{st}") if sms_allowed else Decision("done", f"email_{st}_text_not_allowed")
     return Decision("reconcile", "email_outcome_unknown")
+
+
+def day_call_decision(*, now: datetime, times: dict, attempts: list[dict], call_allowed: bool,
+                      sms_allowed: bool, reminded: bool = False, backup_sent: bool = False) -> Decision:
+    """Full-day call task (#7, #12). `times` = contact_hours.day_call_times()
+    for the task's day. Answered / voicemail -> done; no answer + no
+    voicemail -> text right away; in progress -> wait (even past the
+    cutoff); unknown -> reconcile; never attempted -> one reminder in the
+    afternoon, then the backup at the cutoff and the task counts as missed."""
+    if backup_sent:
+        return Decision("done", "backup_already_sent")
+    if now < times["open"]:
+        return Decision("wait", "before_open")
+    if not call_allowed:
+        if sms_allowed:
+            return Decision("send_backup", "calls_not_allowed")
+        return Decision("suppress", "no_allowed_channel")
+    outcomes = [a.get("outcome", "") for a in attempts]
+    if any(o in VERIFIED_DONE for o in outcomes):
+        return Decision("done", next(o for o in outcomes if o in VERIFIED_DONE))
+    if IN_PROGRESS in outcomes:
+        return Decision("wait", "call_in_progress")
+    if NO_VM in outcomes:
+        if sms_allowed:
+            return Decision("send_backup", "no_voicemail")
+        return Decision("done", "no_voicemail_text_not_allowed")
+    if outcomes:
+        return Decision("reconcile", "attempt_outcome_unknown")
+    if now >= times["cutoff"]:
+        if sms_allowed:
+            return Decision("send_backup", "missed_never_attempted", va_missed=True)
+        return Decision("suppress", "missed_never_attempted_text_not_allowed", va_missed=True)
+    if now >= times["reminder"] and not reminded:
+        return Decision("remind", "reminder_due")
+    return Decision("wait", "within_day")

@@ -3,9 +3,19 @@ follow-ups). Source: Sterling-Sales-Follow-Up-Implementation-Handoff.md.
 
 This file IS the approved copy, versioned. It replaces the 28-touch draft in
 services/sequence_seed.py as the source for Sequence B; nothing here sends,
-seeds production or enrolls anyone. Slots #1-9 carry the owner-approved
-words exactly; #10 is pending (no article or copy approved); #11-27 are
-calendar labels only and can never execute.
+seeds production or enrolls anyone. All 27 slots carry the owner's words
+exactly (briefs #1-17 and the #18-27 handoff, all 2026-12-05). #16, #23, #26
+and #27 are pending; every other slot still waits on the asset or hold its
+preview names.
+
+ONE SOURCE (2026-12-09): the Follow-ups preview screen, the engine's saved
+Sequence B steps (services/sequence_seed.py builds them from engine_steps())
+and the engine's timing + wording at send time (services/followup_engine.py)
+all read this file. Every saved step carries BLUEPRINT_VERSION and
+fingerprint(); if the copy here changes and the saved steps were not
+rebuilt, the engine blocks those steps ("blueprint_changed") instead of
+sending an old copy. Change the words HERE, bump BLUEPRINT_VERSION, never
+edit a copy somewhere else.
 
 Timing is from the run's immutable anchor (the FIRST successful estimate
 send; a re-quote never moves it). #1/#2 count from the later of that send
@@ -24,11 +34,14 @@ from typing import Optional
 from services import contact_hours as hours
 from services.followup_copy import Rendered, render
 
-BLUEPRINT_VERSION = "sterling-b-2026-12-05.v1"
+# Bump on every change to wording, timing, status or assets of a slot.
+# v2 (2026-12-08/09): #7 Lilly's whole 4th day, #9 Day 10 10 AM, #10 This Old
+# House article, #11 V3 owner video + video email, #12-27 latest drafts.
+BLUEPRINT_VERSION = "sterling-b-2026-12-09.v2"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
-OFFER_CLAUSE_KEYS = ("vm_initial", "s7_call", "s7_vm", "s7_backup", "s9_sms")
+OFFER_CLAUSE_KEYS = ("vm_initial", "s7_call", "s7_vm", "s7_backup", "s9_sms", "s12_call", "s12_vm", "s12_backup")
 
 
 @dataclass(frozen=True)
@@ -56,6 +69,9 @@ class Slot:
     from_walkthrough: bool = False          # later of send and walkthrough end
     reminder: Optional[timedelta] = None    # manual calls: nudge the VA
     grace: Optional[timedelta] = None       # manual calls: backup text if never attempted
+    at_local: Optional[tuple[int, int]] = None  # (hour, minute) Houston on the offset's calendar day
+    call_day: bool = False                  # full-day call: opens at that calendar day's opening (#7, #12)
+    assignee: str = ""                      # fixed caller (username); "" = the usual VA queue
     variants: tuple[Variant, ...] = ()
     notes: str = ""
 
@@ -81,13 +97,103 @@ ASSETS: dict[str, dict] = {
                             "owner_picked": "Alan 2026-12-05",
                             "review_verified": "matches his Google review, 5 stars: confirmed by Alan 2026-12-05", "permission": "OK to feature him: confirmed by Alan 2026-12-05",
                             "needs": "ready: picked, review and his OK confirmed by Alan 2026-12-05"},
+    # Sterling-VSL-V1.mp4 unchanged (checked 2026-12-05: 32.7 s, 1080x1920,
+    # 30 fps, H.264 High + AAC 48 kHz, plays before it fully downloads;
+    # narration matches the approved script word for word). Served with the
+    # page at /difference; preview image = the 16x9 thumbnail at 1200x675.
+    # Follow-up #10 (owner + sales mentor, 2026-12-05): an independent article,
+    # not a Sterling page. Checked 2026-12-05: public, no paywall or login,
+    # no redirect, title "Exterior Wood Staining Made Simple - This Old House",
+    # updated 2026-05-29; says staining prevents warping/splitting/cracking and
+    # "will save money on repairs and replacements in the long run", and fences
+    # every 3-5 years. Replace only with another owner-approved article.
+    "article_protect_investment": {"file": "external link (This Old House)", "for": "#10",
+                                   "publication": "This Old House",
+                                   "title": "Exterior Wood Staining Made Simple",
+                                   "url": "https://www.thisoldhouse.com/decking/exterior-wood-staining-made-simple",
+                                   "version": "2026-12-05.v1", "owner_approved": "2026-12-05",
+                                   "last_checked": "2026-12-05", "check": "ok",
+                                   "needs": "ready: approved by Alan 2026-12-05; link checked before each send"},
+    # Follow-up #11 video (owner brief 2026-12-08): Sterling-Day21-Owner-Message-V3.mp4,
+    # unchanged. Real job-site footage of Alan, authorized cloned voice,
+    # AI-assisted lip-sync, captions + branding already in. Checked locally
+    # 2026-12-08: 20.37 s, H.264 1080x1920 30 fps + AAC, plays before it fully
+    # downloads; local speech-to-text matches the approved script word for
+    # word (the smaller model heard "hug" for "help" at ~17 s, the larger one
+    # "help" at 99%). Gold "What's holding you back?" caption (~9-10 s) sits on
+    # the fence with a dark outline: readable. Poster/thumbnail = a real frame
+    # at 1.0 s (Alan's face, his likeness unaltered). NOT ready until Alan
+    # listens to the whole video with sound, confirms the rights, and decides
+    # the disclosure line, then the page is live and checked on phones.
+    "owner_video": {"file": "Sterling-Day21-Owner-Message-V3.mp4", "for": "#11 (video version)",
+                    "path": "/owner-message/sterling-owner-message-v3.mp4", "page": "/owner-message",
+                    "version": "sterling-owner-message-v3", "bytes": 19_701_580, "duration_s": 20.37,
+                    "format": "video/mp4 H.264+AAC 1080x1920 30fps",
+                    "sha256": "7088f6f012f13cf468664fee2bfdfcf134c59d0fdeee09d8b82c3420ef7017dd",
+                    "thumbnail": "/owner-message/email-thumbnail.jpg", "poster": "/owner-message/poster.jpg",
+                    "provenance": "real footage of Alan on a Sterling job; voice = Alan's authorized clone; "
+                                  "AI-assisted lip-sync; owner: Sterling Fence Staining",
+                    "needs": "Alan: full listen with sound (lip-sync, the word 'help' at ~17 s), rights to the "
+                             "footage + voice clone, crew member in the background OK, disclosure line decided; "
+                             "then the page pushed and checked on an iPhone + Android, and the video email approved"},
+    # Follow-up #13: one picture = a before and an after of the SAME job,
+    # stacked or side by side, real photos (crop/resize only). 39 past jobs
+    # have both (checked 2026-12-05); none approved for marketing yet.
+    "transformation_day40": {"file": "not picked yet", "for": "#13",
+                             "needs": "Alan picks one job's before + after (same job), its homeowner OK, then the "
+                                      "stacked picture is made (crop/resize only) for his approval"},
+    # Follow-up #14 (owner 2026-12-05): one real finished Sterling fence per
+    # color, in text order. Picked 2026-12-05 from crew after-photos of jobs
+    # recorded as that Valspar solid: Pine Bark = Stequita Jackson, Chocolate
+    # Chip = Oscar Chavez, October Brown = Majdi Radaideh. Resized only
+    # (1200 px, 175-338 KB), location data removed, served from
+    # /followups/sterling_color_*_2026-12-05.jpg. Details in
+    # inventory_upgrade.INVENTORY_UPGRADE_2026_12.
+    "inventory_colors": {"file": "sterling_color_{pine_bark,chocolate_chip,october_brown}_2026-12-05.jpg",
+                         "for": "#14",
+                         "needs": "Alan approves the three photos (sent to him 2026-12-05) and the homeowners' OK"},
+    # Days 180-365 pictures (owner handoff 2026-12-05): none made yet.
+    "restore_vs_replace": {"file": "not made yet", "for": "#21",
+                           "needs": "real comparable local restore + replace numbers (same length, height, sides, "
+                                    "removal/gates/tax), real or clearly-labelled pictures, 'illustrative pricing; "
+                                    "restoration requires a structurally sound fence', Alan's OK"},
+    "still_here_photo": {"file": "not picked yet", "for": "#22",
+                         "needs": "Alan picks one real finished Sterling backyard photo + homeowner OK; picture made "
+                                  "for his approval"},
+    "chocolate_boot": {"file": "not made yet", "for": "#24",
+                       "needs": "a chocolate cowboy boot picture we're allowed to use, Sterling black/gold, Alan's OK"},
+    "social_proof": {"file": "not made yet", "for": "#25",
+                     "needs": "two real customer photos + real reviews with their OK (stars only as those reviews "
+                              "show), Alan's OK"},
+    "anniversary_graphic": {"file": "not made yet", "for": "#27 (proposed)",
+                            "needs": "anniversary cake picture, Alan's OK of #27 first"},
     "process_video": {"file": "Sterling-VSL-V1.mp4", "for": "#6",
-                      "needs": "a live Sterling landing page URL, rights and audio confirmed"},
+                      "path": "/difference/sterling-difference-v1.mp4", "page": "/difference",
+                      "version": "sterling-vsl-v1", "bytes": 22_429_815, "duration_s": 32.7,
+                      "format": "video/mp4 H.264+AAC 1080x1920 30fps",
+                      "sha256": "d36e5afaad414f125e52c88e0c48d0d4fa0392233866cc1e7bbc2dd56ba0ae9f",
+                      "thumbnail": "/difference/preview.jpg",
+                      "needs": "page built 2026-12-05; goes live when pushed and checked on an iPhone and an "
+                               "Android, then sequence_b_video_url is set. Crew in the clips and the voice "
+                               "file's rights to be confirmed by Alan"},
     "backyard_photo": {"file": "Screenshot 2026-12-05 at 2.13.43 PM.png", "for": "#8",
                        "needs": "permission confirmed, compressed for MMS"},
     "project_photos": {"file": "Content Piggy Bank (approved before/after jobs)", "for": "#3",
                        "needs": "approved jobs with age bracket; until then #3 uses its text versions"},
 }
+
+# Approved wording that still waits on something outside the words. The
+# owner clears a hold (LeadFacts.cleared_holds) once it's set up; until then
+# the step shows this reason and never goes out.
+LATER_HOLDS: dict[int, str] = {
+    18: "gift not set up yet (budget for every yes, how the $5 card is bought and sent, Lilly's gift task)",
+    19: "needs a real job in their neighborhood in the next 14 days, that family's OK to use their name and "
+        "someone who can stop by (Lilly checks each one)",
+    20: "$200 credit terms not set (real cleaning prices, minimum fence job, profit floor, who cleans, "
+        "stacking/expiry)",
+}
+
+MORNING_ONLY = {18}   # #18 opens "Good morning"
 
 M = timedelta(minutes=1)
 H = timedelta(hours=1)
@@ -219,10 +325,11 @@ SLOTS: tuple[Slot, ...] = (
                      "a fence here at Sterling!\n\n[video_url]",
                      "Verified video page live", asset="process_video"),
          )),
-    Slot(7, "Day 4 +96h", "Project timing + active promotion", "call_task", "approved", offset=96 * H,
-         reminder=60 * M, grace=120 * M,
-         notes="Owner set the grace to 2 hours. Offer resolved right before the call/voicemail/text. "
-               "If timing is already known, acknowledge it instead of asking again.",
+    Slot(7, "Day 4, whole day", "Project timing + active promotion", "call_task", "approved", offset=4 * D,
+         call_day=True,
+         notes="Owner 2026-12-05: Lilly gets the whole 4th calendar day (no 2-hour grace). Task at the day's "
+               "opening, one afternoon reminder, backup text 15 min before closing if never called. Offer "
+               "resolved right before the call/voicemail/text. If timing is already known, acknowledge it.",
          variants=(
              Variant("call", "call_script",
                      "Hey [first_name]! It's [agent] with Sterling Fence Staining. I wanted to get a better idea of the "
@@ -267,35 +374,334 @@ SLOTS: tuple[Slot, ...] = (
                      "how much of a difference a freshly stained fence can make to the entire property!",
                      "Photo unavailable: same words, needs owner review before use", approved=False),
          )),
-    Slot(9, "Day 10", "Seasonal invitation", "sms", "approved", offset=10 * D,
-         notes="Invitation to a real offer, never an invented event. Replies go to the VA.",
+    Slot(9, "Day 10, 10 AM", "Seasonal invitation", "sms", "approved", offset=10 * D, at_local=(10, 0),
+         notes="10:00 AM Houston on the 10th calendar day (Sunday: 12:05 PM). Invitation to a real offer, "
+               "never an invented event. Replies go to Amy / Lilly.",
          variants=(
              Variant("offer", "sms", "Hey [first_name]! [offer:s9_sms] Would you be interested?",
                      "Active eligible offer", uses_offer=True),
              Variant("no_offer", "sms",
                      "Hey [first_name]! Would you be interested in seeing our upcoming available dates for your fence project?",
-                     "No active offer (proposed; owner to confirm before launch)", approved=False),
+                     "No active or eligible offer (owner approved 2026-12-05)"),
          )),
-    Slot(10, "Day 14", "Informational link: protect your investment", "sms", "pending", offset=14 * D,
-         notes="NOT APPROVED. No article or URL exists. Never USDA, Lowe's, Canadian Wood Council or Angi.",
+    Slot(10, "Day 14, 10 AM", "Informational link: protect your investment", "sms", "approved",
+         offset=14 * D, at_local=(10, 0),
+         notes="Owner decision 2026-12-05 (with the sales mentor): an independent article, This Old House, "
+               "not a Sterling page. Same article for everyone. No text-only version: if the link is "
+               "confirmed broken the step waits and is flagged; an uncertain check is reviewed first. Never "
+               "claim This Old House recommends Sterling.",
          variants=(
-             Variant("draft", "sms",
-                     "Hey [first_name]! Something we always encourage homeowners to consider is the cost of maintaining "
-                     "their existing fence compared to replacing it. We put together a quick article explaining why it's "
-                     "worth protecting your investment. Thought you might find it helpful!\n\n[verified_article_url]",
-                     "Draft text only", approved=False),
+             Variant("article", "sms",
+                     "Hey [first_name]! I came across this article from This Old House explaining how staining "
+                     "exterior wood can help homeowners avoid more expensive repairs and replacements down the "
+                     "road. Thought it was worth sharing, especially with the weather we get here in Houston!"
+                     "\n\n[verified_article_url]",
+                     "Approved article link checked", asset="article_protect_investment"),
          )),
-) + tuple(
-    Slot(n, f"Day {d}", label, "", "placeholder", offset=d * D,
-         notes="Calendar label from the original plan. Not a script; never runs.")
-    for n, d, label in (
-        (11, 21, "Video email"), (12, 30, "Offer"), (13, 40, "Thought of you"), (14, 50, "Special"),
-        (15, 60, "Personal visit / offer (remote adaptation TBD)"), (16, 75, "Photo/mockup"),
-        (17, 90, "Management call"), (18, 100, "Gift"), (19, 120, "Personal visit (remote adaptation TBD)"),
-        (20, 150, "Offer"), (21, 180, "Information"), (22, 210, "New information"),
-        (23, 240, "Apology/feedback"), (24, 270, "Gift"), (25, 300, "Influence"),
-        (26, 330, "Testimonial request (adapted for unsold; never a fake review)"), (27, 365, "Anniversary call"),
-    )
+    Slot(11, "Day 21, 10 AM", "Owner email (video version waits on Alan)", "email", "approved",
+         offset=21 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05 + brief 2026-12-08: one email from Alan, no offer, no estimate or booking link, "
+               "no SMS backup (no usable email = skipped and recorded). The plain email stays the default. "
+               "The video version (V3, /owner-message) is used only when Alan has approved its wording, the "
+               "video is marked ready, the switch is on and this send's tracked link is verified; otherwise "
+               "the plain email goes. One #11 per enrollment: switching never re-sends it, and nothing "
+               "follows up because the video wasn't watched.",
+         variants=(
+             Variant("personal_email", "email",
+                     "Hey [first_name],\n\n"
+                     "I wanted to personally reach out and see if there's anything we can do to help you move forward "
+                     "with your fence project.\n\n"
+                     "We'd love the opportunity to earn your business, and if there's anything holding you back, I'd be "
+                     "happy to help.\n\n"
+                     "Alan\nOwner | Sterling Fence Staining",
+                     "Usable, permitted email", subject="Anything we can do to help?"),
+             Variant("video_email", "email",
+                     "Hey [first_name],\n\n"
+                     "I wanted to share a quick message with you.\n\n"
+                     "[owner_video_url]\n\n"
+                     "We'd genuinely love the opportunity to earn your business!\n\n"
+                     "Alan\nOwner | Sterling Fence Staining",
+                     "Video version: clickable picture of Alan + text link (proposed 2026-12-08, for Alan's review)",
+                     subject="Anything we can do to help?", asset="owner_video", approved=False),
+         )),
+    Slot(12, "Day 30, whole day", "Promotional closing call", "call_task", "approved", offset=30 * D,
+         call_day=True,
+         notes="Lilly, the whole 30th calendar day, same rules as #7. Offer wording only from the Promotion "
+               "Manager; keep the closing question. No-offer versions wait for owner approval, so with no "
+               "eligible offer #12 waits too.",
+         variants=(
+             Variant("call_offer", "call_script",
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. How have you been?\n\n"
+                     "It's been about a month since we put together your fence staining estimate, and I wanted to see "
+                     "if that's still something you're looking to get taken care of.\n\n[offer:s12_call]\n\n"
+                     "I wanted to make sure you had the opportunity to take advantage of that. Would you be interested "
+                     "in getting something scheduled while we have this available?",
+                     "Call, active offer", uses_offer=True),
+             Variant("call", "call_script",
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. How have you been?\n\n"
+                     "It's been about a month since we put together your fence staining estimate, and I wanted to see "
+                     "if that's still something you're looking to get taken care of.\n\n"
+                     "Is there anything holding you back that we could potentially help you with?",
+                     "Call, no active offer (proposed)", approved=False),
+             Variant("vm_offer", "voicemail",
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I wanted to personally reach out and "
+                     "let you know about [offer:s12_vm] We'd love the opportunity to earn your business. Hope you're "
+                     "having a great day!",
+                     "Voicemail, active offer", uses_offer=True),
+             Variant("vm_no_offer", "voicemail",
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. Just wanted to reconnect with you and "
+                     "see if getting your fence stained is still something you're considering. We'd love the "
+                     "opportunity to earn your business. Hope you're having a great day!",
+                     "Voicemail, no active offer (proposed)", approved=False),
+             Variant("backup_offer", "backup_sms",
+                     "Hey [first_name]! [offer:s12_backup] I wanted to make sure you had the opportunity to take "
+                     "advantage of it. Would you be interested in getting something scheduled while we have this "
+                     "available?",
+                     "Backup text, active offer", uses_offer=True),
+             Variant("backup_no_offer", "backup_sms",
+                     "Hey [first_name]! It's been about a month since we put together your fence staining estimate. Is "
+                     "there anything holding you back from getting your fence taken care of? We'd love to see if "
+                     "there's anything we can do to help!",
+                     "Backup text, no active offer (proposed)", approved=False),
+         )),
+    Slot(13, "Day 40, 10 AM", "Thinking about you (funny + real transformation)", "mms", "approved",
+         offset=40 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: light and a little funny, then a real Sterling before/after of ONE job. "
+               "Exact words, no question, no offer, no link. Picture missing = the step waits and is flagged "
+               "(the text-only version is not approved). Same picture for everyone for now.",
+         variants=(
+             Variant("transformation", "mms",
+                     "Hey [first_name]! Your fence called and asked when it's getting its makeover. \U0001F602 "
+                     "Thought you'd get a kick out of this transformation.",
+                     "Approved same-job before/after picture ready", asset="transformation_day40"),
+             Variant("text_only", "sms",
+                     "Hey [first_name]! Your fence called and asked when it's getting its makeover. \U0001F602 "
+                     "Just thought of you and hope you're doing well!",
+                     "No picture (proposed only, off)", approved=False),
+         )),
+    Slot(14, "Day 50, 10 AM", "Exclusive three-color inventory upgrade", "mms", "approved",
+         offset=50 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05 (replaces the SMS-only #14): Legacy at the Signature price because of extra "
+               "solid stain. Savings = this estimate's Legacy minus Signature. One text with three real photos "
+               "in order: Pine Bark, Chocolate Chip, October Brown. Any photo missing or not approved, or "
+               "prices not right = the step waits and is flagged (no shelf check: owner). No two-color version, no text "
+               "without photos, no reminder if they don't answer.",
+         variants=(
+             Variant("three_colors", "mms",
+                     "Hey [first_name]! We currently have some extra solid stain in our inventory, so we're "
+                     "offering a complimentary upgrade from our Signature package to our longer-lasting Legacy "
+                     "package. For your fence, that would be a $[upgrade_savings] savings!\n\n"
+                     "The three colors we have available are Pine Bark, Chocolate Chip and October Brown. "
+                     "Do any of these colors catch your eye?",
+                     "Prices and all three photos check out", asset="inventory_colors"),
+         )),
+    Slot(15, "Day 60, 10 AM", "Personal video consultation offer", "sms", "approved",
+         offset=60 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: Grant Cardone's Day 60 personal visit, done as a free 5-10 minute live video "
+               "call (FaceTime, Google Meet or WhatsApp, whatever the customer has). No offer, link or "
+               "attachment. Waits until someone is set to take the calls (who, hours, how they're booked). "
+               "Amy/Lilly book it from the reply. No reminder if they don't answer.",
+         variants=(
+             Variant("video_consult", "sms",
+                     "Hey [first_name]! We'd still love the opportunity to earn your business. If it would be "
+                     "helpful, we'd be happy to jump on a quick video call with you, take a closer look at your "
+                     "fence and answer any questions you might have. Would you be interested?",
+                     "Someone is set up to take video calls"),
+         )),
+    Slot(16, "Day 75, 10 AM", "Personalized photo mockup", "mms", "pending",
+         offset=75 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: strategy approved, feasibility pending. Only ~2% of unsold leads have a "
+               "photo of their own fence (checked 2026-12-05), so most would get the 'send us a picture' text. "
+               "Off until the scripts, the AI-preview process, its label and a human check are approved.",
+         variants=(
+             Variant("mockup", "mms",
+                     "Hey [first_name]! We put together a little preview of what your fence could look like with "
+                     "a fresh coat of stain. Thought you'd enjoy seeing the possibilities for your own backyard!",
+                     "We have their fence photo + an approved AI preview (proposed)", approved=False),
+             Variant("ask_for_photo", "sms",
+                     "Hey [first_name]! We'd love to show you what your fence could look like after it's restored. "
+                     "If you send us a quick picture of your fence, we can put together a complimentary visual "
+                     "preview for you. Interested?",
+                     "No fence photo on file (proposed)", approved=False),
+         )),
+    Slot(17, "Day 90, whole day", "Management call (Alan)", "call_task", "approved", offset=90 * D,
+         call_day=True, assignee="alan",
+         notes="Owner 2026-12-05: Alan himself, never Lilly by default. Same whole-day rules as #7/#12 (no "
+               "2-hour timer): answered or voicemail left = no text; no answer and no voicemail = text right "
+               "away; never called by closing = text at the cutoff. No offer; any incentive is Alan's own call. "
+               "Delegating later needs that manager's real name/role and new approved wording.",
+         variants=(
+             Variant("call", "call_script",
+                     "Hey [first_name]! This is Alan, the owner of Sterling Fence Staining. How are you doing?\n\n"
+                     "I was going through some of our previous estimates and noticed we never had the opportunity "
+                     "to take care of your fence.\n\n"
+                     "I wanted to personally reach out and see if there was anything we could have done differently "
+                     "to earn your business.\n\n"
+                     "Is there anything I could personally help you with to get this project moving forward?",
+                     "Alan's live call (a guide: read the estimate and history first)"),
+             Variant("vm", "voicemail",
+                     "Hey [first_name]! Alan here, the owner of Sterling Fence Staining. I wanted to personally reach "
+                     "out and see if there's anything we could have done differently to earn your business. Feel "
+                     "free to give me a call back. Hope you're doing great!",
+                     "No answer, voicemail left (then no text)"),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! Alan here, the owner of Sterling Fence Staining. I wanted to personally reach "
+                     "out and see if there's anything we could have done differently to earn your business. I'd "
+                     "love to hear your thoughts!",
+                     "Never called by the cutoff, or no voicemail possible, or text-only customer"),
+         )),
+    # ── Days 100-365 (owner handoff 2026-12-05). Written word for word, all
+    # switched off. Approved = the wording is approved; each still waits on
+    # the hold or picture named in LATER_HOLDS / ASSETS before it can go out.
+    Slot(18, "Day 100, 10 AM", "Coffee on us ($5 Starbucks gift)", "sms", "approved",
+         offset=100 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: goodwill, nothing to buy. Morning only ('Good morning'): if 10 AM falls on "
+               "a Sunday (opens 12:05) it moves to Monday 10 AM, never a 'Good morning' after noon. On yes: "
+               "one gift task to Lilly, bought by hand only after they accept, one gift per customer ever, "
+               "cost recorded, never the gift code in reports. A yes is not buying interest.",
+         variants=(
+             Variant("coffee", "sms",
+                     "Good morning, [first_name]! We thought we'd do something a little different and brighten "
+                     "your morning. We'd love to send you a $5 Starbucks gift card so you can enjoy a coffee on us "
+                     "today! ☕ Would you like us to send it over?",
+                     "Gift budget, buying method and Lilly's gift task are set"),
+         )),
+    Slot(19, "Day 120, 10 AM", "In your neighborhood (named nearby job)", "sms", "approved",
+         offset=120 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05, option A: a REAL job booked in the next 14 days in their subdivision (or a "
+               "nearby community the owner's rule allows), that family's OK to use their last name, and someone "
+               "who can actually stop by. Lilly checks and approves each one by hand. Never a made-up name, never "
+               "an address. Nothing qualifies = the step waits (no unnamed version approved).",
+         variants=(
+             Variant("neighbor_job", "sms",
+                     "Hey [first_name]! Guess what? We're going to be staining the [verified_family_name] family's "
+                     "fence in your neighborhood within the next couple of weeks! Since we'll already be nearby, "
+                     "would you like us to stop by and take a look at yours?",
+                     "Real nearby job, the family's OK, someone free to stop by"),
+         )),
+    Slot(20, "Day 150, 10 AM", "$200 exterior cleaning credit", "sms", "approved",
+         offset=150 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: $200 toward ONE of driveway, window or gutter cleaning when they book the "
+               "fence. A credit, not cash; above $200 they pay the difference only after being told and "
+               "agreeing. Waits on real cleaning prices, the minimum fence job, profit floor, who does the "
+               "cleaning and the credit rules (stacking, expiry). No deadline.",
+         variants=(
+             Variant("cleaning_credit", "sms",
+                     "Hey [first_name]! We've got something special for you! We'd love to give you $200 toward "
+                     "complimentary driveway, window or gutter cleaning when you book your fence staining "
+                     "project.\n\nYou get to choose which service you'd like. Which one would be most helpful "
+                     "for your home?",
+                     "Credit terms, prices and who does the cleaning are set"),
+         )),
+    Slot(21, "Day 180, 10 AM", "Restore vs replace (picture)", "mms", "approved",
+         offset=180 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: bold black/cream/gold picture, 'WHY REPLACE IT IF YOU CAN RESTORE IT?'. The "
+               "$2,400 / $7,500 / $5,100 numbers were only an example: real numbers need a documented local job "
+               "of the same size and scope. No picture = the step waits (no text-only version).",
+         variants=(
+             Variant("restore_vs_replace", "mms",
+                     "Hey [first_name]! Before spending thousands replacing your fence, it might be worth seeing "
+                     "if we can still save it. Take a look at this!",
+                     "Approved picture with checked numbers", asset="restore_vs_replace"),
+         )),
+    Slot(22, "Day 210, 10 AM", "Still here when you're ready (picture)", "mms", "approved",
+         offset=210 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: one real finished Sterling backyard photo, 'STILL HERE WHEN YOU'RE READY.' / "
+               "'Beautiful fences. Beautiful backyards.' No offer, no link. No picture = the step waits.",
+         variants=(
+             Variant("still_here", "mms",
+                     "Hey [first_name]! Just wanted to pop back up and let you know we're still here whenever "
+                     "you're ready to get your fence taken care of.",
+                     "Approved picture", asset="still_here_photo"),
+         )),
+    Slot(23, "Day 240, whole day", "Owner apology / feedback call (Alan)", "call_task", "pending",
+         offset=240 * D, call_day=True, assignee="alan",
+         notes="Owner 2026-12-05 chose a call (not a text). Last-shown words kept; final OK needed. Same "
+               "whole-day rules as #17. No discount, no blame, no admitting a problem nobody confirmed.",
+         variants=(
+             Variant("call", "call_script",
+                     "Hey [first_name]! Alan here, the owner of Sterling Fence Staining. How have you been?\n\n"
+                     "I know it's been quite a while since we put together your fence estimate, but I wanted to "
+                     "personally reach out.\n\n"
+                     "If there's anything we could've done better to earn your business, I sincerely apologize.\n\n"
+                     "I'd really love to know if there's anything we could have done differently.",
+                     "Alan's live call (last shown, final OK needed)", approved=False),
+             Variant("vm", "voicemail",
+                     "Hey [first_name]! Alan here, the owner of Sterling. I know it's been a while, but I wanted to "
+                     "personally reach out and see if there's anything we could've done better to earn your "
+                     "business. I'd love to hear your feedback. Hope you're doing well!",
+                     "No answer, voicemail left (then no text)", approved=False),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! Alan here, the owner of Sterling. If there's anything we could've done "
+                     "better when helping you with your fence project, I sincerely apologize. I'd genuinely love "
+                     "to hear your feedback. We're always looking to improve!",
+                     "Never called by the cutoff, or no voicemail possible", approved=False),
+         )),
+    Slot(24, "Day 270, 10 AM", "Foot in the door (chocolate boot joke)", "mms", "approved",
+         offset=270 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05, option 1: a clearly-a-joke chocolate cowboy boot picture, 'WE'D STILL LOVE TO "
+               "EARN YOUR BUSINESS!'. No real gift promised, no discount, no link. No picture = the step waits.",
+         variants=(
+             Variant("chocolate_boot", "mms",
+                     "Hey [first_name]! After nine months of trying to get our foot in the door, we figured we'd "
+                     "try a different approach. \U0001F602",
+                     "Approved picture", asset="chocolate_boot"),
+         )),
+    Slot(25, "Day 300, 10 AM", "Trusted by Houston homeowners (real reviews)", "mms", "approved",
+         offset=300 * D, at_local=(10, 0),
+         notes="Owner 2026-12-05: real customer photos (two) and real reviews with their OK; five stars only "
+               "where those reviews are five stars, no made-up overall rating. Different proof from #5 if "
+               "possible. No picture = the step waits.",
+         variants=(
+             Variant("social_proof", "mms",
+                     "Hey [first_name]! Don't just take our word for it. See why homeowners around Houston "
+                     "continue to trust Sterling with their fences!",
+                     "Approved picture with checked reviews", asset="social_proof"),
+         )),
+    Slot(26, "Day 330, whole day", "Referral call (Lilly)", "call_task", "pending",
+         offset=330 * D, call_day=True, assignee="lilly",
+         notes="Owner 2026-12-05 chose a call. Last-shown words kept; the voicemail is new (proposed only). If "
+               "they still need it, close on the current estimate; if someone else did it, record that and stop "
+               "selling that project. Never contact a referred person without their OK. No referral reward.",
+         variants=(
+             Variant("call", "call_script",
+                     "Hey [first_name]! It's Lilly with Sterling Fence Staining. How have you been?\n\n"
+                     "I know it's been quite a while since we put together your fence staining estimate. Did you "
+                     "ever end up getting your fence taken care of?\n\n"
+                     "If now isn't the right time, no worries at all! By any chance, do you know any friends, "
+                     "family or neighbors who might need their fence stained? We'd love to help them out!",
+                     "Lilly's live call (last shown, final OK needed)", approved=False),
+             Variant("vm", "voicemail",
+                     "Hey [first_name]! It's Lilly with Sterling Fence Staining. I wanted to see if you ever got "
+                     "your fence taken care of, and if you know anyone who could use our help, we'd love an "
+                     "introduction. Hope you're doing well!",
+                     "No answer, voicemail left (proposed, never approved)", approved=False),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! It's been a while since we put together your fence estimate. If now isn't "
+                     "the right time, no worries! Do you know any friends, family or neighbors who could use our "
+                     "help with their fence?",
+                     "Never called by the cutoff, or no voicemail possible", approved=False),
+         )),
+    Slot(27, "Day 365, whole day", "Anniversary closing call (Lilly), PROPOSED", "call_task", "pending",
+         offset=365 * D, call_day=True, assignee="lilly",
+         notes="Proposed 2026-12-05, not approved. One calendar year after the estimate day is the open "
+               "question (Day 365 vs the same date next year in a leap year). No voicemail written yet. "
+               "Anniversary words only on the right day; never a catch-up. Campaign Completed only by the "
+               "approved rule, never because later steps were off.",
+         variants=(
+             Variant("call", "call_script",
+                     "Hey [first_name]! It's Lilly with Sterling Fence Staining. Happy anniversary!\n\n"
+                     "Believe it or not, it's officially been a year since we put together your fence staining "
+                     "estimate! \U0001F602\n\n"
+                     "I wanted to see if you ever ended up getting your fence taken care of.\n\n"
+                     "If not, we'd still love the opportunity to earn your business. What would it take for us "
+                     "to get your fence on our schedule?",
+                     "Lilly's live call (proposed)", approved=False),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! Happy anniversary! It's officially been a year since we put together your "
+                     "fence estimate. \U0001F602 Did you ever end up getting it taken care of?",
+                     "Picture text if never called (proposed)", asset="anniversary_graphic", approved=False),
+         )),
 )
 
 BY_NUMBER = {s.number: s for s in SLOTS}
@@ -327,7 +733,14 @@ class LeadFacts:
     email_failed: bool = False              # CONFIRMED terminal failure only
     assets_ready: dict = field(default_factory=dict)   # asset key -> bool
     video_url: str = ""
+    owner_video_url: str = ""               # #11: this send's tracked /owner-message link (verified)
+    owner_video_on: bool = False            # #11: Alan switched the video email on
     article_url: str = ""
+    upgrade_savings: str = ""               # #14: "600" from the estimate, "" = not priced
+    upgrade_blocked: str = ""               # #14: first reason inventory_upgrade.check failed
+    video_consult_ready: bool = False       # #15: someone is set to take video calls (owner sets it)
+    verified_family_name: str = ""          # #19: the nearby family's last name, with their OK (Lilly)
+    cleared_holds: frozenset = frozenset()  # slot numbers whose LATER_HOLDS reason the owner cleared
 
 
 def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
@@ -364,6 +777,24 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         vm = variant(7, "vm_offer") if has("s7_vm") else variant(7, "vm_no_offer")
         bk = variant(7, "backup_offer") if has("s7_backup") else variant(7, "backup_no_offer")
         return [call, vm, bk]
+    if n == 11:
+        v = variant(11, "video_email")
+        use_video = (v.approved and facts.owner_video_on and facts.assets_ready.get("owner_video")
+                     and (facts.owner_video_url or "").startswith("https://"))
+        return [v if use_video else variant(11, "personal_email")]
+    if n == 13:
+        return [variant(13, "transformation" if facts.assets_ready.get("transformation_day40") else "text_only")]
+    if n == 17:
+        return [variant(17, "call"), variant(17, "vm"), variant(17, "backup")]
+    if n == 14:
+        return [variant(14, "three_colors")]
+    if n == 15:
+        return [variant(15, "video_consult")]
+    if n == 12:
+        call = variant(12, "call_offer") if has("s12_call") else variant(12, "call")
+        vm = variant(12, "vm_offer") if has("s12_vm") else variant(12, "vm_no_offer")
+        bk = variant(12, "backup_offer") if has("s12_backup") else variant(12, "backup_no_offer")
+        return [call, vm, bk]
     if n == 8:
         return [variant(8, "photo" if facts.assets_ready.get("backyard_photo") else "text_only")]
     if n == 9:
@@ -393,7 +824,10 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
     for v in choose(n, facts, offer):
         values = {"first_name": facts.name, "city": facts.city, "agent": facts.agent,
                   "verified_project_city": (facts.project_match or {}).get("city", ""),
-                  "video_url": facts.video_url, "verified_article_url": facts.article_url}
+                  "video_url": facts.video_url, "owner_video_url": facts.owner_video_url,
+                  "verified_article_url": facts.article_url,
+                  "upgrade_savings": facts.upgrade_savings,
+                  "verified_family_name": facts.verified_family_name}
         body = v.body
         if v.key == "matched_project" and not (facts.project_match or {}).get("recent", True):
             body = body.replace("we recently completed", "we completed")   # truthful variant, owner review
@@ -401,13 +835,23 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
         blocked = ""
         if v.key == "email":
             body = body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
+        if v.key in ("personal_email", "video_email") and not facts.email_usable:
+            blocked = "no usable email (no text version approved): skipped"
         if v.key == "text_backup" and not facts.assets_ready.get("owner_portrait"):
             send_kind = "sms"
         rendered = render(body, values, clauses, channel=send_kind)
-        if rendered.blocked:
+        if blocked:
+            pass
+        elif rendered.blocked:
             blocked = rendered.blocked
         elif not v.approved:
             blocked = "wording not approved yet"
+        elif n == 14 and facts.upgrade_blocked:
+            blocked = facts.upgrade_blocked
+        elif n == 15 and not facts.video_consult_ready:
+            blocked = "video calls not set up yet (who takes them, hours, how they're booked)"
+        elif n in LATER_HOLDS and n not in facts.cleared_holds:
+            blocked = LATER_HOLDS[n]
         elif v.asset and send_kind in ("mms", "email") and not facts.assets_ready.get(v.asset):
             blocked = f"asset not ready: {v.asset}"
         out.append(TouchPreview(v, rendered, send_kind, blocked))
@@ -424,6 +868,9 @@ def due_at(n: int, anchor: datetime, *, walkthrough_end: Optional[datetime] = No
     s = slot(n)
     if anchor.tzinfo is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
+    if s.call_day:
+        day = anchor.astimezone(hours.CENTRAL).date() + timedelta(days=(s.offset or timedelta(0)).days)
+        return hours.day_call_times(day)["open"]
     if s.after_slot is not None:
         prev = (actual or {}).get(s.after_slot)
         if prev is None:
@@ -437,9 +884,23 @@ def due_at(n: int, anchor: datetime, *, walkthrough_end: Optional[datetime] = No
             we = walkthrough_end if walkthrough_end.tzinfo else walkthrough_end.replace(tzinfo=timezone.utc)
             base = max(anchor, we)
         raw = base + (s.offset or timedelta(0))
+        if s.at_local is not None:
+            # A calendar day, not a clock offset: Day N at the set Houston
+            # time (DST-safe), whatever time of day the estimate went out.
+            day = (base.astimezone(hours.CENTRAL).date() + timedelta(days=(s.offset or timedelta(0)).days))
+            raw = datetime(day.year, day.month, day.day, s.at_local[0], s.at_local[1],
+                           tzinfo=hours.CENTRAL).astimezone(timezone.utc)
     if s.kind == "call_task":
         return hours.call_slot(raw, s.grace or timedelta(0))
-    return hours.next_open(raw)
+    out = hours.next_open(raw)
+    if n in MORNING_ONLY:
+        # "Good morning" never goes out after noon: a Sunday (opens 12:05)
+        # moves to the next day's 10 AM.
+        while out.astimezone(hours.CENTRAL).hour >= 12:
+            nd = out.astimezone(hours.CENTRAL).date() + timedelta(days=1)
+            out = hours.next_open(datetime(nd.year, nd.month, nd.day, 10, 0,
+                                           tzinfo=hours.CENTRAL).astimezone(timezone.utc))
+    return out
 
 
 def schedule(anchor: datetime, *, walkthrough_end: Optional[datetime] = None) -> list[dict]:
@@ -462,7 +923,9 @@ def validate() -> list[str]:
             errs.append(f"#{s.number} approved without copy")
         if s.status == "placeholder" and s.variants:
             errs.append(f"#{s.number} placeholder must carry no copy")
-        if s.kind == "call_task" and (s.reminder is None or s.grace is None):
+        if s.call_day and (s.reminder or s.grace):
+            errs.append(f"#{s.number} full-day call must not carry a timed reminder/grace")
+        if s.kind == "call_task" and not s.call_day and (s.reminder is None or s.grace is None):
             errs.append(f"#{s.number} call without reminder/grace")
         for v in s.variants:
             if v.uses_offer != ("[offer:" in v.body):
@@ -474,3 +937,92 @@ def validate() -> list[str]:
             if v.asset and v.asset not in ASSETS:
                 errs.append(f"#{s.number}/{v.key} unknown asset {v.asset}")
     return errs
+
+
+# ── One source for the screen and the engine ─────────────────────────────
+
+def _slot_signature(s: Slot) -> dict:
+    sec = lambda td: int(td.total_seconds()) if td is not None else None  # noqa: E731
+    return {"n": s.number, "day": s.day, "purpose": s.purpose, "kind": s.kind, "status": s.status,
+            "offset": sec(s.offset), "after_slot": s.after_slot, "after": sec(s.after),
+            "walk": s.from_walkthrough, "reminder": sec(s.reminder), "grace": sec(s.grace),
+            "at": list(s.at_local) if s.at_local else None, "call_day": s.call_day, "who": s.assignee,
+            "v": [[v.key, v.channel, v.body, v.subject, v.asset, v.approved, v.uses_offer] for v in s.variants]}
+
+
+def fingerprint() -> str:
+    """Short hash of every slot's wording, timing and status. The engine's
+    saved steps carry it; a mismatch means the saved steps are stale."""
+    import hashlib
+    import json as _json
+    blob = _json.dumps([_slot_signature(s) for s in SLOTS], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+
+def day_offset_days(n: int) -> float:
+    """Planned offset of slot n from the anchor, in days (for sorting and the
+    engine's saved row; the exact due time always comes from due_at)."""
+    s = slot(n)
+    if s.after_slot is not None:
+        return day_offset_days(s.after_slot) + (s.after or timedelta(0)).total_seconds() / 86400
+    return round((s.offset or timedelta(0)).total_seconds() / 86400, 4)
+
+
+CHANNEL_LABEL = {"sms": "Text", "mms": "Picture text", "email": "Email", "call_task": "Call"}
+
+
+def channel_label(s: Slot) -> str:
+    if s.kind == "call_task":
+        who = {"lilly": "Lilly", "alan": "Alan"}.get(s.assignee, "Lilly")   # "" = the follow-up caller (Lilly)
+        return f"Call ({who})"
+    return CHANNEL_LABEL.get(s.kind, s.kind)
+
+
+def engine_steps() -> list[dict]:
+    """The rows the engine saves for Sequence B: one per slot, pointing back
+    here by version + fingerprint. No words are copied into the engine."""
+    fp = fingerprint()
+    return [{"slot": s.number, "position": s.number - 1, "kind": s.kind,
+             "day_offset": day_offset_days(s.number),
+             "label": f"[blueprint {BLUEPRINT_VERSION} #{s.number}] {s.day}: {s.purpose}",
+             "ref": {"version": BLUEPRINT_VERSION, "fingerprint": fp, "slot": s.number}}
+            for s in SLOTS]
+
+
+# What is still open, per slot, in the owner's words. The screen lists these;
+# the API adds the few that depend on live settings (portrait, postal address,
+# #6 video link, #14 shelf check).
+OPEN_ITEMS: tuple[str, ...] = (
+    "#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
+    "unsubscribe to verify in GHL (Chrome audit)",
+    "#8: backyard photo permission + MMS-size copy",
+    "#8: text-only version stays off (owner: a missing photo means #8 waits)",
+    "#3: no approved project photos yet, so #3 uses its text versions",
+    "Christmas offer: owner to confirm exact terms and approve it in the Promotion Manager",
+    "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
+    "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
+    "15 min before closing if never called): reminder times to confirm",
+    "#12: no-offer call, voicemail and text wait for owner approval; Christmas has no #12 wording, "
+    "the New Year offer is planned only",
+    "#13: pick one past job's before + after (same job) and confirm the homeowner is OK with it",
+    "#11 video version: Sterling-Day21-Owner-Message-V3.mp4 and the video email are built; they wait on "
+    "Alan's full listen with sound, rights to the footage + voice clone, the disclosure line and his OK of "
+    "the video email wording, then the /owner-message page live and checked on phones. The plain email is ready",
+    "#14: picture texts not wired into the engine yet (three photos in one text)",
+    "#15: who takes the video calls, their hours and how they're booked (owner to set)",
+    "#16 (pending): approve both texts, the AI-preview label and who checks each preview",
+    "#17: Alan's call list on the dashboard, his 4 PM / 3 PM reminder and the 7 PM report are "
+    "not built yet (same engine work as #7/#12); Alan's own alerts stay on",
+    "#18: gift budget for every yes, how the $5 card is bought/sent, Lilly's gift task; 'Good morning' only before noon",
+    "#19: owner's 'same neighborhood' rule; per send a real job in the next 14 days, that family's OK to use "
+    "their name, someone to stop by",
+    "#20: real cleaning prices, minimum fence job, profit floor, who does the cleaning, credit rules",
+    "#21: picture with real comparable restore/replace numbers (the $2,400/$7,500 example is not approved)",
+    "#22: Alan picks the backyard photo; #24: boot picture; #25: real reviews + photos with OK",
+    "#23 / #26 (pending): final OK of the call words; #26 voicemail is new; who answers replies to Alan's #23 text",
+    "#27 (proposed): approve the call, picture text and picture; write a voicemail; Day 365 vs same date next year",
+    "Campaign Completed rule not approved: the sequence stops at the first step that isn't ready and never "
+    "marks itself done",
+    "Picture texts (#5, #8, #13, #14, #16, #21, #22, #24, #25, #27) are not wired into the engine's sender "
+    "yet: they wait",
+)

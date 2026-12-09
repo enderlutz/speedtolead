@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Follow-up #6 (Sequence B): the Sterling process video. A plain page, no
+     login, no form, no menu, no offer (owner-approved concept 2026-12-05).
+     The video is Sterling-VSL-V1.mp4 unchanged (sha256 d36e5afa...). -->
+<title>The Sterling Difference</title>
+<meta name="description" content="A behind-the-scenes look at Sterling's professional fence restoration process.">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Sterling Fence Staining">
+<meta property="og:title" content="The Sterling Difference">
+<meta property="og:description" content="A behind-the-scenes look at Sterling's professional fence restoration process.">
+<meta property="og:url" content="https://estimate.sterlingfencetx.com/difference">
+<meta property="og:image" content="https://estimate.sterlingfencetx.com/difference/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="675">
+<meta property="og:image:alt" content="A stained wooden fence with the Sterling Fence Staining logo">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffffff">
+<link rel="icon" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<style>
+  :root { --ink:#1c1917; --muted:#57534e; --gold:#b8892f; --bg:#ffffff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--bg); color:var(--ink); }
+  body { font:16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         -webkit-text-size-adjust:100%; }
+  main { max-width:480px; margin:0 auto; padding:16px 16px 32px; }
+  .logo { display:block; height:44px; width:auto; margin:4px auto 14px; }
+  .rule { height:1px; background:var(--gold); opacity:.6; margin:0 0 16px; }
+  h1 { font-size:26px; line-height:1.2; margin:0 0 6px; text-align:center; font-weight:700; }
+  .eyebrow { text-align:center; color:var(--gold); font-size:15px; font-weight:600; margin:0 0 4px;
+             letter-spacing:.04em; text-transform:uppercase; }
+  .stage { position:relative; margin:16px auto 0; border-radius:16px; overflow:hidden; background:#000;
+           aspect-ratio:9/16; width:min(100%, calc(78vh * 9 / 16)); }
+  .stage video { display:block; width:100%; height:100%; object-fit:contain; background:#000; }
+  .play { position:absolute; inset:0; margin:auto; width:96px; height:96px; border-radius:50%; border:0;
+          background:rgba(28,25,23,.82); color:#fff; display:flex; align-items:center; justify-content:center;
+          cursor:pointer; box-shadow:0 6px 24px rgba(0,0,0,.35); touch-action:manipulation; }
+  .play svg { width:40px; height:40px; margin-left:6px; }
+  .play:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
+  .hint { text-align:center; color:var(--muted); font-size:15px; margin:12px 0 0; }
+  footer { text-align:center; color:var(--muted); font-size:14px; margin-top:24px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/sterling-logo.png" alt="Sterling Fence Staining">
+  <div class="rule"></div>
+  <p class="eyebrow">The Sterling Difference</p>
+  <h1>See What Goes Into Restoring Your Fence</h1>
+  <div class="stage">
+    <video id="v" src="/difference/sterling-difference-v1.mp4" poster="/difference/poster.jpg"
+           controls playsinline preload="metadata"></video>
+    <button class="play" id="play" type="button" aria-label="Play the video">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
+    </button>
+  </div>
+  <p class="hint">Tap play. Turn your sound on. About 30 seconds.</p>
+  <footer>Sterling Fence Staining · Houston, Texas</footer>
+</main>
+<script>
+(function () {
+  var VERSION = "sterling-vsl-v1";
+  var v = document.getElementById("v"), btn = document.getElementById("play");
+  btn.addEventListener("click", function () { v.play(); });
+  v.addEventListener("play", function () { btn.style.display = "none"; });
+
+  // Anonymous code from the text link (?v=...). It is not a name, phone or
+  // address. Without one nothing is recorded.
+  var code = "";
+  try { code = (new URLSearchParams(location.search).get("v") || "").slice(0, 40); } catch (e) {}
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) return;
+
+  var team = "";
+  try { var m = document.cookie.match(/(?:^|;\s*)at_team=([^;]*)/); team = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
+  var sent = {};
+  function send(e) {
+    if (sent[e]) return; sent[e] = true;
+    var h = { "Content-Type": "application/json" };
+    if (team) h["X-Team-Device"] = team;
+    try {
+      fetch("/api/public/video/event", { method: "POST", headers: h, keepalive: true, credentials: "same-origin",
+        body: JSON.stringify({ v: code, e: e, ver: VERSION }) });
+    } catch (err) {}
+  }
+  send("open");                       // page opened (not proof of watching)
+  v.addEventListener("play", function () { send("play"); });
+  v.addEventListener("timeupdate", function () {
+    if (!v.duration) return;
+    var p = v.currentTime / v.duration;
+    if (p >= 0.25) send("p25");
+    if (p >= 0.5) send("p50");
+    if (p >= 0.75) send("p75");
+  });
+  v.addEventListener("ended", function () { send("p100"); });
+})();
+</script>
+</body>
+</html>

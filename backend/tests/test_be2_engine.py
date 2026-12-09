@@ -18,7 +18,8 @@ from database import (Contact, FollowUpEvent, FollowUpRun, FollowUpSequence, Fol
                       Lead, PayLink, SystemConfig)
 from services import eligibility  # noqa: E402
 from services import followup_engine as fe  # noqa: E402
-from services.sequence_seed import CADENCE, SEQ_B_NAME, TEXTS_A, TEXTS_B, check_text, seed_sterling_sequences  # noqa: E402
+from services.sequence_seed import CADENCE, SEQ_B_NAME, TEXTS_A, check_text, seed_sterling_sequences  # noqa: E402
+from _legacy_b_fixture import TEXTS_B  # noqa: E402  (engine mechanics on a plain-text B)
 
 # Tuesday 2026-12-01 10:00 Central = 16:00 UTC
 T0 = datetime(2026, 12, 1, 16, 0, tzinfo=timezone.utc)
@@ -101,7 +102,7 @@ def _lead(db, **kw):
 
 
 def _seed(db, approve=(), approve_all=False):
-    out = seed_sterling_sequences(db)
+    out = seed_sterling_sequences(db, b_texts=TEXTS_B)
     for fam in ("A", "B"):
         for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out[fam]["id"]).all():
             if approve_all or st.position in approve:
@@ -137,17 +138,21 @@ def _tick(db, run):
 # ── seed ──────────────────────────────────────────────────────────────────
 
 def test_seed_is_idempotent_and_all_drafts(db):
+    from services import sequence_b_blueprint as bp
     a = seed_sterling_sequences(db)
     b = seed_sterling_sequences(db)
     assert a["A"]["created"] and a["B"]["created"]
     assert not b["A"]["created"] and b["B"]["id"] == a["B"]["id"]
     steps = db.query(FollowUpStep).filter(FollowUpStep.sequence_id == a["B"]["id"]).order_by(FollowUpStep.position).all()
-    assert len(steps) == 28
-    assert [s.day_offset for s in steps][2:] == [d for d, _ in CADENCE][2:]
+    # Sequence B is the blueprint: 27 steps pointing back to it, no copied words.
+    assert len(steps) == 27
+    assert [fe._blueprint_ref(s)["slot"] for s in steps] == list(range(1, 28))
+    assert all(fe._blueprint_current(fe._blueprint_ref(s)) for s in steps)
+    assert [s.kind for s in steps] == [sl.kind for sl in bp.SLOTS]
     assert all(s.enabled is False and s.approved_at == "" for s in steps)
-    assert steps[0].kind == "call_task" and "pending blueprint approval" in steps[0].message_template
     seq = db.query(FollowUpSequence).filter(FollowUpSequence.name == SEQ_B_NAME).one()
     assert seq.family == "B" and seq.trigger_event == "" and seq.active
+    assert bp.BLUEPRINT_VERSION in seq.description
 
 
 def test_draft_texts_follow_the_rules():
@@ -656,3 +661,84 @@ def test_mcp_send_text_refuses_a_dnc_lead(db, monkeypatch):
     with pytest.raises(mcp_tools.ToolError) as e:
         mcp_tools.send_text(db, draft["draft_id"], "send")
     assert "dnc" in str(e.value)
+
+
+# ── Sequence B = the blueprint (one source, 2026-12-09) ──────────────────
+
+def _seed_blueprint(db, approve=()):
+    out = seed_sterling_sequences(db)          # the real B: built from the blueprint
+    for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out["B"]["id"]).all():
+        if st.position in approve:
+            st.enabled = True
+            st.approved_at = T0.isoformat()
+    db.commit()
+    return out
+
+
+def test_blueprint_step_timing_is_the_blueprints(db):
+    from services import sequence_b_blueprint as bp
+    _seed_blueprint(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat())
+    for n in (1, 7, 9, 10, 11, 12, 27):
+        assert _due(db, run, n - 1) == bp.due_at(n, T0), n
+    # #9: Day 10 at 10 AM Houston
+    d9 = _due(db, run, 8).astimezone(fe.ZoneInfo("America/Chicago"))
+    assert (d9.date() - T0.astimezone(fe.ZoneInfo("America/Chicago")).date()).days == 10
+    assert (d9.hour, d9.minute) == (10, 0)
+
+
+def test_blueprint_step_sends_the_same_words_as_the_preview(db, clock, sends):
+    from services import sequence_b_blueprint as bp
+    from services import sequence_b_live as live
+    _seed_blueprint(db, approve=(0,))
+    lead = _lead(db)
+    lead.contact_name = "Maria Lopez"
+    db.commit()
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="shadow")
+    clock.now = _due(db, run, 0) + timedelta(minutes=1)
+    _tick(db, run)
+    assert sends == []
+    ev = [e for e in _events(db, run.id) if e.outcome == "shadow"]
+    assert len(ev) == 1
+    want = bp.preview(1, live.lead_facts(db, lead), live.offer_snapshot(db))[0].rendered.text
+    assert json.loads(ev[0].payload)["body"] == fe._with_footer("sms", want)
+    assert "Maria" in want
+
+
+def test_stale_blueprint_step_is_blocked_never_sent(db, clock, sends):
+    out = _seed_blueprint(db, approve=(0,))
+    st = db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out["B"]["id"],
+                                       FollowUpStep.position == 0).one()
+    ref = json.loads(st.variants)
+    ref["_blueprint"]["fingerprint"] = "0000000000000000"     # saved from an older copy
+    st.variants = json.dumps(ref)
+    db.commit()
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    clock.now = _due(db, run, 0) + timedelta(minutes=1)
+    _tick(db, run)
+    assert sends == []
+    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
+    assert ev and ev[0]["reason"] == "blueprint_changed"
+
+
+def test_picture_text_steps_wait(db, clock, sends):
+    _seed_blueprint(db, approve=(4,))         # #5 testimonial picture text
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 4
+    db.commit()
+    clock.now = _due(db, run, 4) + timedelta(minutes=1)
+    _tick(db, run)
+    assert sends == []
+    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
+    assert ev and ev[-1]["reason"] == "picture_text_not_wired"
+
+
+def test_city_from_address():
+    from services.sequence_b_live import city_from_address
+    assert city_from_address("123 Oak St, Cypress, TX 77429") == "Cypress"
+    assert city_from_address("123 Oak St") == ""

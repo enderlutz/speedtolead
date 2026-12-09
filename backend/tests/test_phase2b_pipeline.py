@@ -300,7 +300,8 @@ def test_poller_b_never_picks_sterling_sales_by_name(monkeypatch):
 
 def _seed(db):
     from services.sequence_seed import seed_sterling_sequences
-    out = seed_sterling_sequences(db)
+    from _legacy_b_fixture import TEXTS_B  # engine mechanics on a plain-text B
+    out = seed_sterling_sequences(db, b_texts=TEXTS_B)
     for fam in ("A", "B"):
         for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out[fam]["id"]).all():
             st.enabled = True

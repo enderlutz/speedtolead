@@ -7296,12 +7296,14 @@ export type BlueprintTouch = {
 };
 export type BlueprintSlot = {
   number: number; day: string; purpose: string; kind: string; status: "approved" | "pending" | "placeholder";
-  notes: string; example_due: string; reminder_min: number | null; grace_min: number | null;
+  notes: string; example_due: string; reminder_min: number | null; grace_min: number | null; call_day?: boolean; assignee?: string;
   variants: { key: string; channel: string; when: string; subject: string; body: string; asset: string; approved: boolean }[];
   previews?: Record<string, { offer: BlueprintTouch[]; no_offer: BlueprintTouch[] }>;
 };
+export type BlueprintOverviewRow = { number: number; day: string; purpose: string; channel: string; kind: string; status: BlueprintSlot["status"] };
+export type BlueprintEngineStatus = { saved: boolean; steps: number; matches: boolean; enabled: number; approved: number; versions: string[]; note: string };
 export type SequenceBBlueprint = {
-  version: string; hours: string; example_anchor: string; example_walkthrough_end: string;
+  version: string; fingerprint?: string; engine?: BlueprintEngineStatus; overview?: BlueprintOverviewRow[]; hours: string; example_anchor: string; example_walkthrough_end: string;
   samples: Record<string, string>; preview_offer: string; live_offer: string;
   pre_sequence: { key: string; channel: string; when: string; body: string; approved: boolean }[];
   slots: BlueprintSlot[]; blockers: string[]; problems: string[];

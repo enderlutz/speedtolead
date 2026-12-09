@@ -5203,6 +5203,38 @@ class SalesPromotion(Base):
     created_at = Column(Text, default="")
 
 
+class VideoLink(Base):
+    """Follow-up #6 (2026-12-05): one anonymous code per customer per send of
+    the process video. The text carries /difference?v=<code>; the code is
+    not a name, phone or address. Nothing creates these until the engine is
+    wired and switched on."""
+    __tablename__ = "video_links"
+    __table_args__ = (Index("idx_video_links_lead", "lead_id"),)
+
+    code = Column(Text, primary_key=True)
+    lead_id = Column(Text, default="")
+    run_id = Column(Text, default="")
+    slot = Column(Integer, default=6)
+    asset_version = Column(Text, default="")
+    created_at = Column(Text, default="")
+
+
+class VideoEvent(Base):
+    """What happened on the video page for one code: open (page loaded, not
+    proof of watching), play, p25/p50/p75/p100. One row per code+event;
+    link-preview robots and team devices are never counted as the customer."""
+    __tablename__ = "video_events"
+    __table_args__ = (Index("idx_video_events_code", "code"),)
+
+    id = Column(Text, primary_key=True)
+    code = Column(Text, nullable=False)
+    lead_id = Column(Text, default="")
+    event = Column(Text, nullable=False)
+    asset_version = Column(Text, default="")
+    team = Column(Text, default="")                          # a team member opened it (not counted)
+    at = Column(Text, default="")
+
+
 # ── Phase 2D (2026-12-02): estimate history + project examples ─────────────
 # Both tables are written only behind sales_flags switches that ship off
 # (estimate_versions_on / estimate_corrections_on; project examples are only

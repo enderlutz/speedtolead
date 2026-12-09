@@ -687,13 +687,40 @@ def _family_window(step: FollowUpStep, seq: FollowUpSequence, local_dt: datetime
     return (ws, 0, we, 0)
 
 
+def _blueprint_ref(step: FollowUpStep) -> Optional[dict]:
+    """The Sequence B blueprint slot a saved step points to ({"version",
+    "fingerprint", "slot"}), or None for a plain text step."""
+    try:
+        v = json.loads(step.variants or "{}")
+    except Exception:  # noqa: BLE001
+        return None
+    ref = v.get("_blueprint") if isinstance(v, dict) else None
+    return ref if isinstance(ref, dict) and ref.get("slot") else None
+
+
+def _blueprint_current(ref: dict) -> bool:
+    from services import sequence_b_blueprint as bp
+    return ref.get("version") == bp.BLUEPRINT_VERSION and ref.get("fingerprint") == bp.fingerprint()
+
+
 def _family_due(run: FollowUpRun, step: FollowUpStep, seq: FollowUpSequence) -> datetime:
     """When this step is due: anchor + day_offset days, snapped forward into
-    the step's send window. UTC."""
+    the step's send window. UTC. A blueprint step is timed by the blueprint
+    itself (approved hours, Day-N-at-10-AM, whole-day calls), exactly as the
+    Follow-ups preview shows it."""
     tz = _seq_tz(seq)
     anchor = _parse_iso(run.anchor_at) or _parse_iso(run.started_at) or _now_dt()
     if anchor.tzinfo is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
+    ref = _blueprint_ref(step)
+    if ref is not None:
+        from services import sequence_b_blueprint as bp
+        try:
+            d = bp.due_at(int(ref["slot"]), anchor)
+        except Exception:  # noqa: BLE001 - unknown slot: fall back to the saved offset
+            d = None
+        if d is not None:
+            return d
     if step.day_offset is not None:
         offset_days = float(step.day_offset)
     else:
@@ -779,6 +806,34 @@ def _family_stop(db, run: FollowUpRun, reason: str) -> None:
     run.completed_at = _now()
     run.next_due_at = ""
     _family_event(db, run, "stopped", {"reason": reason})
+
+
+def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str) -> tuple[str, Optional[tuple[str, str]]]:
+    """(blocked_reason, (subject, body)). Renders a Sequence B blueprint slot
+    for this lead with services.sequence_b_live facts, the same path as the
+    preview screen. A call task's note is the call script, voicemail and
+    backup text one after another."""
+    if not _blueprint_current(ref):
+        return "blueprint_changed", None
+    if kind == "mms":
+        return "picture_text_not_wired", None
+    from services import sequence_b_blueprint as bp
+    from services import sequence_b_live as live
+    try:
+        touches = bp.preview(int(ref["slot"]), live.lead_facts(db, lead), live.offer_snapshot(db))
+    except Exception as e:  # noqa: BLE001
+        return f"blueprint_render_failed:{str(e)[:120]}", None
+    if not touches:
+        return "blueprint_no_wording", None
+    first = touches[0]
+    if first.blocked:
+        return f"blueprint:{first.blocked}"[:240], None
+    if kind == "call_task":
+        note = "\n\n".join(f"{t.variant.when}:\n{t.rendered.text}" for t in touches if not t.blocked)
+        return "", ("", note)
+    if first.send_kind not in ("sms", "email", "backup_sms"):
+        return f"blueprint_channel_not_wired:{first.send_kind}", None
+    return "", (first.variant.subject, first.rendered.text)
 
 
 def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
@@ -966,6 +1021,21 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             _family_advance(run, step, positions)
             continue
 
+        # 2b. Blueprint steps (Sequence B): the words come from the blueprint
+        # at send time, the same render the Follow-ups preview shows. A saved
+        # step from an older blueprint, a touch the blueprint says isn't
+        # ready, and picture texts (not wired yet) are blocked, never sent.
+        bp_ref = _blueprint_ref(step)
+        bp_out: Optional[tuple[str, str]] = None
+        if bp_ref is not None:
+            why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind)
+            if why:
+                if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
+                               "blocked_unapproved") is None:
+                    return
+                _family_advance(run, step, positions)
+                continue
+
         # 3. Eligibility.
         channel = {"sms": "sms", "email": "email", "call_task": "call"}.get(kind, "sms")
         allowed, reason = eligibility.can_send(db, lead, channel, now=now, count_shadow=shadow)
@@ -1045,7 +1115,7 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
 
         # 4. Act on the step (one touch per run per tick).
         if kind == "call_task":
-            script = (step.message_template or "").strip()
+            script = bp_out[1] if bp_out is not None else (step.message_template or "").strip()
             if shadow:
                 if _claim_step(db, run, step, "call_task_shadow", {**base, "body": script}, "shadow") is None:
                     return
@@ -1074,7 +1144,10 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             _SENT_THIS_TICK.add(run_id)
             return
 
-        subject, body = _family_render(db, lead, step, now, extra_vars)
+        if bp_out is not None:
+            subject, body = bp_out
+        else:
+            subject, body = _family_render(db, lead, step, now, extra_vars)
         body = _with_footer(kind, body)
         if shadow:
             if _claim_step(db, run, step, "step_shadow",

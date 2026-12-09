@@ -45,13 +45,14 @@ def text(n, f, offer=OFFER):
 def test_blueprint_is_valid_and_27_slots():
     assert bp.validate() == []
     assert [s.number for s in bp.SLOTS] == list(range(1, 28))
-    assert [s.number for s in bp.SLOTS if s.executable] == list(range(1, 10))
-    assert bp.slot(10).status == "pending"
-    assert all(bp.slot(n).status == "placeholder" and not bp.slot(n).variants for n in range(11, 28))
+    # #16, #23, #26, #27 pending (2026-12-05); no calendar-only labels left
+    assert [s.number for s in bp.SLOTS if s.executable] == [n for n in range(1, 28) if n not in (16, 23, 26, 27)]
+    assert bp.slot(10).status == "approved"
+    assert not [s for s in bp.SLOTS if s.status == "placeholder"]
 
 
 def test_pending_and_placeholders_never_send():
-    for n in (10, 11, 27):
+    for n in (12, 20, 27):                                          # #10, #11 approved 2026-12-05
         assert all(t.blocked for t in bp.preview(n, facts(), OFFER)) or not bp.slot(n).variants
 
 
@@ -79,7 +80,7 @@ def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
     assert "December" not in call + vm + backup and "second coat" not in call + vm + backup
     assert backup.startswith("Hey Michael! Quick question - were you hoping")   # dash made plain for texts
     p9 = bp.preview(9, facts(), None)[0]
-    assert p9.variant.key == "no_offer" and p9.blocked == "wording not approved yet"
+    assert p9.variant.key == "no_offer" and p9.blocked == ""                      # owner approved 2026-12-05
 
 
 # ── choosing the wording ─────────────────────────────────────────────────
@@ -191,7 +192,7 @@ def test_deferred_calls_need_the_whole_grace():
     # Friday night -> Saturday 11:00; Saturday night -> Sunday 1:05 PM
     assert local(hours.call_slot(ct(2026, 12, 4, 20, 0), timedelta(minutes=30))) == "Sat 11:00"
     assert local(hours.call_slot(ct(2026, 12, 5, 17, 30), timedelta(minutes=30))) == "Sun 13:05"
-    # #7 with 2 h grace at 5:30 PM weekday -> next day 10:00
+    # a 2 h grace (no longer used by #7) at 5:30 PM weekday -> next day 10:00
     assert local(hours.call_slot(ct(2026, 12, 8, 17, 30), timedelta(hours=2))) == "Wed 10:00"
     # early morning -> same morning's deferred start
     assert local(hours.call_slot(ct(2026, 12, 8, 6, 0), timedelta(minutes=30))) == "Tue 10:00"
@@ -206,10 +207,10 @@ def test_schedule_from_the_anchor():
     assert local(d[3]) == "Fri 16:40"
     assert local(d[4]) == "Sat 16:40"
     assert local(d[5]) == "Sun 12:05"                     # 7:40 PM Sat is closed -> next routine opening
-    assert local(d[7]) == "Mon 16:40"                     # 2 h grace ends 6:40 PM, fits before 7 PM
-    late = ct(2026, 12, 3, 17, 30)                        # sent 5:30 PM -> Mon 5:30 PM + 2 h > 7 PM
-    assert local(bp.due_at(7, late)) == "Tue 10:00"
-    assert local(d[9]) == "Sun 16:40"                     # Day 10 is Sunday; 4:40 PM is inside 12:05-5 PM
+    assert local(d[7]) == "Mon 09:00"                     # Day 4 = Mon: the whole day from opening
+    late = ct(2026, 12, 3, 17, 30)                        # time of day no longer matters for #7
+    assert local(bp.due_at(7, late)) == "Mon 09:00"
+    assert local(d[9]) == "Sun 12:05"                     # Day 10 is Sunday: 10 AM target -> 12:05 PM opening
 
 
 def test_5_follows_the_actual_4_and_requote_does_not_matter():
@@ -249,13 +250,81 @@ def test_call_outcomes():
     assert call(0, call_allowed=False, sms_allowed=False).action == "suppress"
 
 
-def test_7_grace_is_two_hours():
-    s7 = bp.slot(7)
-    assert s7.reminder == timedelta(hours=1) and s7.grace == timedelta(hours=2)
-    base = dict(due=DUE, reminder=s7.reminder, grace=s7.grace, attempts=[], call_allowed=True, sms_allowed=True)
-    assert tr.call_decision(now=DUE + timedelta(minutes=60), **base).action == "remind"
-    assert tr.call_decision(now=DUE + timedelta(minutes=119), reminded=True, **base).action == "wait"
-    assert tr.call_decision(now=DUE + timedelta(minutes=120), **base).action == "send_backup"
+def test_7_and_12_are_full_day_calls_no_two_hour_grace():
+    for n in (7, 12):
+        s = bp.slot(n)
+        assert s.call_day and s.reminder is None and s.grace is None
+    s2 = bp.slot(2)                                                    # #2 keeps 15 / 30 min
+    assert not s2.call_day and s2.reminder == timedelta(minutes=15) and s2.grace == timedelta(minutes=30)
+    # Mon 3:30 PM estimate -> #7 Fri 9:00 (not Fri 3:30 PM), #12 Wed Jan 6 9:00
+    a = ct(2026, 12, 7, 15, 30)
+    assert local(bp.due_at(7, a)) == "Fri 09:00" and local(bp.due_at(12, a)) == "Wed 09:00"
+    assert local(bp.due_at(12, ct(2026, 12, 10, 18, 30))) == "Sat 10:00"            # Day 30 = Sat Jan 9
+    assert local(bp.due_at(12, ct(2027, 2, 12, 10, 0))) == "Sun 12:05"              # Sun Mar 14, DST day
+
+
+def _times(y, mo, d):
+    return hours.day_call_times(datetime(y, mo, d, 12, tzinfo=ZoneInfo("America/Chicago")))
+
+
+def test_day_call_times_by_day():
+    fmt = lambda t: {k: local(v) for k, v in t.items()}  # noqa: E731
+    assert fmt(_times(2026, 12, 11)) == {"open": "Fri 09:00", "reminder": "Fri 16:00", "cutoff": "Fri 18:45", "report": "Fri 19:00"}
+    assert fmt(_times(2026, 12, 12)) == {"open": "Sat 10:00", "reminder": "Sat 15:00", "cutoff": "Sat 16:45", "report": "Sat 17:00"}
+    assert fmt(_times(2026, 12, 13)) == {"open": "Sun 12:05", "reminder": "Sun 15:00", "cutoff": "Sun 16:45", "report": "Sun 17:00"}
+    assert _times(2027, 3, 14)["open"].hour == 17                    # 12:05 CDT after the clock change
+
+
+def test_full_day_call_outcomes():
+    t = _times(2026, 12, 11)
+    at = lambda h, m=0: ct(2026, 12, 11, h, m)  # noqa: E731
+    base = dict(times=t, call_allowed=True, sms_allowed=True)
+    D = tr.day_call_decision
+    assert D(now=at(8, 59), attempts=[], **base).reason == "before_open"
+    assert D(now=at(13), attempts=[], **base).action == "wait"                     # no 2-hour timer
+    assert D(now=at(16), attempts=[], **base).action == "remind"
+    assert D(now=at(16, 30), attempts=[], reminded=True, **base).action == "wait"
+    miss = D(now=at(18, 45), attempts=[], **base)
+    assert miss.action == "send_backup" and miss.va_missed
+    assert D(now=at(10), attempts=[{"outcome": "answered"}], **base).action == "done"
+    assert D(now=at(10), attempts=[{"outcome": "voicemail"}], **base).action == "done"
+    nv = D(now=at(10), attempts=[{"outcome": "no_answer_no_voicemail"}], **base)
+    assert nv.action == "send_backup" and nv.reason == "no_voicemail" and not nv.va_missed   # right away
+    assert D(now=at(18, 50), attempts=[{"outcome": "in_progress"}], **base).action == "wait"  # past cutoff
+    assert D(now=at(18, 50), attempts=[{"outcome": "unknown"}], **base).action == "reconcile"
+    assert D(now=at(18, 50), attempts=[], backup_sent=True, **base).action == "done"
+    txt = D(now=at(9), attempts=[], times=t, call_allowed=False, sms_allowed=True)
+    assert txt.action == "send_backup" and not txt.va_missed                       # text-only customer
+    assert D(now=at(9), attempts=[], times=t, call_allowed=False, sms_allowed=False).action == "suppress"
+
+
+def test_12_scripts_with_offer_and_closing_question():
+    ny = {"clauses": promotions.NEW_YEAR_2027_EXAMPLE["clauses"]}
+    call, vm, bk = [t.rendered.text for t in bp.preview(12, bp.LeadFacts(name="Michael", agent="Lilly"), ny)]
+    assert call == ("Hey Michael! It's Lilly with Sterling Fence Staining. How have you been?\n\n"
+                    "It's been about a month since we put together your fence staining estimate, and I wanted to see "
+                    "if that's still something you're looking to get taken care of.\n\n"
+                    "We're currently running our New Year's fence restoration special, where we're including a second "
+                    "coat of stain at no additional cost for homeowners who book by January 31.\n\n"
+                    "I wanted to make sure you had the opportunity to take advantage of that. Would you be interested "
+                    "in getting something scheduled while we have this available?")
+    assert vm == ("Hey Michael! It's Lilly with Sterling Fence Staining. I wanted to personally reach out and let you "
+                  "know about our New Year's fence restoration special. We're including a second coat of stain at no "
+                  "additional cost for homeowners who book by January 31. We'd love the opportunity to earn your "
+                  "business. Hope you're having a great day!")
+    assert bk == ("Hey Michael! We're currently running our New Year's fence restoration special, which includes a "
+                  "second coat of stain at no additional cost when you book by January 31. I wanted to make sure you "
+                  "had the opportunity to take advantage of it. Would you be interested in getting something "
+                  "scheduled while we have this available?")
+
+
+def test_12_no_offer_versions_wait_for_approval_and_christmas_has_no_12_wording():
+    for off in (None, {"clauses": promotions.CHRISTMAS_2026["clauses"]}):
+        ts = bp.preview(12, bp.LeadFacts(name="Michael", agent="Lilly"), off)
+        assert [t.variant.key for t in ts] == ["call", "vm_no_offer", "backup_no_offer"]
+        assert all(t.blocked == "wording not approved yet" for t in ts)
+    assert "December" not in " ".join(t.rendered.text for t in ts)
+    assert promotions.NEW_YEAR_2027_EXAMPLE["conditions"].count("PLANNED")
 
 
 def test_va_timeliness():
@@ -411,3 +480,152 @@ def test_owner_portrait_is_the_approved_file_on_the_public_site(monkeypatch):
     assert owner_letter.portrait_url() == "https://estimate.sterlingfencetx.com/team/sterling_owner_email_portrait.jpg"
     monkeypatch.setattr(config, "get_settings", lambda: SimpleNamespace(frontend_url="http://localhost:5173"))
     assert owner_letter.portrait_url() == ""          # never an insecure image link
+
+
+def test_9_is_10am_on_day_10_whatever_time_the_estimate_went_out():
+    assert local(bp.due_at(9, ct(2026, 12, 7, 10, 0))) == "Thu 10:00"       # Mon 10 AM -> Thu Dec 17
+    assert local(bp.due_at(9, ct(2026, 12, 8, 23, 30))) == "Fri 10:00"      # late Tue night -> Fri Dec 18
+    assert local(bp.due_at(9, ct(2026, 12, 10, 18, 30))) == "Sun 12:05"     # Day 10 is a Sunday
+    d = bp.due_at(9, ct(2027, 3, 4, 16, 0))                                   # Day 10 = Sun Mar 14 (DST starts)
+    assert local(d) == "Sun 12:05" and d.hour == 17                          # 12:05 CDT = 17:05 UTC
+    assert bp.slot(8).at_local is None and local(bp.due_at(8, ct(2026, 12, 7, 10, 0))) == "Sat 10:00"
+
+
+def test_9_wording_offer_and_no_offer():
+    cl = promotions.CHRISTMAS_2026["clauses"]
+    offer, no_offer = bp.slot(9).variants
+    assert fc.render(offer.body, {"first_name": "Michael"}, cl).text == (
+        "Hey Michael! We'd love to have you take advantage of our Christmas fence restoration special this year. "
+        "We're including a second coat of stain at no additional cost for homeowners who book by December 25. "
+        "Would you be interested?")
+    assert no_offer.approved
+    assert fc.render(no_offer.body, {}).text == (
+        "Hey there! Would you be interested in seeing our upcoming available dates for your fence project?")
+    assert fc.render(offer.body, {"first_name": "Michael"}, {}).blocked == "missing_offer_clause"
+    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), None)] == ["no_offer"]
+    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), {"clauses": {}})] == ["no_offer"]
+    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), {"clauses": cl})] == ["offer"]
+
+
+# ── #10: This Old House article (owner decision 2026-12-05) ──────────────
+
+TOH = "https://www.thisoldhouse.com/decking/exterior-wood-staining-made-simple"
+
+
+def test_10_exact_text_and_url():
+    a = bp.ASSETS["article_protect_investment"]
+    assert a["url"] == TOH and a["publication"] == "This Old House"
+    s = bp.slot(10)
+    assert s.status == "approved" and [v.key for v in s.variants] == ["article"]
+    r = fc.render(s.variants[0].body, {"first_name": "Michael", "verified_article_url": TOH})
+    assert r.text == ("Hey Michael! I came across this article from This Old House explaining how staining exterior "
+                      "wood can help homeowners avoid more expensive repairs and replacements down the road. Thought "
+                      "it was worth sharing, especially with the weather we get here in Houston!\n\n" + TOH)
+    assert fc.render(s.variants[0].body, {"verified_article_url": TOH}).text.startswith("Hey there! I came across")
+    assert fc.render(s.variants[0].body, {"first_name": "Michael"}).blocked == "missing_verified_article_url"
+    assert fc.render(s.variants[0].body, {"first_name": "M", "verified_article_url": "http://x"}).blocked \
+        == "unverified_verified_article_url"
+
+
+def test_10_is_10am_on_day_14_and_11_never_runs():
+    assert local(bp.due_at(10, ct(2026, 12, 7, 10, 0))) == "Mon 10:00"       # Mon Dec 7 -> Mon Dec 21
+    assert local(bp.due_at(10, ct(2026, 12, 6, 18, 0))) == "Sun 12:05"       # Day 14 is a Sunday
+    assert local(bp.due_at(9, ct(2026, 12, 7, 10, 0))) == "Thu 10:00"        # #9 unchanged
+    assert not bp.slot(16).executable and bp.slot(16).status == "pending"
+
+
+def _fake(status=200, body="<title>Exterior Wood Staining Made Simple - This Old House</title>", final=TOH):
+    import httpx
+
+    def handler(req):
+        if str(req.url) != final:
+            return httpx.Response(301, headers={"location": final})
+        return httpx.Response(status, text=body)
+    return httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+def test_10_article_check_outcomes():
+    from services import article_check as ac
+    title = "Exterior Wood Staining Made Simple"
+    assert ac.check(TOH, title, client=_fake()).status == "ok"
+    assert ac.check(TOH, title, client=_fake(404)).status == "broken"
+    assert ac.check(TOH, title, client=_fake(final="https://www.thisoldhouse.com/")).status == "broken"
+    assert ac.check(TOH, title, client=_fake(body="<title>Ten Best Grills</title>")).status == "changed"
+    assert ac.check(TOH, title, client=_fake(403)).status == "uncertain"       # blocked robot is not "gone"
+    assert ac.check(TOH, title, client=_fake(503)).status == "uncertain"
+    assert ac.check("http://x.com", title).status == "broken"
+
+
+# ── #11: owner email, video later (owner 2026-12-05) ─────────────────────
+
+def test_11_simple_email_exact_and_day_21_at_10am():
+    s = bp.slot(11)
+    assert s.kind == "email" and [v.key for v in s.variants] == ["personal_email", "video_email"]
+    t = bp.preview(11, bp.LeadFacts(name="Michael Jones"), {"clauses": promotions.CHRISTMAS_2026["clauses"]})[0]
+    assert t.variant.subject == "Anything we can do to help?" and t.blocked == ""
+    assert t.rendered.text == (
+        "Hey Michael,\n\nI wanted to personally reach out and see if there's anything we can do to help you move "
+        "forward with your fence project.\n\nWe'd love the opportunity to earn your business, and if there's "
+        "anything holding you back, I'd be happy to help.\n\nAlan\nOwner | Sterling Fence Staining")
+    assert "Christmas" not in t.rendered.text                                  # never an offer
+    assert bp.preview(11, bp.LeadFacts(), None)[0].rendered.text.startswith("Hey there,")
+    assert local(bp.due_at(11, ct(2026, 12, 7, 15, 30))) == "Mon 10:00"       # Dec 7 -> Mon Dec 28
+    assert local(bp.due_at(11, ct(2026, 12, 13, 18, 0))) == "Sun 12:05"       # Day 21 is a Sunday
+
+
+def test_11_no_email_is_skipped_never_texted_and_video_stays_off():
+    t = bp.preview(11, bp.LeadFacts(name="Ana", email_usable=False), None)
+    assert len(t) == 1 and t[0].send_kind == "email" and "skipped" in t[0].blocked
+    assert bp.ASSETS["owner_video"]["version"] == "sterling-owner-message-v3"
+    assert bp.variant(11, "video_email").approved is False                    # waits on Alan
+    assert [x.variant.key for x in bp.preview(11, bp.LeadFacts(name="Ana"), None)] == ["personal_email"]
+
+
+def test_11_letter_has_footer_and_no_portrait():
+    body = bp.preview(11, bp.LeadFacts(name="Ana"), None)[0].rendered.text
+    letter = owner_letter.build(body, "Anything we can do to help?", portrait_url="",
+                                postal_address="123 Example St, Houston, TX", with_portrait=False)
+    assert not letter.blocked and "<img" not in letter.html
+    assert "123 Example St" in letter.text and "UNSUBSCRIBE" in letter.text
+    assert owner_letter.build(body, "x", portrait_url="", postal_address="", with_portrait=False).blocked \
+        == "business_postal_address not set"
+    assert owner_letter.build(body, "x", portrait_url="", postal_address="1 St").blocked == "owner_portrait_url not set"
+
+
+# ── #13: funny line + real same-job transformation (owner 2026-12-05) ─────
+
+def test_13_exact_words_day_40_and_waits_without_the_picture():
+    ready = bp.LeadFacts(name="Michael", assets_ready={"transformation_day40": True})
+    t = bp.preview(13, ready, {"clauses": promotions.CHRISTMAS_2026["clauses"]})[0]
+    assert t.send_kind == "mms" and t.blocked == ""
+    assert t.rendered.text == ("Hey Michael! Your fence called and asked when it's getting its makeover. \U0001F602 "
+                               "Thought you'd get a kick out of this transformation.")
+    assert "?" not in t.rendered.text.split("makeover.")[1] and "Christmas" not in t.rendered.text
+    assert bp.preview(13, bp.LeadFacts(assets_ready={"transformation_day40": True}), None)[0] \
+        .rendered.text.startswith("Hey there! Your fence called")
+    missing = bp.preview(13, bp.LeadFacts(name="Michael"), None)[0]
+    assert missing.variant.key == "text_only" and missing.blocked == "wording not approved yet"
+    assert bp.ASSETS["transformation_day40"]["file"] == "not picked yet"
+    assert local(bp.due_at(13, ct(2026, 12, 7, 15, 30))) == "Sat 10:00"      # Day 40 = Sat Jan 16
+    assert local(bp.due_at(13, ct(2027, 2, 2, 9, 0))) == "Sun 12:05"         # Sun Mar 14, clock change
+
+
+def test_endpoint_overview_and_engine_match(db):
+    """The compact overview lists all 27; the engine check says whether the
+    engine's saved Sequence B is this blueprint (one source)."""
+    from api import followups
+    from services.sequence_seed import seed_sterling_sequences
+    out = followups.sequence_b_blueprint(user={"sub": "alan", "role": "admin"})
+    assert out["version"] == bp.BLUEPRINT_VERSION and out["fingerprint"] == bp.fingerprint()
+    ov = out["overview"]
+    assert [o["number"] for o in ov] == list(range(1, 28))
+    by = {o["number"]: o for o in ov}
+    assert by[7]["channel"] == "Call (Lilly)" and by[7]["day"] == "Day 4, whole day"
+    assert by[9]["day"] == "Day 10, 10 AM" and by[10]["channel"] == "Text"
+    assert by[17]["channel"] == "Call (Alan)" and by[26]["channel"] == "Call (Lilly)"
+    assert out["engine"]["saved"] is False
+    assert any("V3" in b for b in out["blockers"] if b.startswith("#11"))
+    assert not any("target Dec 12" in b for b in out["blockers"])
+    seed_sterling_sequences(db)
+    eng = followups.sequence_b_blueprint(user={"sub": "alan", "role": "admin"})["engine"]
+    assert eng["saved"] and eng["matches"] and eng["steps"] == 27 and eng["enabled"] == 0

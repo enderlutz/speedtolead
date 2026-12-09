@@ -53,6 +53,30 @@ CHRISTMAS_2026 = {
 }
 
 
+# January example from the approved #12 script (2026-12-05). PLANNED ONLY:
+# never saved or approved here, never live; the owner approves the real
+# terms and every sentence in the Promotion Manager first. Used only by the
+# preview screen to show #12's offer wording.
+NEW_YEAR_2027_EXAMPLE = {
+    "promo_id": "new-year-2027",
+    "name": "New Year's fence restoration special",
+    "benefit": "Second coat of stain at no additional cost",
+    "conditions": "Book by January 31, 2027. PLANNED: terms, dates and wording not approved.",
+    "scope": "Fence staining packages (verify product suitability for a second coat)",
+    "eligible": [],
+    "starts_at": _houston_midnight(2026, 12, 26),
+    "ends_at": _houston_midnight(2027, 2, 1),
+    "clauses": {
+        "s12_call": "We're currently running our New Year's fence restoration special, where we're including a "
+                    "second coat of stain at no additional cost for homeowners who book by January 31.",
+        "s12_vm": "our New Year's fence restoration special. We're including a second coat of stain at no "
+                  "additional cost for homeowners who book by January 31.",
+        "s12_backup": "We're currently running our New Year's fence restoration special, which includes a second "
+                      "coat of stain at no additional cost when you book by January 31.",
+    },
+}
+
+
 def _parse(s: str) -> Optional[datetime]:
     if not s:
         return None
@@ -97,7 +121,10 @@ def active(db, now: Optional[datetime] = None, project_type: str = "") -> Option
     from database import SalesPromotion
     now = now or datetime.now(timezone.utc)
     rows = db.query(SalesPromotion).filter(SalesPromotion.status.in_(LIVE_STATUSES)).all()
-    live = [r for r in rows if is_live(r, now, project_type)]
+    # #14's inventory upgrade is its own promotion, never the seasonal offer
+    # that #7/#9/#12 speak (no stacking unless the owner approves it).
+    live = [r for r in rows if is_live(r, now, project_type)
+            and not (r.promo_id or "").startswith("inventory-upgrade")]
     if not live:
         return None
     # Only the newest version of each promotion speaks.

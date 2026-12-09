@@ -35,6 +35,13 @@ SUNDAY_ROUTINE_START = time(12, 5)
 
 DEFERRED_CALL_DELAY = timedelta(hours=1)  # opening + 1 h for a call moved to the next day
 
+# Full-day call follow-ups (#7, #12; owner 2026-12-05): the task opens at the
+# day's opening, one team reminder in the afternoon, the backup text 15 min
+# before closing, the daily report at closing. PROPOSED times, to confirm
+# before anything is switched on. #2 keeps its own 15 / 30 min rule.
+DAY_CALL_BACKUP_BEFORE_CLOSE = timedelta(minutes=15)
+DAY_CALL_REMINDER = {"weekday": time(16, 0), "saturday": time(15, 0), "sunday": time(15, 0)}
+
 
 def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
@@ -111,3 +118,18 @@ def describe(when: Optional[datetime]) -> str:
         return ""
     w = _aware(when).astimezone(CENTRAL)
     return w.strftime("%a %b %-d, %-I:%M %p")
+
+
+def day_call_times(day, routine: bool = True) -> dict:
+    """{open, reminder, cutoff, report} (UTC) for a full-day call task on
+    that Central calendar day (a date or datetime)."""
+    if not isinstance(day, datetime):
+        day = datetime.combine(day, time(12, 0), tzinfo=CENTRAL)
+    local = _aware(day).astimezone(CENTRAL)
+    start, end = window(local, routine)
+    wd = local.weekday()
+    rem_t = DAY_CALL_REMINDER["weekday" if wd < 5 else ("saturday" if wd == 5 else "sunday")]
+    reminder = datetime.combine(local.date(), rem_t, tzinfo=CENTRAL)
+    utc = lambda d: d.astimezone(timezone.utc)  # noqa: E731
+    return {"open": utc(start), "reminder": utc(reminder),
+            "cutoff": utc(end - DAY_CALL_BACKUP_BEFORE_CLOSE), "report": utc(end)}
