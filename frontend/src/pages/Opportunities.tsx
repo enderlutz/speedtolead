@@ -19,7 +19,7 @@ const TABS: HubTab<Tab>[] = [
 ];
 const NOTE: Record<Tab, string> = {
   board: "The dashboard's own five stages · Won = $250 or full payment received · tap a card to open the lead",
-  track: "Everyone with an estimate who hasn't paid, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
+  track: "Only customers enrolled in Sequence B, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
 };
 

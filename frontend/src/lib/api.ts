@@ -7258,8 +7258,8 @@ export interface SalesBoardCard {
   owner: string;
   note: string;
 }
-// Sales board > Follow-up track: where each estimate-sent customer is in
-// Sequence B (1..27) by the calendar. Read-only.
+// Sales board > Follow-up track: the customers enrolled in Sequence B, on
+// the follow-up (1..27) their enrollment says. Read-only.
 export interface FollowupTrackCard {
   id: string; name: string; address: string; day: number; estimate_sent_at: string; signature_value: number;
   on_since: string; call_today: boolean; call_overdue: boolean; called: boolean; last_call_at: string;
@@ -7271,7 +7271,7 @@ export interface FollowupTrackColumn {
 }
 export interface FollowupTrack {
   columns: FollowupTrackColumn[]; total: number; calls_today: { lilly: number; alan: number };
-  hot: { from: number; to: number; count: number }; finished: number; engine_on: boolean; note: string; generated_at: string;
+  hot: { from: number; to: number; count: number }; note: string; generated_at: string;
 }
 export interface SalesBoardColumn { key: SalesStage; label: string; count: number; money: number; leads: SalesBoardCard[] }
 

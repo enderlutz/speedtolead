@@ -1,8 +1,8 @@
 // Sales board > Follow-up track (Alan, 2026-12-09): "1 through 27 at the top,
 // and it shows which customers are in which follow-up", so a VA sees the calls
 // she owes today, plus everyone on follow-ups 6 to 12, where people usually
-// close. Sequence B is not switched on, so customers are placed by the
-// calendar from the day their estimate went out. Reads
+// close. Only customers really enrolled in Sequence B are on it (Alan, same
+// day); nobody is placed by the calendar. Reads
 // GET /api/sales-board/followup-track; nothing here sends or changes anything.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -87,7 +87,7 @@ export default function FollowUpTrack() {
 
       {/* 1 through 27 across the top. */}
       <div className="rounded-2xl border bg-card p-2">
-        <p className="px-1 pb-2 text-[14px] text-muted-foreground">{data.total} customers with an estimate, not paid yet. Tap a number to see who is on it.</p>
+        <p className="px-1 pb-2 text-[14px] text-muted-foreground">{data.total} {data.total === 1 ? "customer" : "customers"} enrolled in Sequence B. Tap a number to see who is on it.</p>
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Follow-ups 1 to 27">
           {data.columns.map((c) => {
             const Icon = (KIND[c.kind] || KIND.sms).icon;
