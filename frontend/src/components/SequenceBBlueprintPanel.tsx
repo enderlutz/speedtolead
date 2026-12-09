@@ -7,7 +7,7 @@
 // with the real picture / video / link / email look (Alan 2026-12-09).
 // Read only: GET /api/followups/sequence-b-blueprint. Nothing sends.
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowRight, ChevronDown, ChevronUp, ExternalLink, Eye, Image as ImageIcon, ImageOff, Loader2, Mail, MessageSquare, Phone, Users, Voicemail } from "lucide-react";
+import { AlertTriangle, ArrowDown, ChevronDown, ChevronUp, ExternalLink, Eye, Image as ImageIcon, ImageOff, Loader2, Mail, MessageSquare, Phone, Users, Voicemail } from "lucide-react";
 import { Panel } from "@/components/Panel";
 import { ACCENT } from "@/lib/accents";
 import { salesApi, type BlueprintMedia, type BlueprintOverviewRow, type BlueprintSlot, type BlueprintVersion, type SequenceBBlueprint } from "@/lib/api";
@@ -298,28 +298,40 @@ function VersionCard({ v, who, step, forWho }: { v: BlueprintVersion; who: strin
 function CallFlow({ versions, who }: { versions: BlueprintVersion[]; who: string }) {
   const order = ["call_script", "voicemail", "backup_sms"];
   const groups: { name: string; items: BlueprintVersion[] }[] = [];
+  // Which kind of customer each set is for. Worked out here too, so the split never depends on the server's copy.
+  const offerSplit = versions.some((v) => v.uses_offer) && versions.some((v) => !v.uses_offer);
+  const groupOf = (v: BlueprintVersion) =>
+    v.group
+    || (v.key.startsWith("no_walkthrough") ? "No walkthrough (missed the call, voicemail or busy)"
+      : v.key.startsWith("walkthrough") ? "Had the full walkthrough"
+      : offerSplit ? (v.uses_offer ? "An offer is running" : "No offer running") : "");
   for (const v of versions) {
-    const g = groups.find((x) => x.name === (v.group || ""));
-    if (g) g.items.push(v); else groups.push({ name: v.group || "", items: [v] });
+    const name = groupOf(v);
+    const g = groups.find((x) => x.name === name);
+    if (g) g.items.push(v); else groups.push({ name, items: [v] });
   }
   return (
-    <div className="space-y-4">
+    <div className={cn("grid items-start gap-4", groups.length > 1 && "lg:grid-cols-2")}>
       {groups.map((g) => {
         const items = [...g.items].sort((a, b) => order.indexOf(a.channel) - order.indexOf(b.channel));
         return (
           <section key={g.name || "all"} className="rounded-2xl border-2 border-dashed p-3">
             {g.name ? (
-              <p className="mb-3 flex items-center gap-2 text-[17px] font-extrabold"><Users className="h-5 w-5 shrink-0" /><span><span className="font-normal text-muted-foreground">For a customer who: </span>{g.name}</span></p>
+              <p className="mb-3 flex items-start gap-2 text-[17px] font-extrabold leading-snug">
+                <span className="shrink-0 rounded-lg bg-ink px-2.5 py-0.5 text-[15px] tracking-wide text-white">IF</span>
+                <span>{g.name}</span>
+              </p>
             ) : null}
-            <div className="flex flex-col items-stretch gap-2 lg:flex-row">
+            <div className="flex flex-col items-stretch gap-2">
               {items.map((v, i) => (
                 <div key={v.key} className="contents">
                   {i > 0 ? (
-                    <span className="flex shrink-0 items-center justify-center text-muted-foreground" aria-hidden>
-                      <ArrowDown className="h-6 w-6 lg:hidden" /><ArrowRight className="hidden h-6 w-6 lg:block" />
+                    <span className="flex flex-col items-center justify-center text-muted-foreground">
+                      <ArrowDown className="h-7 w-7" aria-hidden />
+                      <span className="text-[13px] font-semibold">{v.channel === "voicemail" ? "no answer" : v.channel === "backup_sms" ? "call never happened" : "then"}</span>
                     </span>
                   ) : null}
-                  <div className="flex min-w-0 flex-1"><VersionCard v={v} who={who} step={i + 1} /></div>
+                  <VersionCard v={v} who={who} step={i + 1} />
                 </div>
               ))}
             </div>
