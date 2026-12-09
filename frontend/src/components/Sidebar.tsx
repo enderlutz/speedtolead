@@ -3,7 +3,7 @@ import HoustonClock from "@/components/HoustonClock";
 import LangSwitch from "@/components/LangSwitch";
 import ThemeSwitch from "@/components/ThemeSwitch";
 import InstallApp from "@/components/InstallApp";
-import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, Layers } from "lucide-react";
+import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, Layers, ListOrdered } from "lucide-react";
 // Icons removed from this import when their nav items were hidden 2026-06-07:
 //   UsersRound (A&T Leads), ClipboardCheck (Sent Log), Brain (AI Fence Est.),
 //   Sparkles (Agents). When restoring any of those nav rows, re-add the
@@ -141,6 +141,8 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   // Design Lab (2026-10-23): the customer screens mockup, the ideas folder, the change log and the proposal notes, in one tab.
   // The Follow-Up Engine (2026-10-24, every GHL follow-up mapped + the engine that will take them over) folded in as its Follow-ups section on 2026-10-27; /follow-ups redirects there.
   { to: "/design-lab", icon: FlaskConical, label: "Design Lab", restrictToAny: ["fragned", "alanbonner", "olga"], divisions: ["fence"] },
+  // A&B sequence (Alan, 2026-12-09): Sterling Sequence A and B on a page of their own, out of Design Lab.
+  { to: "/ab-sequence", icon: ListOrdered, label: "A&B sequence", restrictToAny: ["fragned", "alanbonner", "olga"], divisions: ["fence"] },
   // Every follow-up touch of the year drawn out as the customer meets it
   // (2026-10-12): the playbook in docs/follow-up-playbook.md as pictures.
   // { to: "/ai-fence", icon: Brain, label: "AI Fence Est.", restrictTo: "fragned" }, // hidden 2026-06-07

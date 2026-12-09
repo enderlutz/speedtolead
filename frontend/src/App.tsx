@@ -74,6 +74,7 @@ const FencePhotos = lazy(() => import("@/pages/FencePhotos"));
 const Agents = lazy(() => import("@/pages/Agents"));
 const Internal = lazy(() => import("@/pages/Internal"));
 const DesignLab = lazy(() => import("@/pages/DesignLab"));
+const AbSequence = lazy(() => import("@/pages/AbSequence"));
 // The Follow-Up Engine is Design Lab's Follow-ups section now (Alan, 2026-10-27);
 // an old link keeps the view it pointed at.
 function FollowUpsRedirect() {
@@ -350,6 +351,7 @@ function AppLayout() {
               <Route path="/revenue" element={<RevenueOnly><Money forced="revenue" /></RevenueOnly>} />
               <Route path="/pricing" element={<RequireView view="pricing"><Pricing /></RequireView>} />
               <Route path="/design-lab" element={<StaffOnly><DesignLab /></StaffOnly>} />
+              <Route path="/ab-sequence" element={<StaffOnly><AbSequence /></StaffOnly>} />
               <Route path="/follow-ups" element={<FollowUpsRedirect />} />
               <Route path="/new-proposal" element={<Navigate to="/design-lab?tab=notes" replace />} />
               <Route path="/new-proposal/mockup" element={<StaffOnly><div className="keep-light"><ProposalMockup /></div></StaffOnly>} />

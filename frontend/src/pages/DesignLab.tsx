@@ -7,8 +7,9 @@
 //   Screens     Proposal (the tap-through mockup) · Quote generator
 //   Follow-ups  Overview · Sterling · A&T's · Helpers · Both boards ·
 //               The plan (Cardone's year of touches) · Engine
-//   A&B sequence  Sterling A / B · Sequence B (new): the two Sterling
-//               sequences in a section of their own (Alan, 2026-12-09)
+//   (The two Sterling sequences, Sterling A / B and Sequence B (new), have
+//   their own page in the left menu, /ab-sequence: Alan, 2026-12-09. Their
+//   old addresses here redirect to it.)
 //   Ideas       the save-for-later folder (docs/ideas), readable here
 //   Changes     what went live on customer screens, newest first
 //   Notes       the proposal project notes
@@ -18,10 +19,10 @@
 // to stay the same size"), so nothing jumps when you move around. Nothing on
 // this page sends anything.
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { FlaskConical, History, Lightbulb, ListOrdered, Maximize2, NotebookPen, Repeat, ShieldAlert, Smartphone } from "lucide-react";
+import { FlaskConical, History, Lightbulb, Maximize2, NotebookPen, Repeat, ShieldAlert, Smartphone } from "lucide-react";
 import ProposalMockup from "@/pages/ProposalMockup";
 import QuoteMockup from "@/pages/QuoteMockup";
 import { QuotePage, type QuoteReviews } from "@/components/proposal/QuotePage";
@@ -36,11 +37,10 @@ import { ACCENT } from "@/lib/accents";
 import { cn } from "@/lib/utils";
 import ColorsLink from "@/pages/ColorsLink";
 
-type Tab = "screens" | "followups" | "sequences" | "ideas" | "changes" | "notes";
+type Tab = "screens" | "followups" | "ideas" | "changes" | "notes";
 const TABS: { key: Tab; label: string; icon: React.ElementType; hint: string }[] = [
   { key: "screens", label: "Screens", icon: Smartphone, hint: "Every customer screen, tap through it" },
   { key: "followups", label: "Follow-ups", icon: Repeat, hint: "Every follow-up: what runs today, and the plan" },
-  { key: "sequences", label: "A&B sequence", icon: ListOrdered, hint: "Sterling Sequence A (info needed) and Sequence B (estimate sent)" },
   { key: "ideas", label: "Ideas", icon: Lightbulb, hint: "Saved for later" },
   { key: "changes", label: "Changes", icon: History, hint: "What went live, newest first" },
   { key: "notes", label: "Notes", icon: NotebookPen, hint: "The proposal project notes" },
@@ -73,7 +73,6 @@ const STATUS = notes.match(/^Status:\s*(.+)$/m)?.[1]?.trim() || "Planning";
 const SUBS: Record<Tab, { key: string; label: string; hint?: string }[]> = {
   screens: SCREEN_VIEWS,
   followups: FOLLOWUP_ROW_VIEWS,
-  sequences: SEQUENCE_VIEWS,
   ideas: IDEAS.map((i) => ({ key: i.key, label: i.title })),
   changes: [],
   notes: [],
@@ -115,9 +114,10 @@ export default function DesignLab() {
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
   // Old addresses still open: ?tab=quote was the quote mock before it moved under Screens.
-  // ?tab=followups&view=ab / b2 were the two sequences before they got their own section.
-  const movedToSequences = rawTab === "followups" && SEQUENCE_VIEWS.some((v) => v.key === params.get("view"));
-  const tab: Tab = rawTab === "quote" ? "screens" : movedToSequences ? "sequences" : TABS.some((t) => t.key === rawTab) ? (rawTab as Tab) : "screens";
+  // The two sequences moved to their own page (/ab-sequence); old addresses follow.
+  const seqView = SEQUENCE_VIEWS.find((v) => v.key === params.get("view"))?.key;
+  const movedToSequences = rawTab === "sequences" || (rawTab === "followups" && !!seqView);
+  const tab: Tab = rawTab === "quote" ? "screens" : TABS.some((t) => t.key === rawTab) ? (rawTab as Tab) : "screens";
   const subs = SUBS[tab] || [];
   const rawView = rawTab === "quote" ? "quote" : params.get("view");
   const view = subs.some((s) => s.key === rawView) ? rawView! : subs[0]?.key || "";
@@ -136,6 +136,7 @@ export default function DesignLab() {
     ? (view === "quote" ? "/quote-mockup" : view === "colors" ? "/colors" : "/new-proposal/mockup") : "";
   const count = (k: Tab) => (k === "changes" ? DESIGN_CHANGES.length : k === "ideas" ? IDEAS.length : 0);
 
+  if (movedToSequences) return <Navigate to={`/ab-sequence${seqView ? `?view=${seqView}` : ""}`} replace />;
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 md:p-6">
       <HubHeader icon={FlaskConical} title="Design Lab"
@@ -164,7 +165,7 @@ export default function DesignLab() {
         </div>
       ) : null}
 
-      {tab === "followups" || tab === "sequences" ? <FollowUpEngine embedded view={view as FollowUpView} /> : null}
+      {tab === "followups" ? <FollowUpEngine embedded view={view as FollowUpView} /> : null}
 
       {tab === "ideas" ? (
         <Panel icon={Lightbulb} title={ideaDoc ? ideaDoc.title : "Ideas, saved for later"} sub='Say "save that for later" in chat and it lands in the matching file' accent={ACCENT.gold} bodyClassName="p-4 md:p-5">
