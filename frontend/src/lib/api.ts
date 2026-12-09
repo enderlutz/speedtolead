@@ -7303,7 +7303,7 @@ export type BlueprintSlot = {
 };
 export type BlueprintMedia = { type: "image" | "video" | "link" | "missing"; url?: string; poster?: string; page?: string; label?: string; source?: string; note?: string };
 export type BlueprintVersion = {
-  key: string; channel: string; when: string; subject: string; text: string; approved: boolean; uses_offer: boolean;
+  key: string; channel: string; when: string; subject: string; text: string; approved: boolean; uses_offer: boolean; group?: string;
   filled: string[]; offer_bits: string[]; media: BlueprintMedia[]; segments: number; unrendered: string;
 };
 export type BlueprintOverviewRow = { number: number; day: string; purpose: string; channel: string; kind: string; status: BlueprintSlot["status"] };

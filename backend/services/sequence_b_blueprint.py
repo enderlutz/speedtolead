@@ -1020,6 +1020,18 @@ def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]
                   verified_article_url=(ASSETS.get("article_protect_investment") or {}).get("url", ""))
     clauses = offer_clauses or {}
     out = []
+    offer_split = s.kind == "call_task" and any("[offer:" in x.body for x in s.variants)
+
+    def group(v: Variant) -> str:
+        """Call steps: which kind of customer this call / voicemail / text set is for."""
+        if v.key.startswith("no_walkthrough"):
+            return "No walkthrough (missed the call, voicemail or busy)"
+        if v.key.startswith("walkthrough"):
+            return "Had the full walkthrough"
+        if offer_split:
+            return "An offer is running" if "[offer:" in v.body else "No offer running"
+        return ""
+
     for v in s.variants:
         body = v.body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
         r = render(body, values, clauses, channel=v.channel)
@@ -1030,6 +1042,7 @@ def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]
         offer_bits = [c for c in clauses.values() if c and c in text]
         out.append({"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
                     "text": text, "approved": v.approved, "uses_offer": "[offer:" in v.body,
+                    "group": group(v) if s.kind == "call_task" else "",
                     "filled": filled, "offer_bits": offer_bits, "media": _media(v.asset),
                     "segments": r.segments, "unrendered": r.blocked})
     return out

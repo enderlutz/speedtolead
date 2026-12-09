@@ -7,7 +7,7 @@
 // with the real picture / video / link / email look (Alan 2026-12-09).
 // Read only: GET /api/followups/sequence-b-blueprint. Nothing sends.
 import { useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, ExternalLink, Eye, ImageOff, Loader2, Mail, MessageSquare, Phone, Voicemail } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowRight, ChevronDown, ChevronUp, ExternalLink, Eye, Image as ImageIcon, ImageOff, Loader2, Mail, MessageSquare, Phone, Users, Voicemail } from "lucide-react";
 import { Panel } from "@/components/Panel";
 import { ACCENT } from "@/lib/accents";
 import { salesApi, type BlueprintMedia, type BlueprintOverviewRow, type BlueprintSlot, type BlueprintVersion, type SequenceBBlueprint } from "@/lib/api";
@@ -223,44 +223,109 @@ function MediaBlock({ media }: { media: BlueprintMedia[] }) {
   return <Media m={media[0]} />;
 }
 
-function VersionCard({ v, who }: { v: BlueprintVersion; who: string }) {
-  const ch = CHANNEL[v.channel] || CHANNEL.sms;
-  const CI = ch.icon;
-  const isText = ["sms", "mms", "backup_sms"].includes(v.channel);
-  const label = v.channel === "call_script" ? `${who} says on the call` : v.channel === "voicemail" ? `${who}'s voicemail` : ch.label;
-  return (
-    <div className="flex flex-col gap-2 rounded-2xl border bg-[#FBF8F1] p-3">
-      <div className="flex flex-wrap items-center gap-2 text-[14px]">
-        <span className="inline-flex items-center gap-1.5 font-bold"><CI className="h-4 w-4" />{label}</span>
-        <span className={cn("rounded-full px-2 py-0.5 text-[12px] font-bold", v.approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>
-          {v.approved ? "Approved" : "Not approved yet"}</span>
-        {v.segments > 1 ? <span className="text-[12px] text-muted-foreground">{v.segments} texts long</span> : null}
-      </div>
-      <p className="text-[14px] text-muted-foreground"><span className="font-semibold text-ink">Who gets this:</span> {v.when}</p>
+// What kind of touch this is, said big: a colored band, a big icon and plain words.
+const KIND: Record<string, { title: string; icon: React.ElementType; band: string; dot: string; edge: string }> = {
+  call_script: { title: "PHONE CALL", icon: Phone, band: "bg-emerald-100 text-emerald-950", dot: "bg-emerald-600", edge: "border-emerald-500" },
+  voicemail: { title: "VOICEMAIL", icon: Voicemail, band: "bg-violet-100 text-violet-950", dot: "bg-violet-600", edge: "border-violet-500" },
+  sms: { title: "TEXT MESSAGE", icon: MessageSquare, band: "bg-sky-100 text-sky-950", dot: "bg-sky-600", edge: "border-sky-500" },
+  backup_sms: { title: "BACKUP TEXT", icon: MessageSquare, band: "bg-sky-100 text-sky-950", dot: "bg-sky-600", edge: "border-sky-500" },
+  mms: { title: "PICTURE TEXT", icon: ImageIcon, band: "bg-sky-100 text-sky-950", dot: "bg-sky-600", edge: "border-sky-500" },
+  email: { title: "EMAIL", icon: Mail, band: "bg-amber-100 text-amber-950", dot: "bg-amber-600", edge: "border-amber-500" },
+};
 
-      {isText ? (
-        <div className="max-w-[26rem] space-y-1.5 rounded-[1.25rem] rounded-bl-md bg-[#E9E9EB] p-2.5 text-[15px] leading-relaxed text-black">
-          <MediaBlock media={v.media} />
-          <p className="whitespace-pre-wrap px-1">{v.text ? <Marked v={v} /> : null}</p>
-        </div>
-      ) : v.channel === "email" ? (
-        <div className="overflow-hidden rounded-xl bg-white ring-1 ring-black/10">
-          <div className="border-b px-3 py-2 text-[14px]">
-            <p><span className="text-muted-foreground">From:</span> <span className="font-semibold">Alan | Sterling Fence Staining</span></p>
-            <p><span className="text-muted-foreground">Subject:</span> <span className="font-semibold">{v.subject || "(no subject)"}</span></p>
+function kindSub(channel: string, who: string): string {
+  if (channel === "call_script") return `${who} calls. This is what ${who} says when they pick up.`;
+  if (channel === "voicemail") return `They don't pick up. ${who} leaves this voicemail.`;
+  if (channel === "backup_sms") return "The call never happened (or no voicemail could be left). This text goes out instead.";
+  if (channel === "mms") return "A text from us with a picture in it.";
+  if (channel === "email") return "An email from Alan.";
+  return "A text from us.";
+}
+
+function VersionCard({ v, who, step, forWho }: { v: BlueprintVersion; who: string; step?: number; forWho?: "who" | "when" }) {
+  const k = KIND[v.channel] || KIND.sms;
+  const KI = k.icon;
+  const isText = ["sms", "mms", "backup_sms"].includes(v.channel);
+  return (
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white">
+      <div className={cn("flex items-center gap-3 p-3", k.band)}>
+        <span className={cn("flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-white", k.dot)}><KI className="h-6 w-6" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[18px] font-extrabold leading-tight tracking-wide">{step ? `${step}. ` : ""}{k.title}</span>
+          <span className="block text-[14px] leading-snug">{kindSub(v.channel, who)}</span>
+        </span>
+      </div>
+      <div className="flex flex-1 flex-col gap-2 p-3">
+        {forWho ? (
+          <p className="flex items-start gap-2 text-[15px] font-bold leading-snug"><Users className="mt-0.5 h-4 w-4 shrink-0" /><span><span className="font-normal text-muted-foreground">{forWho === "who" ? "Goes to: " : "Goes out when: "}</span>{v.when}</span></p>
+        ) : null}
+
+        {isText ? (
+          <div className="max-w-[26rem] space-y-1.5 rounded-[1.25rem] rounded-bl-md bg-sky-50 p-2.5 text-[15px] leading-relaxed ring-1 ring-sky-200">
+            <MediaBlock media={v.media} />
+            <p className="whitespace-pre-wrap px-1">{v.text ? <Marked v={v} /> : null}</p>
           </div>
-          <div className="space-y-3 p-3 text-[15px] leading-relaxed">
-            {v.media.filter((m) => m.type === "image").map((m, i) => (
-              <img key={i} src={m.url} alt={m.label || ""} className="h-20 w-20 rounded-full object-cover ring-2 ring-[#C9A44C]" />))}
+        ) : v.channel === "email" ? (
+          <div className="overflow-hidden rounded-xl border">
+            <div className="border-b bg-amber-50 px-3 py-2 text-[14px]">
+              <p><span className="text-muted-foreground">From:</span> <span className="font-semibold">Alan | Sterling Fence Staining</span></p>
+              <p><span className="text-muted-foreground">Subject:</span> <span className="font-semibold">{v.subject || "(no subject)"}</span></p>
+            </div>
+            <div className="space-y-3 p-3 text-[15px] leading-relaxed">
+              {v.media.filter((m) => m.type === "image").map((m, i) => (
+                <img key={i} src={m.url} alt={m.label || ""} className="h-20 w-20 rounded-full object-cover ring-2 ring-[#C9A44C]" />))}
+              <p className="whitespace-pre-wrap"><Marked v={v} /></p>
+              {v.media.filter((m) => m.type !== "image").map((m, i) => <Media key={i} m={m} />)}
+            </div>
+          </div>
+        ) : (
+          <div className={cn("rounded-r-xl border-l-4 py-2 pl-3 pr-2 text-[15px] leading-relaxed", k.edge, v.channel === "voicemail" ? "bg-violet-50" : "bg-emerald-50")}>
             <p className="whitespace-pre-wrap"><Marked v={v} /></p>
-            {v.media.filter((m) => m.type !== "image").map((m, i) => <Media key={i} m={m} />)}
           </div>
-        </div>
-      ) : (
-        <div className={cn("rounded-xl p-3 text-[15px] leading-relaxed", v.channel === "voicemail" ? "bg-white ring-1 ring-black/10" : "bg-white ring-1 ring-[#C9A44C]/60")}>
-          <p className="whitespace-pre-wrap"><Marked v={v} /></p>
-        </div>
-      )}
+        )}
+
+        <p className="mt-auto flex flex-wrap items-center gap-2 pt-1 text-[13px]">
+          <span className={cn("rounded-full px-2 py-0.5 font-bold", v.approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900")}>
+            {v.approved ? "Words approved" : "Words not approved yet"}</span>
+          {v.segments > 1 ? <span className="text-muted-foreground">{v.segments} texts long</span> : null}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// A call step: per kind of customer, the call, then the voicemail, then the backup text, left to right.
+function CallFlow({ versions, who }: { versions: BlueprintVersion[]; who: string }) {
+  const order = ["call_script", "voicemail", "backup_sms"];
+  const groups: { name: string; items: BlueprintVersion[] }[] = [];
+  for (const v of versions) {
+    const g = groups.find((x) => x.name === (v.group || ""));
+    if (g) g.items.push(v); else groups.push({ name: v.group || "", items: [v] });
+  }
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => {
+        const items = [...g.items].sort((a, b) => order.indexOf(a.channel) - order.indexOf(b.channel));
+        return (
+          <section key={g.name || "all"} className="rounded-2xl border-2 border-dashed p-3">
+            {g.name ? (
+              <p className="mb-3 flex items-center gap-2 text-[17px] font-extrabold"><Users className="h-5 w-5 shrink-0" /><span><span className="font-normal text-muted-foreground">For a customer who: </span>{g.name}</span></p>
+            ) : null}
+            <div className="flex flex-col items-stretch gap-2 lg:flex-row">
+              {items.map((v, i) => (
+                <div key={v.key} className="contents">
+                  {i > 0 ? (
+                    <span className="flex shrink-0 items-center justify-center text-muted-foreground" aria-hidden>
+                      <ArrowDown className="h-6 w-6 lg:hidden" /><ArrowRight className="hidden h-6 w-6 lg:block" />
+                    </span>
+                  ) : null}
+                  <div className="flex min-w-0 flex-1"><VersionCard v={v} who={who} step={i + 1} /></div>
+                </div>
+              ))}
+            </div>
+          </section>
+        );
+      })}
     </div>
   );
 }
@@ -295,9 +360,11 @@ function SlotRow({ s, open, onToggle, channelLabel }: { s: BlueprintSlot; open: 
           {s.grace_min ? (
             <p className="text-[14px] text-muted-foreground">Reminder to the VA {s.reminder_min} min after due · backup text {s.grace_min} min after due if never called. Voicemail left = no text.</p>
           ) : null}
-          <div className={cn("grid gap-3", versions.length > 1 && "lg:grid-cols-2")}>
-            {versions.map((v) => <VersionCard key={v.key} v={v} who={who} />)}
-          </div>
+          {s.kind === "call_task" ? <CallFlow versions={versions} who={who} /> : (
+            <div className={cn("grid gap-3", versions.length > 1 && "lg:grid-cols-2")}>
+              {versions.map((v) => <VersionCard key={v.key} v={v} who={who} forWho={versions.length > 1 ? "who" : "when"} />)}
+            </div>
+          )}
           {s.waiting?.length ? (
             <div className="rounded-xl bg-amber-50 p-3 text-[14px] text-amber-950">
               <p className="mb-1 font-bold">Waiting on</p>
