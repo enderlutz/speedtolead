@@ -55,6 +55,14 @@ def _dashboard_owned(lead) -> bool:
     return (getattr(lead, "sales_owner", "") or "ghl") == "dashboard"
 
 
+def _estimate_send_board_on(db) -> bool:
+    try:
+        from services import sales_flags
+        return sales_flags.is_on(db, sales_flags.ESTIMATE_SEND_SALES_BOARD)
+    except Exception:  # noqa: BLE001 - unreadable = today's send
+        return False
+
+
 def _sales_stage_estimate_sent(db, lead, user: dict | None = None, estimate_id: str = "") -> None:
     """The estimate was SUCCESSFULLY delivered (Phase 2B: every caller now
     calls this only after the text or email actually went out). Stamps
@@ -165,10 +173,13 @@ def _ensure_sterling_a_opportunity(lead: Lead, signature_price: float) -> bool:
     return True
 
 
-def _mark_lead_estimate_sent(lead: Lead) -> None:
+def _mark_lead_estimate_sent(lead: Lead, push_ghl: bool = True) -> None:
     """Update a lead to the 'estimate sent' state on whichever pipeline it lives on.
     v1 leads use kanban_column; v2 leads also need ghl_pipeline_stage_id, and we
-    push the stage change back to GHL when there's a real opportunity to update."""
+    push the stage change back to GHL when there's a real opportunity to update.
+    push_ghl=False (the Sterling Sales send, 2026-12-10): the dashboard board
+    moves, but the GHL card is never sent to A/B's old ESTIMATE SENT; it goes
+    to Sterling Sales / Estimate Presented once the estimate is delivered."""
     lead.kanban_column = "estimate_sent"
     # Pick the pipeline's own "estimate sent" stage. v1 uses kanban_column only.
     stage_id = None
@@ -178,7 +189,7 @@ def _mark_lead_estimate_sent(lead: Lead) -> None:
         stage_id = ESTIMATE_SENT_STAGE_ID_B
     if stage_id:
         lead.ghl_pipeline_stage_id = stage_id
-        if lead.ghl_opportunity_id:
+        if lead.ghl_opportunity_id and push_ghl:
             try:
                 update_opportunity_stage(lead.ghl_opportunity_id, stage_id, lead.ghl_location_id or None)
             except Exception as e:
@@ -401,6 +412,11 @@ class ApproveBody(BaseModel):
     # tag-driven GHL workflows (P1 Sterling Estimate Sent, P04-REPLY,
     # etc). Default True preserves the historical send behavior.
     apply_tag: bool = True
+    # The lead page's Follow-ups On/Off switch (Alan 2026-12-10). None = old
+    # callers: follows apply_tag. With estimate_send_sales_board_on, On =
+    # Sequence B starts when the estimate is delivered, Off = it never does.
+    # With that switch off, On/Off is today's tag / no tag.
+    followups: bool | None = None
     # The interactive page (/p/<token>) or the PDF. None = carry the lead's
     # last choice forward, else the Settings default (see _proposal_version_for).
     interactive: bool | None = None
@@ -1270,20 +1286,40 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
         settings = get_settings()
         now = _now()
 
-        # A call-in lead with no opportunity gets one now, before anything is
-        # sent — if GHL refuses, nothing goes out and the VA is told why.
-        try:
-            tiers = json.loads(est.tiers) if isinstance(est.tiers, str) else (est.tiers or {})
-            opportunity_created = _ensure_sterling_a_opportunity(lead, float(tiers.get("signature") or 0))
-        except _NoOpportunity as e:
-            raise HTTPException(status_code=502, detail=f"{e} Nothing was sent — try again.")
+        # The lead page's Follow-ups switch (2026-12-10). Old callers that
+        # only send apply_tag keep meaning what they meant.
+        if body is not None and body.followups is not None:
+            followups = bool(body.followups)
+        else:
+            followups = bool(body.apply_tag) if body else True
+        apply_tag = followups
+        board_send = _estimate_send_board_on(db)
+
+        if board_send:
+            # Sterling Sales send: the dashboard owns the lead from here. No
+            # A card is made or moved and no old tag is added; once the
+            # estimate is delivered the card goes to Sterling Sales /
+            # Estimate Presented (moved there, or made there for a call-in)
+            # and, with Follow-ups on, Sequence B starts.
+            from services.sales_stage import take_over_on_send
+            take_over_on_send(db, lead, followups=followups,
+                              actor=((user or {}).get("sub") or "").strip() or "system")
+            opportunity_created = False
+        else:
+            # A call-in lead with no opportunity gets one now, before anything is
+            # sent — if GHL refuses, nothing goes out and the VA is told why.
+            try:
+                tiers = json.loads(est.tiers) if isinstance(est.tiers, str) else (est.tiers or {})
+                opportunity_created = _ensure_sterling_a_opportunity(lead, float(tiers.get("signature") or 0))
+            except _NoOpportunity as e:
+                raise HTTPException(status_code=502, detail=f"{e} Nothing was sent — try again.")
 
         # Status flip + lead update happen synchronously so the dashboard
         # reflects "sent" immediately even though the PDF is still cooking.
         est.status = "sent"
         est.sent_at = now
         lead.status = "sent"
-        _mark_lead_estimate_sent(lead)
+        _mark_lead_estimate_sent(lead, push_ghl=not board_send)
         lead.updated_at = now
 
         # Create proposal STUB row. pdf_data + page_count get filled in by
@@ -1343,7 +1379,7 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
             send_sms_flag=send_sms_flag,
             also_email_flag=also_email_flag,
             scheduled_send_at=scheduled_send_at,
-            apply_tag=(bool(body.apply_tag) if body else True),
+            apply_tag=apply_tag,
             sender_name=((user or {}).get("name") or "").strip(),
             # The stable identity too, not just the display name — the
             # scoreboard groups on `sub`, and a display name can drift.

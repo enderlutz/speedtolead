@@ -127,8 +127,12 @@ def _side_effects(db, lead, frm: str, to: str, reason: str) -> None:
     if to == "info_needed":
         _engine_call("enroll", db, lead, "A", classification=1, anchor_at=_now())
     elif to == "estimate_sent":
-        # A ends; B is enrolled at the end of day 0 by enroll_due_b().
+        # A ends; B starts NOW, at delivery (Alan 2026-12-10: follow-up 1 is
+        # 5 minutes after the estimate, follow-up 2 an hour after, so waiting
+        # for the end of day 0 skipped both). enroll_due_b() stays as the
+        # catch-up for a send whose enrollment didn't go through.
         _engine_call("stop_runs", db, lead, "moved_to_B", families=("A",))
+        enroll_b_now(db, lead)
     elif to == "won":
         _engine_call("stop_runs", db, lead, "won")
     elif to == "closed":
@@ -169,15 +173,70 @@ def _signature_value(db, lead_id: str) -> float:
 
 def push_sales_stage(db, lead, stage: str = "", *, actor: str = "system") -> bool:
     """Queue the lead's Sterling Sales state (stage + native status + value
-    + assigned user) in the durable outbox. Never sends anything itself; the
-    outbox sender is off unless its switches are on. Never touches A or B."""
+    + assigned user) in the durable outbox. The outbox sender is off unless
+    its switches are on. One exception (Alan 2026-12-10): with
+    estimate_send_sales_board_on, Estimate Presented is pushed to GHL right
+    away, so the card lands in the right column the moment the estimate goes
+    out (the lead's A/B card is MOVED there, not copied)."""
     try:
         from services import sales_outbox
         row = sales_outbox.enqueue_opportunity_sync(db, lead, reason=f"{stage or lead.sales_stage}:{actor}")
     except Exception as e:  # noqa: BLE001 - a queue hiccup never blocks a stage change
         logger.warning("Sterling Sales sync queue failed for %s: %s", getattr(lead, "id", "?"), e)
         return False
+    if row is not None and (stage or lead.sales_stage) == "estimate_sent" and _send_board_on(db):
+        try:
+            sales_outbox.send_now(db, row, lead)
+        except Exception as e:  # noqa: BLE001 - the row stays queued for the sender
+            logger.warning("Sterling Sales push failed for %s: %s", getattr(lead, "id", "?"), e)
     return row is not None
+
+
+def _send_board_on(db) -> bool:
+    try:
+        from services import sales_flags
+        return sales_flags.is_on(db, sales_flags.ESTIMATE_SEND_SALES_BOARD)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# ── the lead page's Send (Alan 2026-12-10) ───────────────────────────────
+
+FOLLOWUPS_EVENT = "followups"
+
+
+def followups_off(db, lead) -> bool:
+    """True when the last Send on this lead had the follow-ups switch OFF."""
+    from database import SalesAuditLog
+    row = (db.query(SalesAuditLog)
+           .filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event == FOLLOWUPS_EVENT)
+           .order_by(SalesAuditLog.at.desc()).first())
+    return bool(row) and (row.to_value or "") == "off"
+
+
+def take_over_on_send(db, lead, *, followups: bool, actor: str = "system") -> bool:
+    """Send pressed with estimate_send_sales_board_on: the dashboard owns the
+    lead from here (no GHL 'estimate sent' tag, no A/B follow-ups), and the
+    follow-ups choice is recorded. The stage itself moves only once the
+    estimate is delivered (mark_estimate_sent). Does not commit."""
+    if lead is None:
+        return False
+    if not is_dashboard_owned(lead):
+        audit(db, lead.id, actor=actor, event="owner", from_value=lead.sales_owner or "ghl",
+              to_value="dashboard", reason="estimate send")
+        lead.sales_owner = "dashboard"
+    if not (lead.sales_stage or ""):
+        lead.sales_stage = "new_lead"
+        lead.sales_stage_at = _now()
+        audit(db, lead.id, actor=actor, event="stage", from_value="", to_value="new_lead",
+              reason="estimate send")
+    want = "on" if followups else "off"
+    was = "off" if followups_off(db, lead) else "on"
+    audit(db, lead.id, actor=actor, event=FOLLOWUPS_EVENT, from_value=was, to_value=want,
+          reason="estimate send switch")
+    if not followups:
+        _engine_call("stop_runs", db, lead, "followups_off", families=("B",))
+    return True
 
 
 # Backward-compatible name (sprint 2026-12-01 called the board TOTAL).
@@ -496,6 +555,33 @@ def _b_due(sent_at: str, now: datetime) -> bool:
     return now_ct >= cutoff and sent.astimezone(clock.CENTRAL) < cutoff
 
 
+def enroll_b_now(db, lead, now: datetime | None = None):
+    """Start Sequence B for a dashboard lead whose estimate was just
+    delivered. Same guards as enroll_due_b: never a second B, never a paid,
+    do-not-contact or test lead, never when the follow-ups switch was off.
+    Anchor = the FIRST delivery (a re-quote never moves it)."""
+    from database import FollowUpRun
+    if lead is None or not is_dashboard_owned(lead) or (lead.sales_stage or "") != "estimate_sent":
+        return None
+    if getattr(lead, "do_not_contact", False) or getattr(lead, "is_test", False):
+        return None
+    if followups_off(db, lead):
+        return None
+    any_b = (db.query(FollowUpRun.id)
+             .filter(FollowUpRun.lead_id == lead.id, FollowUpRun.family == "B",
+                     FollowUpRun.test_mode.isnot(True))
+             .first())
+    if any_b is not None or _is_paid(db, lead):
+        return None
+    sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _first_estimate_sent_at(db, lead) \
+        or (lead.sales_stage_at or "") or _now()
+    cls = 3 if _talked_60s(db, lead.id) else 2
+    run = _engine_call("enroll", db, lead, "B", classification=cls, anchor_at=sent_at)
+    if run is not None:
+        audit(db, lead.id, actor="system", event="enroll_b", to_value=str(cls), reason=f"anchor {sent_at} (at send)")
+    return run
+
+
 def enroll_due_b(db, now: datetime | None = None) -> list[dict]:
     """Enroll dashboard-owned estimate_sent leads into Sequence B once day 0 is
     over (8 PM Houston, or six hours after the send). Class 3 if anyone talked
@@ -521,7 +607,7 @@ def enroll_due_b(db, now: datetime | None = None) -> list[dict]:
                  .first())
         if any_b is not None:
             continue
-        if _is_paid(db, lead):
+        if _is_paid(db, lead) or followups_off(db, lead):
             continue
         # B's anchor is the FIRST successful presentation (a re-quote before
         # day 0 ended never moves it).

@@ -20,6 +20,9 @@ Phase 2D (2026-12-02), all off:
   final_payment_won_on      a verified FINAL invoice payment with no sale yet marks Won
   call_consolidation_on     a human call task and an automated touch (or two call
                             tasks) within call_consolidation_days merge into one task
+  estimate_send_sales_board_on  (2026-12-10) Send = dashboard owns the lead, GHL card to
+                            Sterling Sales / Estimate Presented, Sequence B starts at
+                            delivery unless the lead page's follow-ups switch is off
   project_examples_on       {{project_example}} resolves to an approved example
                             (off = any step using it is skipped, never sent raw)
   project_examples_price_band_on  examples may include their price band
@@ -48,6 +51,13 @@ FINAL_PAYMENT_WON = "final_payment_won_on"
 CALL_CONSOLIDATION = "call_consolidation_on"
 PROJECT_EXAMPLES = "project_examples_on"
 PROJECT_EXAMPLES_PRICE_BAND = "project_examples_price_band_on"
+# 2026-12-10 (Alan): "Send" on a lead page hands the lead to the dashboard.
+# The GHL card goes straight to Sterling Sales -> Estimate Presented (moved
+# there, or made there for a call-in), never A's old ESTIMATE SENT, and the
+# old "estimate sent" tag is never added. With the follow-ups switch on the
+# lead page, Sequence B starts the moment the estimate is delivered; off, it
+# never starts. Off (default) = today's send, unchanged.
+ESTIMATE_SEND_SALES_BOARD = "estimate_send_sales_board_on"
 
 # Numeric settings (system_config), not switches.
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
@@ -70,6 +80,7 @@ _DEFAULTS = {
     CALL_CONSOLIDATION: "false",
     PROJECT_EXAMPLES: "false",
     PROJECT_EXAMPLES_PRICE_BAND: "false",
+    ESTIMATE_SEND_SALES_BOARD: "false",
 }
 
 

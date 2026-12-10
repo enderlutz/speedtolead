@@ -122,7 +122,9 @@ def test_dashboard_side_effects(db, engine, ghl_calls):
     ss.transition(db, lead, "info_needed", actor="x")
     assert engine[-1][:3] == ("enroll", lead.id, "A") and engine[-1][3]["classification"] == 1
     ss.transition(db, lead, "estimate_sent", actor="x")
-    assert engine[-1][:3] == ("stop", lead.id, "moved_to_B") and engine[-1][3]["families"] == ("A",)
+    # A ends, then B starts at once (Alan 2026-12-10), not at the end of day 0.
+    assert engine[-2][:3] == ("stop", lead.id, "moved_to_B") and engine[-2][3]["families"] == ("A",)
+    assert engine[-1][:3] == ("enroll", lead.id, "B")
     ss.on_payment(db, lead, "full")
     assert engine[-1][:3] == ("stop", lead.id, "won")
     l2 = _lead(db, stage="info_needed")

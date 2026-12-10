@@ -1588,7 +1588,7 @@ export const api = {
     const qs = pipelineVersion ? `?pipeline_version=${pipelineVersion}` : "";
     return request<PendingEstimate[]>(`/api/estimates/pending-action${qs}`);
   },
-  approveEstimate: (id: string, opts?: { scheduledSendAt?: string; alsoEmail?: boolean; sendSms?: boolean; applyTag?: boolean; interactive?: boolean; scopeDrawing?: string }) => {
+  approveEstimate: (id: string, opts?: { scheduledSendAt?: string; alsoEmail?: boolean; sendSms?: boolean; applyTag?: boolean; followups?: boolean; interactive?: boolean; scopeDrawing?: string }) => {
     const body: Record<string, unknown> = {};
     // The numbered scope drawing confirmed for this send (interactive freezes it).
     if (opts?.scopeDrawing) body.scope_drawing = opts.scopeDrawing;
@@ -1604,6 +1604,8 @@ export const api = {
     // the GHL "estimate sent" tag (which would otherwise trigger P1 / P04
     // automations). Default behavior unchanged.
     if (opts && opts.applyTag === false) body.apply_tag = false;
+    // The lead page's Follow-ups On/Off switch (2026-12-10).
+    if (opts && typeof opts.followups === "boolean") body.followups = opts.followups;
     return request<EstimateDetail & { proposal_url?: string; sms_sent?: boolean; sms_scheduled?: boolean; scheduled_send_at?: string; opportunity_created?: boolean }>(
       `/api/estimates/${id}/approve`,
       {

@@ -1037,14 +1037,6 @@ export default function LeadDetail() {
       toast.error("Scheduled sends support SMS only. Send email immediately or schedule SMS.");
       return;
     }
-    if (!applyTag) {
-      const ok = window.confirm(
-        "Send without follow-ups?\n\n" +
-        "The estimate goes out normally, but no automatic follow-up " +
-        "texts start for this customer.\n\nSend it?"
-      );
-      if (!ok) return;
-    }
     if (needsDrawing && !scopeDrawing) {
       toast.error("Confirm which scope drawing goes with this estimate (under Send as).");
       document.getElementById("send-drawing")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1058,6 +1050,7 @@ export default function LeadDetail() {
         sendSms,
         alsoEmail: alsoEmail && !!lead?.contact_email,
         applyTag,
+        followups: applyTag,
       });
       const data = await api.getLead(id!);
       setLead(data);
@@ -1066,7 +1059,7 @@ export default function LeadDetail() {
       const smsSent = result.sms_sent;
       // Surface the no-tag mode in every toast so VA knows the automation
       // skip actually applied.
-      const tagNote = applyTag ? "" : " (no GHL tag)";
+      const tagNote = applyTag ? "" : " (follow-ups off)";
       if (smsScheduled) {
         playSuccessSound();
         fireConfetti();
@@ -2357,15 +2350,25 @@ export default function LeadDetail() {
                   )}
                 </div>
               )}
-              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/30 p-3">
-                <input type="checkbox" checked={withFollowups} onChange={(e) => setWithFollowups(e.target.checked)} className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-600" />
-                <span className="text-sm">
-                  <span className="font-semibold">Start the follow-up texts</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {withFollowups ? "On: the automatic follow-ups start once it's sent." : "Off: sends the estimate only. No automatic follow-ups."}
+              {/* Follow-ups On/Off (Alan 2026-12-10): on by default, one tap to
+                  turn off, no pop-up. */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={withFollowups}
+                onClick={() => setWithFollowups((v) => !v)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-3 py-2 text-left"
+              >
+                <span className="text-sm font-semibold">Follow-ups</span>
+                <span className="flex items-center gap-2">
+                  <span className={`text-sm font-bold ${withFollowups ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}>
+                    {withFollowups ? "On" : "Off"}
+                  </span>
+                  <span className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${withFollowups ? "bg-emerald-600" : "bg-stone-300 dark:bg-stone-600"}`}>
+                    <span className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${withFollowups ? "translate-x-5" : "translate-x-0.5"}`} />
                   </span>
                 </span>
-              </label>
+              </button>
               <div className="relative">
                 {estimate.approval_status === "green" && !approving && lead.pipeline_version !== "v1" && (
                   <div className="pointer-events-none absolute -inset-1 animate-pulse rounded-2xl bg-gradient-to-r from-gold-light to-gold opacity-50 blur-md" />
@@ -2375,7 +2378,7 @@ export default function LeadDetail() {
                     if (sendWhen === "now") { handleApprove(undefined, withFollowups); return; }
                     if (sendWhen === "ten") {
                       const when = new Date(Date.now() + SEND_BUFFER_MINUTES * 60_000);
-                      const ok = window.confirm(`Send the estimate to ${lead.contact_name || "this customer"} at ${bothClocks(when)}?\n\nThat's ${SEND_BUFFER_MINUTES} minutes from now.${withFollowups ? " The follow-up texts start once it goes out." : " No follow-ups."}`);
+                      const ok = window.confirm(`Send the estimate to ${lead.contact_name || "this customer"} at ${bothClocks(when)}?\n\nThat's ${SEND_BUFFER_MINUTES} minutes from now.`);
                       if (ok) handleApprove(when.toISOString(), withFollowups);
                       return;
                     }
@@ -2393,7 +2396,6 @@ export default function LeadDetail() {
                     <Send className={`mr-2 h-4 w-4 ${approving ? "animate-spin" : ""}`} />
                     {approving ? "Sending..." : sendWhen === "now" ? "Send now" : sendWhen === "ten" ? `Send in ${SEND_BUFFER_MINUTES} min` : "Schedule the send"}
                   </span>
-                  {!approving && <span className="text-xs font-medium opacity-80">{withFollowups ? "with follow-up texts" : "no follow-ups"}</span>}
                 </Button>
               </div>
               {/* "Estimated in Person" archived off the send 2026-11-01 (Alan). */}

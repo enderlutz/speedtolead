@@ -164,6 +164,38 @@ def _send_ghl(db, row, lead) -> tuple[bool, str]:
     return bool(ok), "" if ok else "update_failed"
 
 
+def send_now(db, row, lead) -> bool:
+    """Push one lead's Sterling Sales state to GHL right away (the lead
+    page's Send with estimate_send_sales_board_on, Alan 2026-12-10). The
+    lead's own A/B card is MOVED onto Sterling Sales (one card, never a
+    copy); a call-in with no card gets one made there. A failure leaves the
+    row pending for the sender. Flushes; the caller commits."""
+    if row is None or lead is None:
+        return False
+    own = lead.ghl_opportunity_id or ""
+    if not (lead.sales_opp_id or "") and own and (lead.pipeline_version or "") in ("v2", "v2b"):
+        lead.sales_opp_id = own
+    payload_sent = row.payload
+    try:
+        ok, err = _send_ghl(db, row, lead)
+    except Exception as e:  # noqa: BLE001
+        ok, err = False, str(e)[:240]
+    row.attempts = (row.attempts or 0) + 1
+    row.updated_at = _now()
+    if ok:
+        row.status, row.sent_at, row.last_error = "sent", _now(), ""
+        row.sent_payload = payload_sent
+        if (lead.pipeline_version or "") == "contact":
+            # A call-in joins the dashboard board as before; its only card
+            # is the Sterling Sales one (sales_opp_id), never an A card.
+            lead.pipeline_version = "v2"
+    else:
+        row.last_error = err
+        row.next_attempt_at = (_now_dt() + timedelta(minutes=2)).isoformat()
+    db.flush()
+    return ok
+
+
 def process(db, *, limit: int = 50, now: datetime | None = None) -> dict:
     """Send what is due. Returns counts. With the sender switch off this
     sends nothing and touches nothing."""
