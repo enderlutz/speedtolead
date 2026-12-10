@@ -1093,6 +1093,11 @@ class CallIntent(Base):
     # without one are re-read.
     brief = Column(Text, default="")
     quoted_price_mentioned = Column(Boolean, default=False)
+    # The package the CUSTOMER said they want on this call: essential |
+    # signature | legacy, "" when they never said. NULL = read before this
+    # was asked (Alan 2026-12-10: the deal value follows the package they
+    # told us, Signature when they never did).
+    package_wanted = Column(Text, nullable=True)
     # When the CALL happened (the recording's timestamp), as opposed to
     # created_at, which is when it was read. The backlog reads newest calls
     # first, so for a lead with several calls the most recently WRITTEN row
@@ -1116,6 +1121,7 @@ class CallIntent(Base):
             "one_line": self.one_line or "",
             "brief": self.brief or "",
             "quoted_price_mentioned": bool(self.quoted_price_mentioned),
+            "package_wanted": self.package_wanted or "",
             "created_at": self.created_at or "",
         }
 
@@ -6386,6 +6392,12 @@ def _run_migrations():
             with _engine.begin() as conn:
                 conn.execute(text("ALTER TABLE call_intents ADD COLUMN call_at TEXT DEFAULT ''"))
             logger.info("Migration: added call_intents.call_at")
+        if "package_wanted" not in ci_cols:
+            # No default: NULL marks a read from before the question existed,
+            # so recent calls get read again (services/call_poller.py).
+            with _engine.begin() as conn:
+                conn.execute(text("ALTER TABLE call_intents ADD COLUMN package_wanted TEXT"))
+            logger.info("Migration: added call_intents.package_wanted")
 
     # The written brief behind each read. Rows without one are re-read by
     # the drains, so adding the column is what triggers the backfill.

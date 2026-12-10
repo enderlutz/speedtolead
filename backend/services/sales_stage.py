@@ -154,7 +154,9 @@ def total_opportunity_id(db, lead) -> str:
     return (row.to_value or "") if row else ""
 
 
-def _signature_value(db, lead_id: str) -> float:
+def _tier_price(db, lead_id: str, package: str) -> float:
+    """`package`'s price on the lead's newest sent estimate (else newest)
+    that has one; 0 when none does."""
     import json
     from database import Estimate
     rows = (db.query(Estimate).filter(Estimate.lead_id == lead_id)
@@ -163,12 +165,48 @@ def _signature_value(db, lead_id: str) -> float:
     for e in rows:
         try:
             tiers = json.loads(e.tiers) if isinstance(e.tiers, str) else (e.tiers or {})
-            sig = float((tiers or {}).get("signature") or 0)
+            price = float((tiers or {}).get(package) or 0)
         except (ValueError, TypeError):
-            sig = 0.0
-        if sig > 0:
-            return sig
+            price = 0.0
+        if price > 0:
+            return price
     return 0.0
+
+
+def _signature_value(db, lead_id: str) -> float:
+    return _tier_price(db, lead_id, "signature")
+
+
+def package_said(db, lead_id: str) -> str:
+    """The package the customer last told us on a call they want
+    (essential | signature | legacy), or "" when they never said."""
+    from database import CallIntent
+    row = (db.query(CallIntent.package_wanted)
+           .filter(CallIntent.lead_id == lead_id, CallIntent.package_wanted.isnot(None),
+                   CallIntent.package_wanted != "")
+           .order_by(CallIntent.call_at.desc(), CallIntent.created_at.desc()).first())
+    return (row[0] or "") if row else ""
+
+
+def presented_value(db, lead_id: str) -> tuple[float, str]:
+    """(value, package) of an estimate not yet sold. Alan 2026-12-10: the
+    package the customer told us on a call they want; Signature when they
+    never said (or that package has no price on the estimate)."""
+    said = package_said(db, lead_id)
+    if said and said != "signature":
+        price = _tier_price(db, lead_id, said)
+        if price > 0:
+            return price, said
+    return _signature_value(db, lead_id), "signature"
+
+
+def value_changed(db, lead) -> bool:
+    """The deal value may have moved (a call named a package): re-push the
+    Sterling Sales card when the dashboard runs this lead at Estimate
+    Presented. Does nothing for GHL-owned leads or sold ones."""
+    if lead is None or not is_dashboard_owned(lead) or (lead.sales_stage or "") != "estimate_sent":
+        return False
+    return push_sales_stage(db, lead, actor="call_package")
 
 
 def push_sales_stage(db, lead, stage: str = "", *, actor: str = "system") -> bool:

@@ -70,7 +70,45 @@ def _signatures(db, lead_ids: list[str]) -> dict[str, float]:
             key = (e.status in ("sent", "closed"), e.sent_at or "", e.created_at or "")
             if e.lead_id not in out or key > out[e.lead_id][0]:
                 out[e.lead_id] = (key, sig)
-    return {k: v[1] for k, v in out.items()}
+    vals = {k: v[1] for k, v in out.items()}
+    vals.update({k: v for k, (v, _pkg) in _package_values(db, lead_ids).items()})
+    vals.update(_sold_values(db, lead_ids))
+    return vals
+
+
+def _sold_values(db, lead_ids: list[str]) -> dict[str, float]:
+    """lead id -> the sold job's deal value (final invoice total once billed,
+    else booked + change orders), the same number GHL carries."""
+    from database import Sale
+    from services import sale_lifecycle as sl
+    latest: dict[str, object] = {}
+    for i in range(0, len(lead_ids), 500):
+        for sale in (db.query(Sale).filter(Sale.lead_id.in_(lead_ids[i:i + 500]),
+                                           Sale.status != "cancelled").all()):
+            cur = latest.get(sale.lead_id)
+            if cur is None or (sale.project_seq or 0) >= (cur.project_seq or 0):
+                latest[sale.lead_id] = sale
+    return {lid: round(sl.deal_value_cents(s) / 100, 2) for lid, s in latest.items()
+            if sl.deal_value_cents(s) > 0}
+
+
+def _package_values(db, lead_ids: list[str]) -> dict[str, tuple[float, str]]:
+    """lead id -> (value, package) for leads whose customer told us on a call
+    which package they want, when it isn't Signature (Alan 2026-12-10: the
+    value follows their pick, the same number GHL gets)."""
+    from database import CallIntent
+    from services.sales_stage import presented_value
+    said: set[str] = set()
+    for i in range(0, len(lead_ids), 500):
+        said |= {lid for (lid,) in db.query(CallIntent.lead_id)
+                 .filter(CallIntent.lead_id.in_(lead_ids[i:i + 500]),
+                         CallIntent.package_wanted.in_(("essential", "legacy"))).distinct().all()}
+    out = {}
+    for lid in said:
+        value, pkg = presented_value(db, lid)
+        if pkg != "signature" and value > 0:
+            out[lid] = (value, pkg)
+    return out
 
 
 def _next_steps(db, lead_ids: list[str]) -> dict[str, dict]:
@@ -179,6 +217,7 @@ def followup_track(user: dict = Depends(require_staff)):
     from database import CallRecording
     from services import sequence_b_blueprint as bp
     from services import contact_hours as hours
+    from services import followup_guide
     db = get_db()
     try:
         now = clock.now_utc()
@@ -301,6 +340,8 @@ def followup_track(user: dict = Depends(require_staff)):
                 "count": len(rows),
                 "calls_today": sum(1 for c in rows if c["call_today"] and not c["called"]),
                 "cards": rows[:TRACK_CARD_LIMIT],
+                # What happens on this follow-up, for the VAs (1-12 for now).
+                "guide": followup_guide.guide(n),
             })
         return {
             "columns": columns,

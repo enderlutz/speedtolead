@@ -42,15 +42,16 @@ def _now() -> str:
 
 
 def _value_cents(db, lead) -> int:
-    """GHL monetary value: the current confirmed job value of the lead's
-    latest live sale; before a sale, the Signature price presented."""
+    """GHL monetary value: the lead's latest live sale's deal value (the
+    final invoice total once billed, else booked + change orders); before a sale, the price of the package the customer
+    told us on a call they want, else the Signature price presented."""
     from services import sale_lifecycle as sl
     sales = sl.lead_sales(db, lead.id)
     if sales:
-        return int(sales[-1].current_value_cents or 0)
+        return sl.deal_value_cents(sales[-1])
     if (lead.sales_stage or "") in ("estimate_sent", "closed", "campaign_completed"):
-        from services.sales_stage import _signature_value
-        return int(round(_signature_value(db, lead.id) * 100))
+        from services.sales_stage import presented_value
+        return int(round(presented_value(db, lead.id)[0] * 100))
     return 0
 
 
@@ -194,6 +195,35 @@ def send_now(db, row, lead) -> bool:
         row.next_attempt_at = (_now_dt() + timedelta(minutes=2)).isoformat()
     db.flush()
     return ok
+
+
+def push_value_now(db, lead) -> bool:
+    """Write the lead's deal value (_value_cents) onto its GHL card right
+    away, so GHL mirrors the dashboard (Alan 2026-12-10: a sold job carries
+    the exact invoice total in both). Value only: the stage and status are
+    left to the stage sync. Only with estimate_send_sales_board_on; a lead
+    with no card or no value is left alone. Never raises."""
+    from services import ghl, sales_flags
+    try:
+        if lead is None or not sales_flags.is_on(db, sales_flags.ESTIMATE_SEND_SALES_BOARD):
+            return False
+        opp = (lead.sales_opp_id or "") or (lead.ghl_opportunity_id or "")
+        cents = _value_cents(db, lead)
+        if not opp or cents <= 0:
+            return False
+        ok = bool(ghl.update_opportunity_value(opp, round(cents / 100, 2),
+                                               location_id=getattr(lead, "ghl_location_id", None) or None))
+        try:
+            from services.activity_log import log_event
+            log_event(lead.id, "opp_value_mirrored" if ok else "opp_value_mirror_failed",
+                      f"GHL deal value {'set to' if ok else 'not set to'} ${cents / 100:,.2f}",
+                      {"opportunity_id": opp, "value_cents": cents})
+        except Exception:  # noqa: BLE001 - the log is a nicety
+            pass
+        return ok
+    except Exception as e:  # noqa: BLE001
+        logger.warning("push_value_now failed for %s: %s", getattr(lead, "id", "?"), e)
+        return False
 
 
 def process(db, *, limit: int = 50, now: datetime | None = None) -> dict:

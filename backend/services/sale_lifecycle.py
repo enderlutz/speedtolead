@@ -219,9 +219,19 @@ def financials(db, sale) -> dict:
     }
 
 
+def deal_value_cents(sale) -> int:
+    """The one number a sold job carries on the dashboard AND on its GHL
+    card (Alan 2026-12-10: "like a mirror"): the final invoice total once
+    one exists, else the booked price plus change orders."""
+    final = _cents(getattr(sale, "final_invoiced_value_cents", 0))
+    return final if final > 0 else _cents(sale.current_value_cents)
+
+
 def _refresh(db, sale) -> dict:
     """Recompute the stored current value; queue a GHL value sync when it
-    moved. Returns financials()."""
+    moved, and push the deal value to GHL right away when it changed.
+    Returns financials()."""
+    before = deal_value_cents(sale)
     fin = financials(db, sale)
     if _cents(sale.current_value_cents) != fin["current_value_cents"]:
         sale.current_value_cents = fin["current_value_cents"]
@@ -234,7 +244,20 @@ def _refresh(db, sale) -> dict:
     if _cents(getattr(sale, "collected_revenue_cents", 0)) != fin["collected_revenue_cents"]:
         sale.collected_revenue_cents = fin["collected_revenue_cents"]
         sale.updated_at = _now()
+    if deal_value_cents(sale) != before and sale.status != "cancelled":
+        _mirror_value(db, sale.lead_id)
     return fin
+
+
+def _mirror_value(db, lead_id: str) -> None:
+    try:
+        from database import Lead
+        from services import sales_outbox
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if lead is not None:
+            sales_outbox.push_value_now(db, lead)
+    except Exception as e:  # noqa: BLE001 - a GHL hiccup never touches the money
+        logger.warning("sale_lifecycle: GHL value mirror failed for %s: %s", lead_id, e)
 
 
 def is_settled(db, sale) -> bool:

@@ -7275,6 +7275,12 @@ export interface FollowupTrackCard {
 export interface FollowupTrackColumn {
   number: number; day: string; purpose: string; kind: string; who: string; hot: boolean;
   count: number; calls_today: number; cards: FollowupTrackCard[];
+  /** What happens on this follow-up, for the VAs (1-12 for now; null after). */
+  guide?: FollowupGuide | null;
+}
+export interface FollowupGuide {
+  what: string; when: string; how: string[];
+  messages: { label: string; kind: string; text: string }[];
 }
 export interface FollowupTrack {
   columns: FollowupTrackColumn[]; total: number; calls_today: { lilly: number; alan: number };

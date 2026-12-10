@@ -17,7 +17,7 @@ import uuid
 import json
 import logging
 import httpx
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from config import get_settings
 from database import get_db, CallRecording, Lead
 import clock
@@ -1014,6 +1014,11 @@ def get_intent_backlog_status() -> dict:
     return dict(_intent_status)
 
 
+# Calls read before the package question existed are read again when they
+# are at most this many days old (Alan 2026-12-10).
+PACKAGE_REREAD_DAYS = 45
+
+
 def _open_lead_ids(db) -> set[str]:
     """Leads still worth calling — estimate sent, not yet closed or dead.
 
@@ -1021,12 +1026,21 @@ def _open_lead_ids(db) -> set[str]:
     disagree about who is in play.
     """
     from services.pipeline_stages import CALL_LIST_STAGE_IDS
-    return {
+    ids = {
         lid for (lid,) in db.query(Lead.id)
         .filter(Lead.ghl_pipeline_stage_id.in_(tuple(CALL_LIST_STAGE_IDS)))
         .filter(Lead.is_test == False)  # noqa: E712
         .all()
     }
+    # Leads the dashboard runs at Estimate Presented sit on Sterling Sales,
+    # not on an A/B stage, and are just as open (2026-12-10).
+    ids |= {
+        lid for (lid,) in db.query(Lead.id)
+        .filter(Lead.sales_owner == "dashboard", Lead.sales_stage == "estimate_sent")
+        .filter(Lead.is_test == False)  # noqa: E712
+        .all()
+    }
+    return ids
 
 
 def extract_intent_backlog(limit: int = 200, sleep_between: float = 0.3) -> dict:
@@ -1084,8 +1098,13 @@ def _extract_intent_backlog_inner(limit: int, sleep_between: float) -> dict:
 
         # A read without a brief predates the brief, and is read again — the
         # one-liner alone proved too thin to dial from.
-        done_ids = {r[0] for r in db.query(CallIntent.recording_id)
-                    .filter(CallIntent.brief.isnot(None), CallIntent.brief != "").all()}
+        # A recent read from before the package question (package_wanted
+        # NULL) is read again once, so the deal value can follow the package
+        # the customer named. Older calls are left alone.
+        recent = (datetime.now(timezone.utc) - timedelta(days=PACKAGE_REREAD_DAYS)).isoformat()
+        done_ids = {r[0] for r in db.query(CallIntent.recording_id, CallIntent.package_wanted, CallIntent.call_at)
+                    .filter(CallIntent.brief.isnot(None), CallIntent.brief != "").all()
+                    if r[1] is not None or (r[2] or "") < recent}
         rows = (
             db.query(CallRecording.id, CallRecording.lead_id, CallRecording.created_at)
             .filter(CallRecording.lead_id.in_(tuple(open_ids)))
@@ -1152,6 +1171,7 @@ def _extract_intent_backlog_inner(limit: int, sleep_between: float) -> dict:
                 # pre-brief row for re-reading, so never store one.
                 brief=(result.get("brief") or "").strip() or "-",
                 quoted_price_mentioned=result["quoted_price_mentioned"],
+                package_wanted=result.get("package_wanted") or "",
                 # When the call happened, so the list can headline the
                 # latest CALL rather than the latest read.
                 call_at=created_at or "",
@@ -1159,6 +1179,15 @@ def _extract_intent_backlog_inner(limit: int, sleep_between: float) -> dict:
             ))
             d.commit()
             _intent_status["extracted"] += 1
+            if result.get("package_wanted") and lead is not None:
+                # The customer named a package: the deal value follows it.
+                try:
+                    from services.sales_stage import value_changed
+                    value_changed(d, lead)
+                    d.commit()
+                except Exception as e:  # noqa: BLE001 - never stops the backlog
+                    d.rollback()
+                    logger.warning(f"Deal value update failed for {lead_id}: {e}")
         except Exception as e:
             logger.warning(f"Intent extraction failed for {rec_id}: {e}")
             _intent_status["failed"] += 1

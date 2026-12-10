@@ -6,9 +6,9 @@
 // GET /api/sales-board/followup-track; nothing here sends or changes anything.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle2, Hourglass, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
+import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Hourglass, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getCurrentUser, salesApi, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
+import { getCurrentUser, salesApi, type FollowupGuide, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
 type Pick = number | "calls";
@@ -129,6 +129,7 @@ export default function FollowUpTrack() {
             {col.day} · {(KIND[col.kind] || KIND.sms).label}{col.who ? ` by ${col.who}` : ""} · {col.count} {col.count === 1 ? "customer" : "customers"}
           </p>
         ) : null}
+        {col?.guide ? <GuidePanel key={col.number} guide={col.guide} /> : null}
         {!shown.length ? (
           <p className="mt-2 rounded-xl border border-dashed p-6 text-center text-[15px] text-muted-foreground">
             {current === "calls" ? "No follow-up calls fall on today." : "Nobody is on this one right now."}
@@ -140,6 +141,38 @@ export default function FollowUpTrack() {
         )}
         {hidden > 0 ? <p className="p-2 text-center text-sm text-muted-foreground">+{hidden} more not shown (newest estimates first)</p> : null}
       </div>
+    </div>
+  );
+}
+
+// What happens on the picked follow-up, for the VAs (Alan 2026-12-10): the
+// plain steps and the exact words, straight from Sequence B. Closed until
+// tapped so the customers stay on screen.
+function GuidePanel({ guide }: { guide: FollowupGuide }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-2 rounded-xl border border-border bg-muted/30">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left">
+        <span className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
+          <BookOpen className="h-4 w-4 shrink-0" />What happens on this follow-up
+        </span>
+        <ChevronDown className={cn("h-5 w-5 shrink-0 transition-transform", open && "rotate-180")} />
+      </button>
+      {open ? (
+        <div className="space-y-3 border-t border-border px-3 pb-3 pt-2">
+          <p className="text-[15px] font-semibold">{guide.what}</p>
+          <ul className="list-disc space-y-1 pl-5 text-[15px]">
+            {guide.how.map((h, i) => <li key={i}>{h}</li>)}
+          </ul>
+          {guide.messages.map((m, i) => (
+            <div key={i} className="rounded-lg border border-border bg-card p-3">
+              <p className="text-[14px] font-bold">{m.kind}{m.label && m.label !== m.kind ? ` · ${m.label}` : ""}</p>
+              <p className="mt-1 whitespace-pre-line text-[15px] leading-relaxed">{m.text}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

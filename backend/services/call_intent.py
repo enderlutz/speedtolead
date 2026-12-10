@@ -46,6 +46,9 @@ _CACHE_MIN_CHARS = 5_000
 
 TEMPERATURES = ("hot", "warm", "cold", "unknown")
 
+# The three packages, as the estimate's tiers name them.
+PACKAGES = ("essential", "signature", "legacy")
+
 BLOCKERS = (
     "price", "timing", "spouse_or_partner", "competitor", "scope_unclear",
     "access", "waiting_on_us", "none", "unknown",
@@ -73,7 +76,8 @@ Return ONLY a JSON object, no prose around it:
   "temperature": "hot | warm | cold | unknown",
   "one_line": "One line Alan reads in two seconds before he dials.",
   "brief": "Three to five plain sentences for the person making the next call: what the customer wants (which sides, color, tier if they picked one), where it stands (what was quoted or sent and when, what they said last), what is in the way, and what to do or say on this call. Only what the transcript supports.",
-  "quoted_price_mentioned": true or false
+  "quoted_price_mentioned": true or false,
+  "package_wanted": "ONE of: essential | signature | legacy | none. The package the CUSTOMER said they want or like best (Essential Seal, Signature Finish, Legacy Finish). none if they never said, only asked about them, or only the rep named or recommended one."
 }
 
 HOW TO JUDGE TEMPERATURE — about the customer buying, not about call quality:
@@ -94,6 +98,11 @@ RULES:
 - If the transcript is empty, unintelligible or clearly not a customer call,
   return temperature "unknown" and leave the text fields empty.
 - Do not include advice for the rep. That is another system's job.
+- "package_wanted" needs the customer's own choice ("let's do the Legacy", "I
+  like the solid one best", "the middle one", "yes, the Signature"). A rep
+  saying "most people pick Signature" with no yes from the customer is none.
+  Solid stain = legacy, semi-transparent = signature, clear sealer = essential.
+  If they changed their mind on the call, use their last choice.
 """
 
 
@@ -115,6 +124,7 @@ def _empty(reason: str = "", *, ok: bool = False) -> dict:
         "one_line": reason,
         "brief": "",
         "quoted_price_mentioned": False,
+        "package_wanted": "",
     }
 
 
@@ -278,6 +288,7 @@ def intent_fields(parsed: dict) -> dict:
         "one_line": str(parsed.get("one_line") or "").strip(),
         "brief": str(parsed.get("brief") or "").strip()[:1500],
         "quoted_price_mentioned": bool(parsed.get("quoted_price_mentioned")),
+        "package_wanted": _coerce(parsed.get("package_wanted", ""), PACKAGES, ""),
     }
 
 
