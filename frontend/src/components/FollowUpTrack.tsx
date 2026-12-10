@@ -92,7 +92,7 @@ export default function FollowUpTrack() {
 
       {/* 1 through 27 across the top. */}
       <div className="rounded-2xl border bg-card p-2">
-        <p className="px-1 pb-2 text-[14px] text-muted-foreground">{data.total} {data.total === 1 ? "customer" : "customers"} enrolled in Sequence B. Tap a number to see who is on it.</p>
+        <p className="px-1 pb-2 text-[14px] text-muted-foreground">{data.total} {data.total === 1 ? "customer" : "customers"} enrolled in Sequence B. Tap a number to see who is on it and what happens on it.</p>
         <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Follow-ups 1 to 27">
           {data.columns.map((c) => {
             const Icon = (KIND[c.kind] || KIND.sms).icon;
@@ -130,6 +130,9 @@ export default function FollowUpTrack() {
           </p>
         ) : null}
         {col?.guide ? <GuidePanel key={col.number} guide={col.guide} /> : null}
+        {current === "calls" ? (
+          <p className="mt-1 text-[14px] text-muted-foreground">Tap a follow-up number above to see exactly what happens on it (1 to 12).</p>
+        ) : null}
         {!shown.length ? (
           <p className="mt-2 rounded-xl border border-dashed p-6 text-center text-[15px] text-muted-foreground">
             {current === "calls" ? "No follow-up calls fall on today." : "Nobody is on this one right now."}
@@ -146,10 +149,10 @@ export default function FollowUpTrack() {
 }
 
 // What happens on the picked follow-up, for the VAs (Alan 2026-12-10): the
-// plain steps and the exact words, straight from Sequence B. Closed until
-// tapped so the customers stay on screen.
+// plain steps and the exact words, straight from Sequence B. Open when a
+// number is picked; one tap folds it away to see the customers.
 function GuidePanel({ guide }: { guide: FollowupGuide }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   return (
     <div className="mt-2 rounded-xl border border-border bg-muted/30">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
