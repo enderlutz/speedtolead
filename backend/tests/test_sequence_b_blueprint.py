@@ -58,18 +58,12 @@ def test_pending_and_placeholders_never_send():
 
 def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
     f = facts(name="Michael")
-    call, vm, backup = text(7, f)
-    assert call == ("Hey Michael! It's Amy with Sterling Fence Staining. I wanted to get a better idea of the timeframe "
-                    "you had in mind for your fence project.\n\nWere you hoping to get it taken care of this month, or "
-                    "were you thinking a little further down the road?\n\nThe reason I ask is that we're currently "
-                    "including the second coat of stain at no additional cost for customers who book by December 25. "
-                    "I just wanted to make sure you had the opportunity to take advantage of that!")
-    assert vm == ("Hey Michael, it's Amy with Sterling Fence Staining! Just wanted to get a better idea of your plans "
-                  "for your fence and remind you that our Christmas special includes a free second coat of stain when "
-                  "you book by December 25. Hope you're having a great day!")
-    assert backup == ("Hey Michael! Were you hoping to get your fence stained sometime this month or a little further "
-                      "down the road? Just wanted to make sure you knew that we're including the second coat of stain "
-                      "for free when you book by December 25!")
+    call, vm, backup = text(7, f)                     # #7 is the video check, the same with or without an offer
+    assert call == ("Hey Michael! It's Amy with Sterling Fence Staining. I just wanted to see if you got a chance "
+                    "to watch the quick video we sent you yesterday?")
+    assert vm == ("Hey Michael, it's Amy with Sterling Fence Staining! Just wanted to see if you got a chance to "
+                  "watch the quick video we sent you yesterday. Feel free to call or text us anytime. Have a great day!")
+    assert backup == "Hey Michael! Did you get a chance to watch the quick video we sent you yesterday?"
     assert text(9, f) == ["Hey Michael! We'd love to have you take advantage of our Christmas fence restoration special "
                           "this year. We're including a second coat of stain at no additional cost for homeowners who "
                           "book by December 25. Would you be interested?"]
@@ -78,7 +72,7 @@ def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
 def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
     call, vm, backup = text(7, facts(), None)
     assert "December" not in call + vm + backup and "second coat" not in call + vm + backup
-    assert backup.startswith("Hey Michael! Quick question - were you hoping")   # dash made plain for texts
+    assert "timeframe" not in call + vm + backup and "further down the road" not in call + vm + backup
     p9 = bp.preview(9, facts(), None)[0]
     assert p9.variant.key == "no_offer" and p9.blocked == ""                      # owner approved 2026-12-05
 
@@ -475,8 +469,11 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     s7 = next(s for s in out["slots"] if s["number"] == 7)
     vs = {v["key"]: v for v in s7["versions"]}
     assert set(vs) == {v.key for v in bp.slot(7).variants}            # every version shown, not one customer's
-    assert "December 25" in vs["call_offer"]["text"] and vs["call_offer"]["offer_bits"]
-    assert "December" not in vs["call"]["text"] and "Michael" in vs["call"]["text"]
+    assert "watch the quick video" in vs["call"]["text"] and "Michael" in vs["call"]["text"]
+    s9 = next(s for s in out["slots"] if s["number"] == 9)
+    v9 = {v["key"]: v for v in s9["versions"]}
+    assert "December 25" in v9["offer"]["text"] and v9["offer"]["offer_bits"]
+    assert "December" not in v9["no_offer"]["text"]
     s14 = next(s for s in out["slots"] if s["number"] == 14)
     assert [m["type"] for m in s14["versions"][0]["media"]] == ["image"] * 3
     s22 = next(s for s in out["slots"] if s["number"] == 22)

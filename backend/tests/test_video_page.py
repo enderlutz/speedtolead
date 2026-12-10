@@ -111,7 +111,7 @@ def test_6_text_blocks_without_a_secure_link():
     assert fc.render(body, {"first_name": "Ana", "video_url": "http://x.com/difference"}).blocked == "unverified_video_url"
     r = fc.render(body, {"first_name": "Ana", "video_url": "https://estimate.sterlingfencetx.com/difference?v=abcdEFGH1234"})
     assert not r.blocked and r.text.endswith("https://estimate.sterlingfencetx.com/difference?v=abcdEFGH1234")
-    assert r.text.startswith("Hey Ana! I wanted to give you a quick behind-the-scenes look")
+    assert r.text.startswith("Hey Ana! I wanted to give you a behind-the-scenes look")
 
 
 def test_page_and_video_are_the_approved_files():

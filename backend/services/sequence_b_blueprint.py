@@ -40,11 +40,14 @@ from services.followup_copy import Rendered, first_name, render
 # v5 (2026-12-10): #3 is one picture text for everyone (owner: "everybody
 # should get that"), color samples line added, picture from the same area first.
 # v6 (2026-12-10): #5's written-out review uses a plain comma, not a long dash.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v6"
+# v7 (2026-12-10): #6 says what the link is: "Here's a quick 30-second video:" (the video is 33 s).
+# v8 (2026-12-10): #7 only asks whether they watched the video "we sent you yesterday" (no timing
+#     question, no offer). The engine drops "yesterday" when #6 didn't really go out the day before.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v8"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
-OFFER_CLAUSE_KEYS = ("vm_initial", "s7_call", "s7_vm", "s7_backup", "s9_sms", "s12_call", "s12_vm", "s12_backup")
+OFFER_CLAUSE_KEYS = ("vm_initial", "s9_sms", "s12_call", "s12_vm", "s12_backup")
 
 
 @dataclass(frozen=True)
@@ -334,45 +337,29 @@ SLOTS: tuple[Slot, ...] = (
                "Owner-approved no-video text does not exist yet: without a link the step waits.",
          variants=(
              Variant("video_link", "sms",
-                     "Hey [first_name]! I wanted to give you a quick behind-the-scenes look at what goes into restoring "
-                     "a fence here at Sterling!\n\n[video_url]",
+                     "Hey [first_name]! I wanted to give you a behind-the-scenes look at what goes into restoring "
+                     "a fence here at Sterling! Here's a quick 30-second video:\n\n[video_url]",
                      "Verified video page live", asset="process_video"),
          )),
-    Slot(7, "Day 4, whole day", "Project timing + active promotion", "call_task", "approved", offset=4 * D,
+    Slot(7, "Day 4, whole day", "Did they watch the video?", "call_task", "approved", offset=4 * D,
          call_day=True,
-         notes="Owner 2026-12-05: Lilly gets the whole 4th calendar day (no 2-hour grace). Task at the day's "
-               "opening, one afternoon reminder, backup text 15 min before closing if never called. Offer "
-               "resolved right before the call/voicemail/text. If timing is already known, acknowledge it.",
+         notes="Owner 2026-12-10: the call only asks whether they got a chance to watch #6's video, nothing "
+               "else (no timing question, no offer). Asked only when #6's video text really went out; "
+               "otherwise #7 is skipped. Says yesterday only when #6 went out the day before (Houston). Lilly gets the whole 4th calendar day (owner 2026-12-05): task at "
+               "the day's opening, one afternoon reminder, backup text 15 min before closing if never called.",
          variants=(
              Variant("call", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I wanted to get a better idea of the "
-                     "timeframe you had in mind for your fence project.\n\n"
-                     "Were you hoping to get it taken care of this month, or were you thinking a little further down "
-                     "the road?",
-                     "Call, no active offer"),
-             Variant("call_offer", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I wanted to get a better idea of the "
-                     "timeframe you had in mind for your fence project.\n\n"
-                     "Were you hoping to get it taken care of this month, or were you thinking a little further down "
-                     "the road?\n\n[offer:s7_call]",
-                     "Call, active offer", uses_offer=True),
-             Variant("vm_offer", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling Fence Staining! Just wanted to get a better idea of "
-                     "your plans for your fence and remind you that [offer:s7_vm] Hope you're having a great day!",
-                     "Voicemail, active offer", uses_offer=True),
-             Variant("vm_no_offer", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling Fence Staining! I just wanted to get a better idea of "
-                     "the timeframe you had in mind for your fence project. Whenever you get a chance, feel free to give "
-                     "us a quick call or text. Hope you're having a great day!",
-                     "Voicemail, no active offer (proposed natural fallback)"),
-             Variant("backup_offer", "backup_sms",
-                     "Hey [first_name]! Were you hoping to get your fence stained sometime this month or a little "
-                     "further down the road? [offer:s7_backup]",
-                     "Backup text, active offer", uses_offer=True),
-             Variant("backup_no_offer", "backup_sms",
-                     "Hey [first_name]! Quick question — were you hoping to get your fence stained sometime this month, "
-                     "or were you thinking a little further down the road?",
-                     "Backup text, no active offer"),
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I just wanted to see if you got a "
+                     "chance to watch the quick video we sent you yesterday?",
+                     "Call"),
+             Variant("voicemail", "voicemail",
+                     "Hey [first_name], it's [agent] with Sterling Fence Staining! Just wanted to see if you got a "
+                     "chance to watch the quick video we sent you yesterday. Feel free to call or text us anytime. "
+                     "Have a great day!",
+                     "Voicemail"),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! Did you get a chance to watch the quick video we sent you yesterday?",
+                     "Backup text, if never reached that day"),
          )),
     Slot(8, "Day 5 +120h", "Thinking of you", "mms", "approved", offset=120 * H,
          notes="Same photo for everyone. [city] is the customer's city, never the pictured job's. "
@@ -785,10 +772,7 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
     if n == 6:
         return [variant(6, "video_link")]
     if n == 7:
-        call = variant(7, "call_offer") if has("s7_call") else variant(7, "call")
-        vm = variant(7, "vm_offer") if has("s7_vm") else variant(7, "vm_no_offer")
-        bk = variant(7, "backup_offer") if has("s7_backup") else variant(7, "backup_no_offer")
-        return [call, vm, bk]
+        return [variant(7, "call"), variant(7, "voicemail"), variant(7, "backup")]
     if n == 11:
         v = variant(11, "video_email")
         use_video = (v.approved and facts.owner_video_on and facts.assets_ready.get("owner_video")

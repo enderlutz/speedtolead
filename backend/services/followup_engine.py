@@ -738,6 +738,37 @@ def _family_due(run: FollowUpRun, step: FollowUpStep, seq: FollowUpSequence) -> 
     return cand.astimezone(timezone.utc)  # pragma: no cover
 
 
+def _slot_sent_at(run: FollowUpRun, n: int) -> Optional[datetime]:
+    """When this run's blueprint slot n really went out (sent, or shadow-sent),
+    its backup text included. None when it never did."""
+    from sqlalchemy.orm import object_session
+    db = object_session(run)
+    if db is None:
+        return None
+    step = None
+    for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == run.sequence_id).all():
+        r = _blueprint_ref(st)
+        if r is not None and int(r.get("slot") or 0) == n:
+            step = st
+            break
+    if step is None:
+        return None
+    keys = [f"{run.id}:{step.position}", f"{run.id}:{step.position}:backup"]
+    evs = db.query(FollowUpEvent).filter(FollowUpEvent.idempotency_key.in_(keys),
+                                         FollowUpEvent.outcome.in_(("sent", "shadow"))).all()
+    times = [t for t in (_parse_iso(e.created_at) for e in evs) if t is not None]
+    if not times:
+        return None
+    return max(t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in times)
+
+
+def _was_yesterday(sent_at: datetime, now: datetime) -> bool:
+    """True when sent_at fell on the Houston calendar day before now's (#7 says
+    "the video we sent you yesterday" only when it's true)."""
+    tz = ZoneInfo("America/Chicago") if ZoneInfo else timezone.utc
+    return (now.astimezone(tz).date() - sent_at.astimezone(tz).date()).days == 1
+
+
 def _actual_sends(run: FollowUpRun, n: int) -> Optional[dict]:
     """{earlier slot: when it actually went out} for a slot timed from an
     earlier slot's real send (#5 = 3 hours after #4 really went out, owner
@@ -749,26 +780,8 @@ def _actual_sends(run: FollowUpRun, n: int) -> Optional[dict]:
         return None
     if prev_n is None:
         return None
-    from sqlalchemy.orm import object_session
-    db = object_session(run)
-    if db is None:
-        return None
-    prev = None
-    for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == run.sequence_id).all():
-        r = _blueprint_ref(st)
-        if r is not None and int(r.get("slot") or 0) == prev_n:
-            prev = st
-            break
-    if prev is None:
-        return None
-    keys = [f"{run.id}:{prev.position}", f"{run.id}:{prev.position}:backup"]
-    evs = db.query(FollowUpEvent).filter(FollowUpEvent.idempotency_key.in_(keys),
-                                         FollowUpEvent.outcome.in_(("sent", "shadow"))).all()
-    times = [t for t in (_parse_iso(e.created_at) for e in evs) if t is not None]
-    if not times:
-        return None
-    last = max(t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in times)
-    return {prev_n: last}
+    last = _slot_sent_at(run, prev_n)
+    return {prev_n: last} if last is not None else None
 
 
 def family_schedule(run: FollowUpRun, steps: list[FollowUpStep], seq: FollowUpSequence) -> list[dict]:
@@ -1155,7 +1168,15 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                     caller, agent = "", ""
             else:
                 caller, agent = "", ""
-            why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent)
+            video_at = _slot_sent_at(run, 6) if int(bp_ref.get("slot") or 0) == 7 else None
+            if int(bp_ref.get("slot") or 0) == 7 and video_at is None:
+                # #7 asks "did you get a chance to watch the video?": only when #6 sent it.
+                why, bp_out = "blueprint:video_not_sent", None
+            else:
+                why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent)
+                if bp_out is not None and video_at is not None and not _was_yesterday(video_at, due):
+                    bp_out = (bp_out[0], bp_out[1].replace("we sent you yesterday", "we sent you"),
+                              *bp_out[2:])
             if why:
                 if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
                                "blocked_unapproved") is None:

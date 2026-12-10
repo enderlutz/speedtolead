@@ -41,12 +41,6 @@ CHRISTMAS_2026 = {
     "ends_at": _houston_midnight(2026, 12, 26),     # through Dec 25, Houston
     "clauses": {
         "vm_initial": "We also have a Christmas special going on right now, which I've included in your estimate.",
-        "s7_call": "The reason I ask is that we're currently including the second coat of stain at no additional "
-                   "cost for customers who book by December 25. I just wanted to make sure you had the opportunity "
-                   "to take advantage of that!",
-        "s7_vm": "our Christmas special includes a free second coat of stain when you book by December 25.",
-        "s7_backup": "Just wanted to make sure you knew that we're including the second coat of stain for free when "
-                     "you book by December 25!",
         "s9_sms": "We'd love to have you take advantage of our Christmas fence restoration special this year. "
                   "We're including a second coat of stain at no additional cost for homeowners who book by December 25.",
     },

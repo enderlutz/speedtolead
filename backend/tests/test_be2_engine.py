@@ -1305,3 +1305,80 @@ def _to_four_at(db, clock, lead, run, monkeypatch, when):
     clock.now = when
     _tick(db, run)
     return run, emails, texts
+
+
+# ── #6: the process video link (2026-12-10) ─────────────────────────────
+
+def test_six_texts_the_live_video_page_link(db, clock, sends):
+    from database import SystemConfig
+    SystemConfig.set(db, "sequence_b_video_url", "https://estimate.sterlingfencetx.com/difference")
+    db.commit()
+    _seed_blueprint(db, approve=(5,))
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 5
+    db.commit()
+    clock.now = _due(db, run, 5) + timedelta(minutes=1)
+    _tick(db, run)
+    assert len(sends) == 1 and sends[0][0] == "sms"
+    assert sends[0][2] == ("Hey Test! I wanted to give you a behind-the-scenes look at what goes into "
+                           "restoring a fence here at Sterling! Here's a quick 30-second video:"
+                           "\n\nhttps://estimate.sterlingfencetx.com/difference")
+
+
+def test_six_waits_without_the_video_link(db, clock, sends):
+    _seed_blueprint(db, approve=(5,))
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 5
+    db.commit()
+    clock.now = _due(db, run, 5) + timedelta(minutes=1)
+    _tick(db, run)
+    assert sends == []
+
+
+# ── #7: "did you get a chance to watch the video?" (2026-12-10) ─────────
+
+def _to_seven(db, clock, *, video_sent: bool):
+    from database import SystemConfig
+    if video_sent:
+        SystemConfig.set(db, "sequence_b_video_url", "https://estimate.sterlingfencetx.com/difference")
+        db.commit()
+    _seed_blueprint(db, approve=(5, 6))
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 5
+    db.commit()
+    clock.now = _due(db, run, 5) + timedelta(minutes=1)
+    _tick(db, run)                                   # #6: the video text (or blocked without a link)
+    db.refresh(run)
+    clock.now = _due(db, run, 6) + timedelta(minutes=1)
+    _tick(db, run)                                   # #7
+    return run
+
+
+def test_seven_asks_about_the_video_once_six_sent_it(db, clock, sends):
+    run = _to_seven(db, clock, video_sent=True)
+    ev = [e for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
+    assert ev and ev[0].outcome not in ("blocked_unapproved",)
+    assert "blueprint:video_not_sent" not in (ev[0].payload or "")
+
+
+def test_seven_is_skipped_when_the_video_never_went_out(db, clock, sends):
+    run = _to_seven(db, clock, video_sent=False)
+    ev = [e for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
+    assert ev and ev[0].outcome == "blocked_unapproved"
+    assert "video_not_sent" in ev[0].payload
+
+
+def test_seven_says_yesterday_only_when_true():
+    from zoneinfo import ZoneInfo
+    hou = ZoneInfo("America/Chicago")
+    fri8 = datetime(2026, 12, 11, 8, 0, tzinfo=hou)
+    assert fe._was_yesterday(datetime(2026, 12, 10, 15, 30, tzinfo=hou), fri8)       # Thu afternoon -> yes
+    assert not fe._was_yesterday(datetime(2026, 12, 11, 7, 59, tzinfo=hou), fri8)    # same morning -> no
+    assert not fe._was_yesterday(datetime(2026, 12, 9, 15, 0, tzinfo=hou), fri8)     # two days ago -> no
+    assert fe._was_yesterday(datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc), fri8)  # Thu 10 PM Houston
