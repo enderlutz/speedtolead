@@ -58,7 +58,8 @@ def city_from_address(address: str) -> str:
     return ""
 
 
-def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: str = "") -> "bp.LeadFacts":
+def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: str = "",
+               now=None) -> "bp.LeadFacts":
     """`anchor` = when the estimate went out. With it, the walkthrough wording
     is used when somebody explained the packages on a call around that time
     (services.walkthrough); without it, the safe no-walkthrough wording.
@@ -88,7 +89,21 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
         assets_ready=assets if assets is not None else assets_ready(db),
         video_url=video_url(db),
         article_url=article_url(),
+        days_since_estimate=_days_since(anchor, now),
     )
+
+
+def _days_since(anchor, now=None) -> Optional[int]:
+    """#12: Houston calendar days from the estimate going out to today
+    (30 = the real one-month anniversary). None when the date is unknown."""
+    if anchor is None:
+        return None
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo("America/Chicago")
+    a = anchor if anchor.tzinfo else anchor.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return (now.astimezone(tz).date() - a.astimezone(tz).date()).days
 
 
 def offer_snapshot(db) -> Optional[dict]:

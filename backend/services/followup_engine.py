@@ -899,7 +899,7 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
     try:
-        facts = live.lead_facts(db, lead, anchor=anchor, agent=agent)
+        facts = live.lead_facts(db, lead, anchor=anchor, agent=agent, now=_now_dt())
         if email_failed:
             facts.email_failed = True          # a CONFIRMED email failure: #4's text version
         touches = bp.preview(int(ref["slot"]), facts, live.offer_snapshot(db))
@@ -1455,7 +1455,8 @@ def _send_call_backup(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref:
     if db.query(FollowUpEvent.id).filter(FollowUpEvent.idempotency_key == key).first():
         return "done"
     shadow = _family_shadow(db, run)
-    touches = bp.preview(int(ref["slot"]), live.lead_facts(db, lead, anchor=_run_anchor(run), agent="Lilly"),
+    touches = bp.preview(int(ref["slot"]), live.lead_facts(db, lead, anchor=_run_anchor(run), agent="Lilly",
+                                                             now=now),
                          live.offer_snapshot(db))                        # the backup text names nobody
     backup = next((t for t in touches if t.variant.channel == "backup_sms" and not t.blocked), None)
     base = {"step_position": step.position, "kind": "call_backup_sms", "due_at": due_at.isoformat(),

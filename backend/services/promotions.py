@@ -82,10 +82,6 @@ NEW_YEAR_2027_EXAMPLE = {
     "clauses": {
         "s12_call": "We're currently running our New Year's fence restoration special, where we're including a "
                     "second coat of stain at no additional cost for homeowners who book by January 31.",
-        "s12_vm": "our New Year's fence restoration special. We're including a second coat of stain at no "
-                  "additional cost for homeowners who book by January 31.",
-        "s12_backup": "We're currently running our New Year's fence restoration special, which includes a second "
-                      "coat of stain at no additional cost when you book by January 31.",
     },
 }
 

@@ -52,8 +52,10 @@ def test_blueprint_is_valid_and_27_slots():
 
 
 def test_pending_and_placeholders_never_send():
-    for n in (12, 20, 27):                                          # #10, #11 approved 2026-12-05
+    for n in (20, 27):                                              # #10, #11 approved 2026-12-05
         assert all(t.blocked for t in bp.preview(n, facts(), OFFER)) or not bp.slot(n).variants
+    # #12 (2026-12-10): the call is approved; the new voicemail + text wait for Alan.
+    assert [bool(t.blocked) for t in bp.preview(12, facts(days_since_estimate=30), OFFER)] == [False, True, True]
 
 
 def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
@@ -313,33 +315,108 @@ def test_full_day_call_outcomes():
     assert D(now=at(9), attempts=[], times=t, call_allowed=False, sms_allowed=False).action == "suppress"
 
 
-def test_12_scripts_with_offer_and_closing_question():
+def _s12(offer=None, **kw):
+    f = bp.LeadFacts(**{"name": "Michael", "agent": "Lilly", "days_since_estimate": 30, **kw})
+    return bp.preview(12, f, offer)
+
+
+S12_OPENING_EXACT = (
+    "Hey Michael! It's Lilly with Sterling Fence Staining. How have you been?\n\n(Pause and listen.)\n\n"
+    "Well, believe it or not, today marks our one-month anniversary since we sent you your estimate, so happy "
+    "anniversary to us! Haha.\n\nBut in all seriousness, we just wanted to thank you for your time and for "
+    "considering us to take care of your fence.\n\nI was just curious, did you end up getting your fence taken "
+    "care of, or is that something you've decided to hold off on for now?")
+
+
+def test_12_anniversary_check_in_no_offer():
+    """Owner 2026-12-10: thank-you first, any answer is fine, no closing question."""
+    for off in (None, {"clauses": promotions.CHRISTMAS_2026["clauses"]},
+                {"clauses": promotions.NEW_YEARS_2026["clauses"]}):     # neither has #12 wording
+        ts = _s12(off)
+        assert [t.variant.key for t in ts] == ["call", "voicemail", "backup"]
+        call = ts[0].rendered.text
+        assert call.startswith(S12_OPENING_EXACT) and not ts[0].blocked
+        for bit in ("NOT DONE YET", "STILL CONSIDERING", "WAITING / PUTTING IT OFF",
+                    "HIRED SOMEONE ELSE / ALREADY DONE", "NOT INTERESTED / PLANS CHANGED", "INTERESTED"):
+            assert bit in call
+        assert "current special" not in call and "second coat" not in call.lower()
+    low = call.lower()
+    for banned in ("holding you back", "earn your business", "while we have this available",
+                   "would you be interested in getting something scheduled", "christmas", "december"):
+        assert banned not in low
+    assert "Would it be helpful if I went over a few available dates with you?" in call
+    assert "[" not in call and "]" not in call
+
+
+def test_12_offer_is_only_a_call_talking_point():
     ny = {"clauses": promotions.NEW_YEAR_2027_EXAMPLE["clauses"]}
-    call, vm, bk = [t.rendered.text for t in bp.preview(12, bp.LeadFacts(name="Michael", agent="Lilly"), ny)]
-    assert call == ("Hey Michael! It's Lilly with Sterling Fence Staining. How have you been?\n\n"
-                    "It's been about a month since we put together your fence staining estimate, and I wanted to see "
-                    "if that's still something you're looking to get taken care of.\n\n"
-                    "We're currently running our New Year's fence restoration special, where we're including a second "
-                    "coat of stain at no additional cost for homeowners who book by January 31.\n\n"
-                    "I wanted to make sure you had the opportunity to take advantage of that. Would you be interested "
-                    "in getting something scheduled while we have this available?")
-    assert vm == ("Hey Michael! It's Lilly with Sterling Fence Staining. I wanted to personally reach out and let you "
-                  "know about our New Year's fence restoration special. We're including a second coat of stain at no "
-                  "additional cost for homeowners who book by January 31. We'd love the opportunity to earn your "
-                  "business. Hope you're having a great day!")
-    assert bk == ("Hey Michael! We're currently running our New Year's fence restoration special, which includes a "
-                  "second coat of stain at no additional cost when you book by January 31. I wanted to make sure you "
-                  "had the opportunity to take advantage of it. Would you be interested in getting something "
-                  "scheduled while we have this available?")
+    call, vm, bk = _s12(ny)
+    assert call.variant.key == "call_offer" and not call.blocked
+    assert call.rendered.text.startswith(S12_OPENING_EXACT)
+    assert ("INTERESTED: answer their question first. Then: \"Oh, and before I forget, I did want to make sure "
+            "you were aware of our current special. We're currently running our New Year's fence restoration "
+            "special, where we're including a second coat of stain at no additional cost for homeowners who book "
+            "by January 31. I figured that might be helpful for you to know while you're weighing your "
+            "options.\"") in call.rendered.text
+    # voicemail and text are the same with or without an offer, and never carry it
+    _, vm0, bk0 = _s12(None)
+    assert vm.rendered.text == vm0.rendered.text and bk.rendered.text == bk0.rendered.text
+    for t in (vm, bk):
+        assert "special" not in t.rendered.text and "second coat" not in t.rendered.text
+    assert bp.OFFER_CLAUSE_KEYS == ("vm_initial", "s9_sms", "s12_call")
+    # an offer missing its #12 sentence = the no-offer call, never a raw token
+    assert _s12({"clauses": {"s9_sms": "x"}})[0].variant.key == "call"
+    assert _s12({"clauses": {"s12_call": ""}})[0].variant.key == "call"
 
 
-def test_12_no_offer_versions_wait_for_approval_and_christmas_has_no_12_wording():
-    for off in (None, {"clauses": promotions.CHRISTMAS_2026["clauses"]}):
-        ts = bp.preview(12, bp.LeadFacts(name="Michael", agent="Lilly"), off)
-        assert [t.variant.key for t in ts] == ["call", "vm_no_offer", "backup_no_offer"]
-        assert all(t.blocked == "wording not approved yet" for t in ts)
-    assert "December" not in " ".join(t.rendered.text for t in ts)
-    assert promotions.NEW_YEAR_2027_EXAMPLE["conditions"].count("PLANNED")
+def test_12_voicemail_and_text_wording_and_hold():
+    _, vm, bk = _s12()
+    assert vm.rendered.text == ("Hey Michael! It's Lilly with Sterling Fence Staining. Believe it or not, it's "
+                                "already been about a month since we sent you your estimate. Happy one-month "
+                                "anniversary to us! Haha. Just wanted to check in and see how things were going "
+                                "on your end. Either way, we really appreciate your time and hope you're doing well!")
+    assert bk.rendered.text == ("Hey Michael! Happy one-month estimate anniversary! \U0001F602 It's Lilly with "
+                                "Sterling. Just curious where things ended up with your fence project. Whether "
+                                "you've gotten it done, put it on hold, or are still considering it, it's totally "
+                                "fine either way!")
+    assert (bk.rendered.encoding, bk.rendered.segments) == ("UCS-2", 4)      # the emoji makes it unicode: 4 parts
+    assert vm.blocked == bk.blocked == "wording not approved yet"            # until Alan OKs them
+    assert "STOP" not in bk.rendered.text
+
+
+def test_12_anniversary_claim_only_on_the_real_30th_day():
+    late = _s12(days_since_estimate=31)
+    assert "today marks" not in late[0].rendered.text
+    assert ("Well, believe it or not, it's already been about a month since we sent you your estimate.\n\n"
+            "We just wanted to thank you") in late[0].rendered.text
+    assert late[2].rendered.text.startswith("Hey Michael! It's been about a month since we sent your estimate! "
+                                            "It's Lilly with Sterling.")
+    unknown = _s12(days_since_estimate=None)
+    assert "month" not in unknown[0].rendered.text.split("I was just curious")[0]
+    assert "How have you been?\n\n(Pause and listen.)\n\nWe just wanted to thank you" in unknown[0].rendered.text
+    assert "month" not in unknown[1].rendered.text and "month" not in unknown[2].rendered.text
+    assert unknown[2].rendered.text.startswith("Hey Michael! It's Lilly with Sterling.")
+
+
+def test_12_missing_name_and_no_unresolved_tokens():
+    call, vm, bk = _s12(name="")
+    assert call.rendered.text.startswith("Hey there! It's Lilly") and bk.rendered.text.startswith("Hey there!")
+    for t in (call, vm, bk):
+        assert "[" not in t.rendered.text
+    # no caller on the task: never sent with a blank name
+    assert _s12(agent="")[0].blocked == "missing_agent"
+
+
+def test_12_screen_shows_six_cards_shared_vm_and_text_under_both():
+    vs = bp.example_versions(12, promotions.NEW_YEAR_2027_EXAMPLE["clauses"])
+    assert [(v["group"], v["channel"]) for v in vs] == [
+        ("An offer is running", "call_script"), ("An offer is running", "voicemail"),
+        ("An offer is running", "backup_sms"), ("No offer running", "call_script"),
+        ("No offer running", "voicemail"), ("No offer running", "backup_sms")]
+    assert vs[1]["text"] == vs[4]["text"] and vs[2]["text"] == vs[5]["text"]
+    assert vs[0]["text"].startswith(S12_OPENING_EXACT.replace("Michael", "Michael"))
+    assert bp.slot(12).purpose == "One-Month Anniversary Check-In"
+    assert bp.slot(12).call_day and bp.slot(12).offset == timedelta(days=30)
 
 
 def test_va_timeliness():

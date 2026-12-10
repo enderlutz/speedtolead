@@ -50,11 +50,14 @@ from services.followup_copy import Rendered, first_name, render
 #     wood from the elements." (no repairs/replacements money angle).
 # v12 (2026-12-10): #11 is the gratitude email (Option B), "Just wanted to say thank you"; the video
 #     version's wording approved, the video held (its words ask what's holding them back).
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v12"
+# v13 (2026-12-10): #12 is the One-Month Anniversary Check-In: thank-you-first call with talking points,
+#     offer only as an optional call talking point, one voicemail + one text for everyone (proposed).
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v13"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
-OFFER_CLAUSE_KEYS = ("vm_initial", "s9_sms", "s12_call", "s12_vm", "s12_backup")
+# #12 speaks an offer only in the call (owner 2026-12-10): no voicemail or text offer sentences.
+OFFER_CLAUSE_KEYS = ("vm_initial", "s9_sms", "s12_call")
 
 
 @dataclass(frozen=True)
@@ -241,6 +244,77 @@ PRE_SEQUENCE: tuple[Variant, ...] = (
             "Your personalized estimate: [estimate_link]",
             "Estimate delivery text (proposed, not finally approved)", approved=False),
 )
+
+
+# ── #12 One-Month Anniversary Check-In (owner 2026-12-10) ────────────────
+# The call is talking points for Lilly, not a script to read straight
+# through. [anniversary_*] are filled from the real days since the estimate
+# (see anniversary()); [offer_part] only in the offer version.
+_S12_CALL = (
+    "Hey [first_name]! It's [agent] with Sterling Fence Staining. How have you been?\n\n"
+    "(Pause and listen.)\n\n"
+    "[anniversary_call]just wanted to thank you for your time and for considering us to take care of your fence.\n\n"
+    "I was just curious, did you end up getting your fence taken care of, or is that something you've decided "
+    "to hold off on for now?\n\n"
+    "(Stop talking and let them explain. Any answer is a good answer. Use only the part below that fits.)\n\n"
+    "NOT DONE YET: \"Oh, okay! Is it something you're still considering, or have your plans changed a little?\" "
+    "(Listen. Not done doesn't mean they still want it.)\n\n"
+    "STILL CONSIDERING: \"Absolutely! Is there anything we could do on our end to make the decision a little "
+    "easier for you?\" (Let them say it in their own words. Help only with what they bring up.)\n\n"
+    "WAITING / PUTTING IT OFF: \"Totally understandable! Would you prefer that we reconnect sometime down the "
+    "road, or would you rather reach out to us whenever you're ready?\" (A date: set the call-back for it. "
+    "They'll reach out: write that down, no more sales follow-ups.)\n\n"
+    "HIRED SOMEONE ELSE / ALREADY DONE: \"Oh, okay! I hope everything turned out great for you. We really "
+    "appreciate you giving us the opportunity in the first place.\" (No offer, nothing about the other company. "
+    "Write down what happened; the follow-ups end.)\n\n"
+    "NOT INTERESTED / PLANS CHANGED: \"No worries whatsoever! Thank you for letting me know. We really "
+    "appreciate your time. Hope you have a wonderful rest of your day!\" (Write it down. Asked us to stop: "
+    "stop right away.)\n\n"
+    "INTERESTED: answer their question first.[offer_part] If they want to move ahead: \"Would it be helpful if "
+    "I went over a few available dates with you?\" Ready to book: help them book. Not ready: that's fine, "
+    "don't push."
+)
+_S12_OFFER_PART = (
+    " Then: \"Oh, and before I forget, I did want to make sure you were aware of our current special. "
+    "[offer:s12_call] I figured that might be helpful for you to know while you're weighing your options.\" "
+    "(Say it once, never again on the call.)"
+)
+# What the anniversary sentences say, by how sure we are of the date.
+_S12_ANNIVERSARY = {
+    "exact": {
+        "call": "Well, believe it or not, today marks our one-month anniversary since we sent you your estimate, "
+                "so happy anniversary to us! Haha.\n\nBut in all seriousness, we ",
+        "vm": "Believe it or not, it's already been about a month since we sent you your estimate. Happy one-month "
+              "anniversary to us! Haha. ",
+        "sms": "Happy one-month estimate anniversary! \U0001F602 ",
+    },
+    "about": {
+        "call": "Well, believe it or not, it's already been about a month since we sent you your estimate.\n\nWe ",
+        "vm": "Believe it or not, it's already been about a month since we sent you your estimate. Happy one-month "
+              "anniversary to us! Haha. ",
+        "sms": "It's been about a month since we sent your estimate! ",
+    },
+    "unknown": {"call": "We ", "vm": "", "sms": ""},
+}
+
+
+def anniversary(body: str, days_since_estimate: Optional[int]) -> str:
+    """#12: 'today marks our one-month anniversary' only on the real 30th
+    Houston day after the estimate; a later day says 'about a month'; an
+    unknown estimate date makes no month claim at all."""
+    if "[anniversary_" not in body:
+        return body
+    if days_since_estimate == 30:
+        k = "exact"
+    elif days_since_estimate is not None and days_since_estimate > 30:
+        k = "about"
+    else:
+        k = "unknown"
+    words = _S12_ANNIVERSARY[k]
+    for part in ("call", "vm", "sms"):
+        body = body.replace(f"[anniversary_{part}]", words[part])
+    return body
+
 
 SLOTS: tuple[Slot, ...] = (
     Slot(1, "Day 0 +5 min", "Gratitude", "sms", "approved", offset=5 * M, from_walkthrough=True,
@@ -449,45 +523,32 @@ SLOTS: tuple[Slot, ...] = (
                      "(wording approved 2026-12-10; the video itself waits on Alan)",
                      subject="Just wanted to say thank you", asset="owner_video"),
          )),
-    Slot(12, "Day 30, whole day", "Promotional closing call", "call_task", "approved", offset=30 * D,
+    Slot(12, "Day 30, whole day", "One-Month Anniversary Check-In", "call_task", "approved", offset=30 * D,
          call_day=True,
-         notes="Lilly, the whole 30th calendar day, same rules as #7. Offer wording only from the Promotion "
-               "Manager; keep the closing question. No-offer versions wait for owner approval, so with no "
-               "eligible offer #12 waits too.",
+         notes="Owner 2026-12-10: a friendly, thank-you-first check-in (was 'Promotional closing call'). As easy "
+               "to say no, not now or 'we hired someone' as yes. No closing question, no 'what's holding you "
+               "back?'. Lilly reads the opening, then listens and uses only the talking point that fits. The "
+               "offer is a talking point in the call only, and only when an approved offer with #12 wording "
+               "(s12_call) is running; never in the voicemail or the text. 'Today marks our one-month "
+               "anniversary' only on the real 30th day (Houston); otherwise 'about a month'; estimate date "
+               "unknown = no month claim. Same whole-day rules as #7: task at the day's opening, one afternoon "
+               "reminder, answered or voicemail = no text, no answer + no voicemail = text right away, never "
+               "called = text 15 min before closing, once.",
          variants=(
-             Variant("call_offer", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. How have you been?\n\n"
-                     "It's been about a month since we put together your fence staining estimate, and I wanted to see "
-                     "if that's still something you're looking to get taken care of.\n\n[offer:s12_call]\n\n"
-                     "I wanted to make sure you had the opportunity to take advantage of that. Would you be interested "
-                     "in getting something scheduled while we have this available?",
-                     "Call, active offer", uses_offer=True),
-             Variant("call", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. How have you been?\n\n"
-                     "It's been about a month since we put together your fence staining estimate, and I wanted to see "
-                     "if that's still something you're looking to get taken care of.\n\n"
-                     "Is there anything holding you back that we could potentially help you with?",
-                     "Call, no active offer (proposed)", approved=False),
-             Variant("vm_offer", "voicemail",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I wanted to personally reach out and "
-                     "let you know about [offer:s12_vm] We'd love the opportunity to earn your business. Hope you're "
-                     "having a great day!",
-                     "Voicemail, active offer", uses_offer=True),
-             Variant("vm_no_offer", "voicemail",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. Just wanted to reconnect with you and "
-                     "see if getting your fence stained is still something you're considering. We'd love the "
-                     "opportunity to earn your business. Hope you're having a great day!",
-                     "Voicemail, no active offer (proposed)", approved=False),
-             Variant("backup_offer", "backup_sms",
-                     "Hey [first_name]! [offer:s12_backup] I wanted to make sure you had the opportunity to take "
-                     "advantage of it. Would you be interested in getting something scheduled while we have this "
-                     "available?",
-                     "Backup text, active offer", uses_offer=True),
-             Variant("backup_no_offer", "backup_sms",
-                     "Hey [first_name]! It's been about a month since we put together your fence staining estimate. Is "
-                     "there anything holding you back from getting your fence taken care of? We'd love to see if "
-                     "there's anything we can do to help!",
-                     "Backup text, no active offer (proposed)", approved=False),
+             Variant("call_offer", "call_script", _S12_CALL.replace("[offer_part]", _S12_OFFER_PART),
+                     "Call, an approved offer with #12 wording is running", uses_offer=True),
+             Variant("call", "call_script", _S12_CALL.replace("[offer_part]", ""),
+                     "Call, no offer running"),
+             Variant("voicemail", "voicemail",
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. [anniversary_vm]Just wanted to "
+                     "check in and see how things were going on your end. Either way, we really appreciate your time "
+                     "and hope you're doing well!",
+                     "Voicemail, offer or not (proposed, waiting on Alan)", approved=False),
+             Variant("backup", "backup_sms",
+                     "Hey [first_name]! [anniversary_sms]It's [agent] with Sterling. Just curious where things ended "
+                     "up with your fence project. Whether you've gotten it done, put it on hold, or are still "
+                     "considering it, it's totally fine either way!",
+                     "Backup text, offer or not (proposed, waiting on Alan)", approved=False),
          )),
     Slot(13, "Day 40, 10 AM", "Thinking about you (funny + real transformation)", "mms", "approved",
          offset=40 * D, at_local=(10, 0),
@@ -766,6 +827,7 @@ class LeadFacts:
     video_consult_ready: bool = False       # #15: someone is set to take video calls (owner sets it)
     verified_family_name: str = ""          # #19: the nearby family's last name, with their OK (Lilly)
     cleared_holds: frozenset = frozenset()  # slot numbers whose LATER_HOLDS reason the owner cleared
+    days_since_estimate: Optional[int] = None  # #12: Houston calendar days from the estimate to today
 
 
 def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
@@ -812,10 +874,9 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
     if n == 15:
         return [variant(15, "video_consult")]
     if n == 12:
+        # The offer is only ever a talking point in the call; voicemail and text are the same for everyone.
         call = variant(12, "call_offer") if has("s12_call") else variant(12, "call")
-        vm = variant(12, "vm_offer") if has("s12_vm") else variant(12, "vm_no_offer")
-        bk = variant(12, "backup_offer") if has("s12_backup") else variant(12, "backup_no_offer")
-        return [call, vm, bk]
+        return [call, variant(12, "voicemail"), variant(12, "backup")]
     if n == 8:
         return [variant(8, "inspector")]
     if n == 9:
@@ -849,7 +910,7 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
                   "verified_article_url": facts.article_url,
                   "upgrade_savings": facts.upgrade_savings,
                   "verified_family_name": facts.verified_family_name}
-        body = v.body
+        body = anniversary(v.body, facts.days_since_estimate)
         if v.key in ("matched_project", "matched_any_age") and not (facts.project_match or {}).get("recent", True):
             body = body.replace("we recently finished", "we finished")     # only "recently" when it is
         send_kind = v.channel
@@ -1075,8 +1136,15 @@ def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]
             return "An offer is running" if "[offer:" in v.body else "No offer running"
         return ""
 
-    for v in s.variants:
-        body = v.body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
+    shown = [(v, group(v) if s.kind == "call_task" else "") for v in s.variants]
+    if n == 12:
+        # One voicemail and one text for everyone: shown under both kinds of customer.
+        calls = [v for v in s.variants if v.channel == "call_script"]
+        shared = [v for v in s.variants if v.channel != "call_script"]
+        shown = [(x, group(c)) for c in calls for x in (c, *shared)]
+    for v, grp in shown:
+        body = anniversary(v.body, 30)            # the example customer is on the real 30th day
+        body = body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
         r = render(body, values, clauses, channel=v.channel)
         text = r.text or body                     # unrenderable = show the raw words, never hide them
         filled = [x for x in {first_name(values["first_name"]), values["city"], agent,
@@ -1085,7 +1153,7 @@ def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]
         offer_bits = [c for c in clauses.values() if c and c in text]
         out.append({"key": v.key, "channel": v.channel, "when": v.when, "subject": v.subject,
                     "text": text, "approved": v.approved, "uses_offer": "[offer:" in v.body,
-                    "group": group(v) if s.kind == "call_task" else "",
+                    "group": grp,
                     "filled": filled, "offer_bits": offer_bits, "media": _media(v.asset),
                     "segments": r.segments, "unrendered": r.blocked})
     return out
@@ -1115,8 +1183,9 @@ OPEN_ITEMS: tuple[str, ...] = (
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
     "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
     "15 min before closing if never called): reminder times to confirm",
-    "#12: no-offer call, voicemail and text wait for owner approval; Christmas has no #12 wording, "
-    "the New Year offer is planned only",
+    "#12: the new voicemail and backup text wait for Alan's OK (until then only the call goes out, and a "
+    "missed call sends no text); no offer has #12 call wording yet (Christmas and New Year's: none), so "
+    "Lilly's call has no offer part",
     "#13: pick one past job's before + after (same job) and confirm the homeowner is OK with it",
     "#11 video version: Sterling-Day21-Owner-Message-V3.mp4 and the video email are built; they wait on "
     "Alan's full listen with sound, rights to the footage + voice clone, the disclosure line and his OK of "
