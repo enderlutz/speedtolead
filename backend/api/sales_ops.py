@@ -271,6 +271,28 @@ def example_candidates(user: dict = Depends(require_staff)):
         db.close()
 
 
+class JobColorIn(BaseModel):
+    lead_id: str
+    color: str
+
+
+@router.post("/project-examples/job-color")
+def piggy_job_color(body: JobColorIn, user: dict = Depends(require_staff)):
+    """Fix the color name of a finished job from the piggy bank. Owner or admin."""
+    from services import project_examples as pe
+    from services import sale_lifecycle as sl
+    db = get_db()
+    try:
+        if not ((user or {}).get("role") == "admin" or sl.can_override(db, _sub(user))):
+            raise HTTPException(403, "Only the owner or an admin can change a job's color.")
+        try:
+            return {"color": pe.set_job_color(db, body.lead_id, body.color, actor=_sub(user))}
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+    finally:
+        db.close()
+
+
 class FromJobIn(BaseModel):
     lead_id: str
     photos: list[str]

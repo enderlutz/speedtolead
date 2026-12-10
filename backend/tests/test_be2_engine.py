@@ -1094,3 +1094,19 @@ def test_piggy_bank_city_falls_back_to_the_zip():
     assert job_city(N(address="4 Elm St, HOUSTON, TX 77084", zip_code="77084")) == "Houston"
     assert job_city(N(address="4 Elm St, Willis, TX 77378", zip_code="77378")) == "Conroe"   # small town: the big area next to it
     assert job_city(N(address="4 Elm St, Park Row, TX 77493", zip_code="77493")) == "Katy"   # a road written as the town: the zip's area
+
+
+def test_piggy_bank_fixes_a_jobs_color_name(db):
+    from database import CompanyCamJob
+    from services import project_examples as pe
+    lead = _lead(db)
+    job = CompanyCamJob(id=str(uuid.uuid4()), lead_id=lead.id, color="Redwood + Cedar Naturaltone (8 gal + 5 gal) · Valspar · Solid",
+                        final_color="Pine Bark · Valspar · Solid")
+    db.add(job)
+    db.commit()
+    assert pe.set_job_color(db, lead.id, "  Redwood Naturaltone ·  Valspar ", actor="alan") == "Redwood Naturaltone · Valspar"
+    db.refresh(job)
+    assert job.final_color == "Redwood Naturaltone · Valspar"
+    assert job.color.startswith("Redwood + Cedar")                   # the booking note (mix, gallons) is kept
+    with pytest.raises(ValueError):
+        pe.set_job_color(db, lead.id, "  ", actor="alan")

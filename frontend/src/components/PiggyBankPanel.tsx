@@ -57,6 +57,8 @@ function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const approved = !!job.example?.approved;
+  const [color, setColor] = useState(job.color || "");
+  useEffect(() => { setColor(job.color || ""); }, [job.color]);
   const picks = [before, after].filter(Boolean);
   const dirty = picks.join() !== saved.join();
 
@@ -83,6 +85,16 @@ function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
       </button>
       {open ? (
         <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-[14px] font-semibold" htmlFor={`color-${job.lead_id}`}>Color</label>
+            <input id={`color-${job.lead_id}`} value={color} onChange={(e) => setColor(e.target.value)}
+              placeholder="e.g. Pine Bark · Valspar · Solid"
+              className="min-h-11 min-w-[260px] flex-1 rounded-xl border px-3 text-[15px]" />
+            {color.trim() && color.trim() !== (job.color || "") ? (
+              <button type="button" disabled={busy} onClick={() => run(() => salesApi.piggyJobColor(job.lead_id, color.trim()))}
+                className="min-h-11 rounded-xl border bg-white px-4 text-[15px] font-semibold disabled:opacity-40">Save color</button>
+            ) : null}
+          </div>
           <PhotoRow title="1. Pick the AFTER photo (needed)" ids={job.after} picked={after} onPick={setAfter} />
           <PhotoRow title="2. Pick a BEFORE photo (optional)" ids={job.before} picked={before} onPick={setBefore} />
           {!job.city ? <p className="text-[14px] font-semibold text-red-700">This job has no city or known zip on its address. The text names the city, so it can&apos;t be used.</p> : null}

@@ -461,3 +461,23 @@ def match_for_age(db, age: str, *, today=None) -> dict | None:
     except ValueError:
         recent = False
     return {"id": best[0].id, "city": best[1], "recent": recent, "photos": best[2][:2]}
+
+
+def set_job_color(db, lead_id: str, color: str, *, actor: str) -> str:
+    """Fix the color a finished job was stained (Alan, 2026-12-10: "make it so
+    I can change the name of the color on the piggy bank"). Saved as the
+    job's final color, so the job page and the piggy bank say the same.
+    The color written at booking (job.color, may hold a mix and gallons)
+    is left alone."""
+    from database import CompanyCamJob
+    name = " ".join(str(color or "").split())[:120]
+    if not name:
+        raise ValueError("Type the color")
+    job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
+    if job is None:
+        raise ValueError("No job for this customer")
+    job.final_color = name
+    db.commit()
+    import logging
+    logging.getLogger(__name__).info(f"piggy bank: job color for {lead_id} set to {name!r} by {actor}")
+    return name
