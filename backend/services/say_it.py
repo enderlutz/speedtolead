@@ -208,6 +208,7 @@ ZIP_AREAS = {
     **{z: "Baytown" for z in ("77520", "77521")},
     "77532": "Crosby",
     "77378": "Willis", "77488": "Wharton", "77546": "Friendswood",
+    **{z: "Pasadena" for z in ("77502", "77503", "77504", "77505", "77506")},
 }
 
 

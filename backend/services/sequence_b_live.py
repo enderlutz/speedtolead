@@ -70,12 +70,11 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
             color = walkthrough.color_explained(db, getattr(lead, "id", ""), anchor)
         except Exception:  # noqa: BLE001 - a failed lookup falls back to the safe wording
             walked, color = False, "unknown"
-        if color == "yes":
-            try:                       # #3: a finished fence of the same age, approved, with a picture
-                from services import company_cam, project_examples
-                match = project_examples.match_for_age(db, company_cam.fence_age(db, lead))
-            except Exception:  # noqa: BLE001 - no match = the text-only version
-                match = None
+    try:                               # #3: a finished fence, same age and closest area first
+        from services import company_cam, project_examples
+        match = project_examples.match_for(db, company_cam.fence_age(db, lead), project_examples.job_city(lead))
+    except Exception:  # noqa: BLE001 - no match = the plain color text
+        match = None
     return bp.LeadFacts(
         walkthrough=walked,
         color_explained=color,

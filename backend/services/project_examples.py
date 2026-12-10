@@ -304,7 +304,31 @@ NEAR_BIG = {"montgomery": "Conroe", "willis": "Conroe", "porter": "Kingwood", "n
             "brookshire": "Katy", "hockley": "Cypress", "waller": "Cypress", "hempstead": "Cypress",
             "pinehurst": "Tomball", "rosharon": "Pearland", "manvel": "Pearland", "stafford": "Sugar Land",
             "rosenberg": "Richmond", "wharton": "Richmond", "crosby": "Baytown", "channelview": "Houston",
-            "bellaire": "Houston", "west university place": "Houston", "jersey village": "Houston"}
+            "bellaire": "Houston", "west university place": "Houston", "jersey village": "Houston",
+            "pasadena": "Houston", "deer park": "Houston", "south houston": "Houston", "galena park": "Houston"}
+# The big areas next to each big area, closest first (follow-up 3 picks a
+# picture from the customer's own area, then next door, then the newest).
+NEXT_DOOR = {
+    "Houston": ("Cypress", "Spring", "Katy", "Sugar Land", "Missouri City", "Pearland", "Humble"),
+    "Cypress": ("Tomball", "Katy", "Houston", "Spring"),
+    "Katy": ("Cypress", "Fulshear", "Richmond", "Sugar Land", "Houston"),
+    "Spring": ("The Woodlands", "Tomball", "Humble", "Cypress", "Houston"),
+    "Tomball": ("Cypress", "Magnolia", "Spring", "The Woodlands"),
+    "The Woodlands": ("Spring", "Conroe", "Magnolia", "Tomball"),
+    "Conroe": ("The Woodlands", "Magnolia", "Spring"),
+    "Magnolia": ("Tomball", "The Woodlands", "Conroe"),
+    "Humble": ("Atascocita", "Kingwood", "Spring", "Houston"),
+    "Kingwood": ("Atascocita", "Humble"),
+    "Atascocita": ("Humble", "Kingwood", "Baytown"),
+    "Sugar Land": ("Missouri City", "Richmond", "Katy", "Houston"),
+    "Missouri City": ("Sugar Land", "Pearland", "Houston", "Richmond"),
+    "Pearland": ("Friendswood", "Missouri City", "Houston", "League City"),
+    "League City": ("Friendswood", "Pearland"),
+    "Friendswood": ("Pearland", "League City"),
+    "Richmond": ("Sugar Land", "Fulshear", "Katy", "Missouri City"),
+    "Fulshear": ("Katy", "Richmond"),
+    "Baytown": ("Atascocita", "Houston"),
+}
 
 
 def broad_area(name: str) -> str:
@@ -434,33 +458,57 @@ def has_photo_examples(db) -> bool:
     return any(_photos(r) for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all())
 
 
-def match_for_age(db, age: str, *, today=None) -> dict | None:
-    """An approved example of the same fence age that has a picture and a
-    city to name, newest finished first. {"id", "city", "recent", "photos"}
-    or None. Never returns an unapproved job, and never when the customer's
-    fence age is unknown."""
+def match_for(db, age: str, area: str = "", *, same_age_only: bool = False, today=None) -> dict | None:
+    """The approved piggy bank job follow-up 3 shows (Alan, 2026-12-10).
+
+    Same fence age first; when the age is unknown or no approved job has it,
+    any age (same_age False, so the text never says "same age"). Within
+    that: the customer's own big area, then the areas next door, then the
+    newest finished. Only approved jobs with a picture and a big area to
+    name. {"id", "city", "recent", "photos", "same_age", "how"} or None."""
     from database import ProjectExample
-    want = age_bracket(age)
-    if not want:
-        return None
     today = today or datetime.now(timezone.utc).date()
-    best = None
+    rows = []
     for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all():
-        city = (r.city or r.neighbourhood or "").strip()
+        city = broad_area(r.city or "") or broad_area(r.neighbourhood or "")
         photos = _photos(r)
-        if not city or not photos or age_bracket(r.fence_age) != want:
-            continue
-        if best is None or (r.completed_on or "") > (best[0].completed_on or ""):
-            best = (r, city, photos)
-    if best is None:
+        if city and photos:
+            rows.append((r, city, photos))
+    rows.sort(key=lambda t: t[0].completed_on or "", reverse=True)        # newest first
+    want = age_bracket(age)
+    same = [t for t in rows if want and age_bracket(t[0].fence_age) == want]
+    if same_age_only and not same:
         return None
+    pool = same or rows
+    if not pool:
+        return None
+    home = broad_area(area)
+    best, how = None, "newest"
+    for t in pool:
+        if home and t[1] == home:
+            best, how = t, "same area"
+            break
+    if best is None:
+        for near in NEXT_DOOR.get(home, ()):
+            best = next((t for t in pool if t[1] == near), None)
+            if best is not None:
+                how = "next door"
+                break
+    if best is None:
+        best = pool[0]
     recent = False
     try:
         done = datetime.strptime((best[0].completed_on or "")[:10], "%Y-%m-%d").date()
         recent = 0 <= (today - done).days <= RECENT_DAYS
     except ValueError:
         recent = False
-    return {"id": best[0].id, "city": best[1], "recent": recent, "photos": best[2][:2]}
+    return {"id": best[0].id, "city": best[1], "recent": recent, "photos": best[2][:2],
+            "same_age": bool(same), "how": how}
+
+
+def match_for_age(db, age: str, *, today=None) -> dict | None:
+    """An approved job of the same fence age (newest), or None."""
+    return match_for(db, age, "", same_age_only=True, today=today)
 
 
 def set_job_color(db, lead_id: str, color: str, *, actor: str) -> str:

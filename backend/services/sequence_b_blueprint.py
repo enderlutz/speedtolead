@@ -37,7 +37,9 @@ from services.followup_copy import Rendered, first_name, render
 # Bump on every change to wording, timing, status or assets of a slot.
 # v2 (2026-12-08/09): #7 Lilly's whole 4th day, #9 Day 10 10 AM, #10 This Old
 # House article, #11 V3 owner video + video email, #12-27 latest drafts.
-BLUEPRINT_VERSION = "sterling-b-2026-12-09.v4"
+# v5 (2026-12-10): #3 is one picture text for everyone (owner: "everybody
+# should get that"), color samples line added, picture from the same area first.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v5"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -264,24 +266,30 @@ SLOTS: tuple[Slot, ...] = (
                      "No walkthrough: backup text"),
          )),
     Slot(3, "Day 1 +24h", "Great idea", "sms", "approved", offset=24 * H,
-         notes="Color explanation read from the call AND later conversation (yes / no / unknown). "
-               "Photo only from approved matched jobs (fence age bracket first).",
+         notes="Owner 2026-12-10: everyone gets the picture of a finished fence plus the color samples line. "
+               "Picture from approved piggy bank jobs: same fence age first, then the customer's own area, the "
+               "town next door, the newest. 'Around the same age as yours' only when it is; 'recently' only "
+               "within 90 days. Plain color text only when the piggy bank has no approved picture at all.",
          variants=(
+             Variant("matched_project", "mms",
+                     "Hey [first_name]! I have a great idea for your fence. Here's one around the same age as yours "
+                     "that we recently finished in [verified_project_city]. Hopefully it gives you some inspiration "
+                     "for your backyard! And when we come out to clean, we bring our color samples so you can see "
+                     "them right on your fence before you pick.",
+                     "An approved job with the same fence age (always, once the piggy bank has one)",
+                     asset="project_photos"),
+             Variant("matched_any_age", "mms",
+                     "Hey [first_name]! I have a great idea for your fence. Here's one that we recently finished in "
+                     "[verified_project_city]. Hopefully it gives you some inspiration for your backyard! And when we "
+                     "come out to clean, we bring our color samples so you can see them right on your fence before "
+                     "you pick.",
+                     "Fence age unknown, or no approved job of that age: the closest approved job",
+                     asset="project_photos"),
              Variant("color_education", "sms",
                      "Hey [first_name]! I have a great idea that could make choosing your fence stain a lot easier. "
                      "Instead of picking a color beforehand, we can show you different stain samples directly on your "
                      "fence after it's been cleaned. That way, you can see exactly how they look before deciding!",
-                     "Color on the cleaned fence NOT explained, or unknown (includes no walkthrough)"),
-             Variant("matched_project", "mms",
-                     "Hey [first_name]! I have a great idea for your fence. Here's another fence around the same age as "
-                     "yours that we recently completed in [verified_project_city]. Thought this would give you some "
-                     "inspiration for your own backyard!",
-                     "Explained, and an approved job of the same fence age exists", asset="project_photos"),
-             Variant("finish_fallback", "sms",
-                     "Hey [first_name]! I have a great idea for your fence. When comparing different finishes, consider "
-                     "how much of the natural wood grain you'd like to keep visible. That can make choosing the right "
-                     "finish a lot easier!",
-                     "Explained, but no matched photo (or age unknown)"),
+                     "No approved picture in the piggy bank at all"),
          )),
     Slot(4, "Day 2 +48h", "Owner's personal letter", "email", "approved", offset=48 * H,
          notes="Email first. Text only when there is no usable permitted email or a CONFIRMED failure "
@@ -732,7 +740,7 @@ class LeadFacts:
     agent: str = ""
     walkthrough: bool = False
     color_explained: str = "unknown"        # yes | no | unknown
-    project_match: Optional[dict] = None    # {"city": "...", "recent": bool} of an approved job
+    project_match: Optional[dict] = None    # {"city", "recent", "same_age", "photos"} of an approved job
     email_usable: bool = True               # valid, permitted, not restricted
     email_failed: bool = False              # CONFIRMED terminal failure only
     assets_ready: dict = field(default_factory=dict)   # asset key -> bool
@@ -763,11 +771,10 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         p = "walkthrough" if facts.walkthrough else "no_walkthrough"
         return [variant(2, f"{p}_call"), variant(2, f"{p}_vm"), variant(2, f"{p}_backup")]
     if n == 3:
-        if facts.color_explained != "yes":
-            return [variant(3, "color_education")]
-        if facts.project_match and facts.assets_ready.get("project_photos"):
-            return [variant(3, "matched_project")]
-        return [variant(3, "finish_fallback")]
+        m = facts.project_match
+        if m and facts.assets_ready.get("project_photos"):
+            return [variant(3, "matched_project" if m.get("same_age", True) else "matched_any_age")]
+        return [variant(3, "color_education")]
     if n == 4:
         if facts.email_usable and not facts.email_failed:
             return [variant(4, "email")]
@@ -833,8 +840,8 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
                   "upgrade_savings": facts.upgrade_savings,
                   "verified_family_name": facts.verified_family_name}
         body = v.body
-        if v.key == "matched_project" and not (facts.project_match or {}).get("recent", True):
-            body = body.replace("we recently completed", "we completed")   # truthful variant, owner review
+        if v.key in ("matched_project", "matched_any_age") and not (facts.project_match or {}).get("recent", True):
+            body = body.replace("we recently finished", "we finished")     # only "recently" when it is
         send_kind = v.channel
         blocked = ""
         if v.key == "email":

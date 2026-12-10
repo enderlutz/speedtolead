@@ -92,18 +92,25 @@ def test_walkthrough_branches_for_1_and_2():
         "no_walkthrough_call", "no_walkthrough_vm", "no_walkthrough_backup"]
 
 
-def test_3_great_idea_branches():
-    assert bp.choose(3, facts(color_explained="unknown"), None)[0].key == "color_education"
-    assert bp.choose(3, facts(color_explained="no"), None)[0].key == "color_education"
-    assert bp.choose(3, facts(color_explained="yes"), None)[0].key == "finish_fallback"   # no approved photos
-    f = facts(color_explained="yes", project_match={"city": "Spring", "recent": True},
-              assets_ready={"project_photos": True})
-    assert bp.choose(3, f, None)[0].key == "matched_project"
-    assert "recently completed in Spring" in text(3, f)[0]
-    f2 = facts(color_explained="yes", project_match={"city": "", "recent": False},
-               assets_ready={"project_photos": True})
-    t = text(3, f2)[0]
-    assert "we completed. Thought" in t and "[" not in t                      # truthful variant: no city, no "recently"
+def test_3_everyone_gets_the_picture_text():
+    # Owner 2026-12-10: everyone gets the picture + the color samples line;
+    # what the call said no longer changes it.
+    pics = {"project_photos": True}
+    for said in ("unknown", "no", "yes"):
+        f = facts(color_explained=said, project_match={"city": "Spring", "recent": True, "same_age": True},
+                  assets_ready=pics)
+        assert bp.choose(3, f, None)[0].key == "matched_project"
+    t = text(3, f)[0]
+    assert "around the same age as yours that we recently finished in Spring." in t
+    assert t.endswith("we bring our color samples so you can see them right on your fence before you pick.")
+    assert len(t) <= 320
+    f2 = facts(project_match={"city": "Katy", "recent": False, "same_age": False}, assets_ready=pics)
+    assert bp.choose(3, f2, None)[0].key == "matched_any_age"
+    t2 = text(3, f2)[0]
+    assert "Here's one that we finished in Katy." in t2 and "same age" not in t2       # never a false "same age"
+    assert bp.choose(3, facts(), None)[0].key == "color_education"                   # empty piggy bank
+    assert bp.choose(3, facts(project_match={"city": "Spring", "recent": True},
+                              assets_ready={"project_photos": False}), None)[0].key == "color_education"
 
 
 def test_4_email_or_text_and_5_fallback():

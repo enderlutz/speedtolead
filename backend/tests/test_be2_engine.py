@@ -1009,39 +1009,42 @@ def _example(db, age="6-15 years", approved=True, photo="https://cdn.example.com
     return row
 
 
-def test_three_teaches_the_color_samples_when_nobody_explained_them(db, clock, sends, monkeypatch):
+def test_three_sends_the_plain_color_text_only_when_the_piggy_bank_is_empty(db, clock, sends, monkeypatch):
     _seed_blueprint(db, approve=(0, 1, 2))
     _live(db)
     lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
-    _example(db)
-    _call(db, lead, T0 - timedelta(minutes=5), WALK)                 # packages yes, samples never mentioned
+    _example(db, approved=False)                                     # nothing approved yet
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)
     run, out = _to_three(db, clock, lead, monkeypatch)
     assert len(out) == 1 and "show you different stain samples directly on your fence" in out[0][0]
     assert not out[0][1]                                             # plain text, no picture
 
 
-def test_three_sends_a_same_age_fence_picture_when_samples_were_explained(db, clock, sends, monkeypatch):
+def test_three_sends_everyone_a_same_age_fence_picture(db, clock, sends, monkeypatch):
+    # Owner 2026-12-10: everyone gets the picture, whatever the call said.
     _seed_blueprint(db, approve=(0, 1, 2))
     _live(db)
     lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
     _example(db, age="1-6 years", city="Katy", photo="https://cdn.example.com/young.jpg")   # wrong age
     _example(db, approved=False, city="Tomball")                                             # not approved
     _example(db)                                                                             # the match
-    _call(db, lead, T0 - timedelta(minutes=5), SAMPLES)
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)                 # samples never mentioned
     run, out = _to_three(db, clock, lead, monkeypatch)
     assert len(out) == 1
-    assert "around the same age as yours that we recently completed in Spring" in out[0][0]
+    assert "around the same age as yours that we recently finished in Spring" in out[0][0]
+    assert "we bring our color samples so you can see them right on your fence before you pick." in out[0][0]
     assert out[0][1] == ["https://cdn.example.com/after.jpg"]
 
 
-def test_three_falls_back_to_words_without_an_approved_match(db, clock, sends, monkeypatch):
+def test_three_unknown_age_gets_a_picture_without_same_age(db, clock, sends, monkeypatch):
     _seed_blueprint(db, approve=(0, 1, 2))
     _live(db)
     lead = _lead(db, form_data=json.dumps({"fence_age": "I don't know"}))
-    _example(db)                                                     # exists, but this fence's age is unknown
+    _example(db)
     _call(db, lead, T0 - timedelta(minutes=5), SAMPLES)
     run, out = _to_three(db, clock, lead, monkeypatch)
-    assert len(out) == 1 and "natural wood grain" in out[0][0] and not out[0][1]
+    assert len(out) == 1 and "Here's one that we recently finished in Spring." in out[0][0]
+    assert "same age" not in out[0][0] and out[0][1] == ["https://cdn.example.com/after.jpg"]
 
 
 def test_fence_age_brackets_never_guess():
@@ -1084,6 +1087,36 @@ def test_piggy_bank_job_is_only_public_once_approved(db, monkeypatch):
     assert not pe.photo_is_public(db, after)
 
 
+def test_follow_up_3_picks_the_closest_picture(db, monkeypatch):
+    from database import ProjectExample
+    from services import project_examples as pe
+    monkeypatch.setattr(pe, "_public_base", lambda: "https://estimate.example.com")
+
+    def ex(city, age, done):
+        db.add(ProjectExample(id=str(uuid.uuid4()), lead_id="", city=city, fence_age=age, completed_on=done,
+                              approved_for_public=True,
+                              assets_json=json.dumps([{"kind": "photo", "ref": "https://cdn.example.com/" + city + ".jpg"}])))
+    ex("Cypress", "1-6 years", "2026-12-09")
+    ex("Houston", "1-6 years", "2026-11-29")
+    ex("Willis", "1-6 years", "2026-08-01")          # saved before big areas: reads Conroe
+    ex("Katy", "6-15 years", "2026-12-07")
+    db.commit()
+    today = datetime(2026, 12, 10).date()
+    m = pe.match_for(db, "1-6 years", "Houston", today=today)
+    assert (m["city"], m["how"], m["same_age"], m["recent"]) == ("Houston", "same area", True, True)
+    assert pe.match_for(db, "1-6 years", "Katy", today=today)["city"] == "Cypress"           # next door
+    assert pe.match_for(db, "1-6 years", "Missouri City", today=today)["city"] == "Houston"  # next door
+    m = pe.match_for(db, "1-6 years", "Richmond", today=today)
+    assert (m["city"], m["how"]) == ("Cypress", "newest")                                     # nothing close
+    m = pe.match_for(db, "1-6 years", "The Woodlands", today=today)
+    assert (m["city"], m["recent"]) == ("Conroe", False)                                      # "recently" only within 90 days
+    m = pe.match_for(db, "older then 15 years", "Katy", today=today)
+    assert (m["city"], m["same_age"]) == ("Katy", False)                                      # no 15+ job: closest, any age
+    m = pe.match_for(db, "Didn't answer", "Spring", today=today)
+    assert m["same_age"] is False and m["city"] == "Cypress"
+    assert pe.match_for_age(db, "older then 15 years") is None
+
+
 def test_piggy_bank_city_falls_back_to_the_zip():
     from types import SimpleNamespace as N
     from services.project_examples import job_city
@@ -1093,6 +1126,7 @@ def test_piggy_bank_city_falls_back_to_the_zip():
     assert job_city(N(address="1 Main St", zip_code="25611")) == ""                     # unknown zip: never guessed
     assert job_city(N(address="4 Elm St, HOUSTON, TX 77084", zip_code="77084")) == "Houston"
     assert job_city(N(address="4 Elm St, Willis, TX 77378", zip_code="77378")) == "Conroe"   # small town: the big area next to it
+    assert job_city(N(address="4127 Rancho Vista Drive", zip_code="77504")) == "Houston"  # Pasadena reads Houston
     assert job_city(N(address="4 Elm St, Park Row, TX 77493", zip_code="77493")) == "Katy"   # a road written as the town: the zip's area
 
 

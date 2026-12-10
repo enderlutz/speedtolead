@@ -862,7 +862,7 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     if kind == "call_task":
         note = "\n\n".join(f"{t.variant.when}:\n{t.rendered.text}" for t in touches if not t.blocked)
         return "", ("", note, [])
-    if first.send_kind == "mms" and first.variant.key == "matched_project":
+    if first.send_kind == "mms" and first.variant.key in ("matched_project", "matched_any_age"):
         # #3: the picture comes from the approved job the wording names.
         photos = list((facts.project_match or {}).get("photos") or [])
         if not photos:
