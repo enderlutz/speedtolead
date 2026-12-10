@@ -54,8 +54,8 @@ def test_blueprint_is_valid_and_27_slots():
 def test_pending_and_placeholders_never_send():
     for n in (20, 27):                                              # #10, #11 approved 2026-12-05
         assert all(t.blocked for t in bp.preview(n, facts(), OFFER)) or not bp.slot(n).variants
-    # #12 (2026-12-10): the call is approved; the new voicemail + text wait for Alan.
-    assert [bool(t.blocked) for t in bp.preview(12, facts(days_since_estimate=30), OFFER)] == [False, True, True]
+    # #12 (2026-12-10): call, voicemail and text all approved by Alan.
+    assert [bool(t.blocked) for t in bp.preview(12, facts(days_since_estimate=30), OFFER)] == [False, False, False]
 
 
 def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
@@ -380,7 +380,7 @@ def test_12_voicemail_and_text_wording_and_hold():
                                 "you've gotten it done, put it on hold, or are still considering it, it's totally "
                                 "fine either way!")
     assert (bk.rendered.encoding, bk.rendered.segments) == ("UCS-2", 4)      # the emoji makes it unicode: 4 parts
-    assert vm.blocked == bk.blocked == "wording not approved yet"            # until Alan OKs them
+    assert vm.blocked == bk.blocked == ""                                    # Alan OK'd both 2026-12-10
     assert "STOP" not in bk.rendered.text
 
 

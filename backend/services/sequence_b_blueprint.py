@@ -51,8 +51,9 @@ from services.followup_copy import Rendered, first_name, render
 # v12 (2026-12-10): #11 is the gratitude email (Option B), "Just wanted to say thank you"; the video
 #     version's wording approved, the video held (its words ask what's holding them back).
 # v13 (2026-12-10): #12 is the One-Month Anniversary Check-In: thank-you-first call with talking points,
-#     offer only as an optional call talking point, one voicemail + one text for everyone (proposed).
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v13"
+#     offer only as an optional call talking point, one voicemail + one text for everyone.
+# v14 (2026-12-10): Alan OK'd #12's voicemail and backup text.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v14"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -543,12 +544,12 @@ SLOTS: tuple[Slot, ...] = (
                      "Hey [first_name]! It's [agent] with Sterling Fence Staining. [anniversary_vm]Just wanted to "
                      "check in and see how things were going on your end. Either way, we really appreciate your time "
                      "and hope you're doing well!",
-                     "Voicemail, offer or not (proposed, waiting on Alan)", approved=False),
+                     "Voicemail, offer or not (approved by Alan 2026-12-10)"),
              Variant("backup", "backup_sms",
                      "Hey [first_name]! [anniversary_sms]It's [agent] with Sterling. Just curious where things ended "
                      "up with your fence project. Whether you've gotten it done, put it on hold, or are still "
                      "considering it, it's totally fine either way!",
-                     "Backup text, offer or not (proposed, waiting on Alan)", approved=False),
+                     "Backup text, offer or not (approved by Alan 2026-12-10)"),
          )),
     Slot(13, "Day 40, 10 AM", "Thinking about you (funny + real transformation)", "mms", "approved",
          offset=40 * D, at_local=(10, 0),
@@ -1183,9 +1184,8 @@ OPEN_ITEMS: tuple[str, ...] = (
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
     "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
     "15 min before closing if never called): reminder times to confirm",
-    "#12: the new voicemail and backup text wait for Alan's OK (until then only the call goes out, and a "
-    "missed call sends no text); no offer has #12 call wording yet (Christmas and New Year's: none), so "
-    "Lilly's call has no offer part",
+    "#12: no offer has #12 call wording yet (Christmas and New Year's: none), so Lilly's call has no "
+    "offer part",
     "#13: pick one past job's before + after (same job) and confirm the homeowner is OK with it",
     "#11 video version: Sterling-Day21-Owner-Message-V3.mp4 and the video email are built; they wait on "
     "Alan's full listen with sound, rights to the footage + voice clone, the disclosure line and his OK of "
