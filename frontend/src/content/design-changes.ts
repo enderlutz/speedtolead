@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-10", title: "Free second coat moves to New Year's on Dec 22",
+    what: "From Tuesday, December 22 (Houston) the gold box on every estimate reads \"Second coat FREE until New Year's\" and \"Book by Thursday, December 31\", and the days-left pill counts down to the 31st. The colors page says \"through New Year's\". Until the 21st nothing changes. After December 31 the box goes away and the colors page just says we back-brush every board. On every proposal, sent ones too." },
   { date: "2026-12-08", title: "No more lifespans on the packages",
     what: "The package cards no longer say how many years a finish lasts (\"Lasts 2–3 yrs*\", \"Usually lasts…\" on the laptop view, and on the pick-a-package pop-up), since we can't back a number of years yet and next to a 1-year warranty it reads like a promise. New lines: Essential \"Refreshes newer fences · Preserves natural wood color · Helps protect against moisture\"; Signature \"Enhances natural wood grain · Rich, natural color · Protects against sun and moisture\"; Legacy \"Bold, uniform finish · Hides imperfections and aging · Full-color coverage\" (no more \"Maximum sun protection (Texas-grade)\"). On a phone those lines are bigger, 14px instead of 12px. Prices, the free second coat box and the 1-year warranty line are unchanged. On every proposal, sent ones too." },
   { date: "2026-12-01", title: "Free second coat, with the days left",

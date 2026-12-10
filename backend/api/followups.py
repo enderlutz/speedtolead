@@ -1411,7 +1411,9 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
     finally:
         db.close()
 
-    preview_offer = {"clauses": promotions.CHRISTMAS_2026["clauses"], "name": promotions.CHRISTMAS_2026["name"]}
+    from services import second_coat
+    _draft = promotions.NEW_YEARS_2026 if second_coat.deal() is second_coat.NEW_YEARS else promotions.CHRISTMAS_2026
+    preview_offer = {"clauses": _draft["clauses"], "name": _draft["name"]}
     from services import owner_letter
     from services import sequence_b_live as live
     db2 = get_db()
@@ -1483,7 +1485,7 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         "example_anchor": contact_hours.describe(anchor),
         "example_walkthrough_end": contact_hours.describe(walk_end),
         "example_customer": "Michael in Cypress (example name and city; the real customer's go in)",
-        "preview_offer": promotions.CHRISTMAS_2026["name"] + " (draft, terms to confirm)",
+        "preview_offer": preview_offer["name"] + " (draft, terms to confirm)",
         "live_offer": (live_offer or {}).get("name", ""),
         "pre_sequence": [{"key": v.key, "channel": v.channel, "when": v.when, "body": v.body,
                           "approved": v.approved} for v in bp.PRE_SEQUENCE],

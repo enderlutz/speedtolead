@@ -7,6 +7,7 @@
 //
 // Old-person proof (see customer-pages rules): pictures first, 17px
 // labels, nothing under 12px, 44px taps, plain words.
+import { secondCoatDeal } from "@/lib/secondCoat";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { COLOR_BOARD, type BoardColor } from "@/content/stain-colors";
@@ -19,10 +20,14 @@ const PHONE = "(346) 589-7877";
 // /colors/signature for the semi-transparent line. A few plain lines on what
 // the package is, then only its colors. Still no prices.
 type Line = "legacy" | "signature";
-// The free second coat runs through Christmas (Alan, 2026-11-27): we usually
-// put on one coat, so the page says so plainly. No "lasts X years" line here.
-const SECOND_COAT =
-  "We usually put on one coat of stain. Right now, through Christmas, every package gets a second coat of stain for FREE, and we back-brush every board by hand so the stain soaks in.";
+// The free second coat runs through Christmas (Alan, 2026-11-27), New Year's
+// from Dec 22 (lib/secondCoat.ts): we usually put on one coat, so the page says
+// so plainly. After the deal ends the line just says how we stain. No "lasts X
+// years" line here.
+const _deal = secondCoatDeal();
+const SECOND_COAT = _deal
+  ? `We usually put on one coat of stain. Right now, through ${_deal.occasion}, every package gets a second coat of stain for FREE, and we back-brush every board by hand so the stain soaks in.`
+  : "We back-brush every board by hand so the stain soaks in.";
 const LINES: Record<Line, { finish: BoardColor["finish"]; title: string; what: string[] }> = {
   legacy: {
     finish: "solid",

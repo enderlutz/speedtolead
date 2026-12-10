@@ -64,9 +64,8 @@ def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
     assert vm == ("Hey Michael, it's Amy with Sterling Fence Staining! Just wanted to see if you got a chance to "
                   "watch the quick video we sent you yesterday. Feel free to call or text us anytime. Have a great day!")
     assert backup == "Hey Michael! Did you get a chance to watch the quick video we sent you yesterday?"
-    assert text(9, f) == ["Hey Michael! We'd love to have you take advantage of our Christmas fence restoration special "
-                          "this year. We're including a second coat of stain at no additional cost for homeowners who "
-                          "book by December 25. Would you be interested?"]
+    assert text(9, f) == ["Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone "
+                          "who books by Christmas. Wanted to make sure you knew about it!"]
 
 
 def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
@@ -74,7 +73,7 @@ def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
     assert "December" not in call + vm + backup and "second coat" not in call + vm + backup
     assert "timeframe" not in call + vm + backup and "further down the road" not in call + vm + backup
     p9 = bp.preview(9, facts(), None)[0]
-    assert p9.variant.key == "no_offer" and p9.blocked == ""                      # owner approved 2026-12-05
+    assert p9.variant.key == "no_offer" and p9.blocked == "no offer running today: skipped"   # Alan 2026-12-10
 
 
 # ── choosing the wording ─────────────────────────────────────────────────
@@ -425,10 +424,10 @@ def test_promotion_speaks_only_when_approved_and_in_dates(db):
     promotions.approve(db, row, actor="alan", owner=True)
     db.commit()
     snap = promotions.active(db, mid)
-    assert snap and snap["clauses"]["s9_sms"].startswith("We'd love")
-    # Dec 25 11 PM Houston still counts; Dec 26 12:30 AM Houston doesn't
-    assert promotions.active(db, ct(2026, 12, 25, 23, 0)) is not None
-    assert promotions.active(db, ct(2026, 12, 26, 0, 30)) is None
+    assert snap and snap["clauses"]["s9_sms"].endswith("books by Christmas.")
+    # Christmas ends when New Year's takes over: Dec 21 11 PM Houston counts, Dec 22 12:30 AM doesn't
+    assert promotions.active(db, ct(2026, 12, 21, 23, 0)) is not None
+    assert promotions.active(db, ct(2026, 12, 22, 0, 30)) is None
     # a new version is a new row; until it is approved the old one keeps speaking
     v2 = promotions.create_version(db, {**promotions.CHRISTMAS_2026, "name": "edited"}, actor="alan")
     db.commit()
@@ -476,7 +475,7 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     assert "watch the quick video" in vs["call"]["text"] and "Michael" in vs["call"]["text"]
     s9 = next(s for s in out["slots"] if s["number"] == 9)
     v9 = {v["key"]: v for v in s9["versions"]}
-    assert "December 25" in v9["offer"]["text"] and v9["offer"]["offer_bits"]
+    assert "books by Christmas" in v9["offer"]["text"] and v9["offer"]["offer_bits"]
     assert "December" not in v9["no_offer"]["text"]
     s14 = next(s for s in out["slots"] if s["number"] == 14)
     assert [m["type"] for m in s14["versions"][0]["media"]] == ["image"] * 3
@@ -521,12 +520,19 @@ def test_9_wording_offer_and_no_offer():
     cl = promotions.CHRISTMAS_2026["clauses"]
     offer, no_offer = bp.slot(9).variants
     assert fc.render(offer.body, {"first_name": "Michael"}, cl).text == (
-        "Hey Michael! We'd love to have you take advantage of our Christmas fence restoration special this year. "
-        "We're including a second coat of stain at no additional cost for homeowners who book by December 25. "
-        "Would you be interested?")
-    assert no_offer.approved
-    assert fc.render(no_offer.body, {}).text == (
-        "Hey there! Would you be interested in seeing our upcoming available dates for your fence project?")
+        "Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone who books by "
+        "Christmas. Wanted to make sure you knew about it!")
+    ny = promotions.NEW_YEARS_2026["clauses"]
+    t = fc.render(offer.body, {"first_name": "Michael"}, ny).text
+    assert t == ("Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone who books "
+                 "by New Year's. Wanted to make sure you knew about it!")
+    # a heads-up, never a pitch: no question, no estimate, plain characters, one text
+    for body in (t, fc.render(offer.body, {"first_name": "Michael"}, cl).text):
+        assert "?" not in body and "estimate" not in body.lower() and len(body) < 160
+        assert all(ord(c) < 128 for c in body)
+    # no offer running = nothing is sent
+    p9 = bp.preview(9, bp.LeadFacts(name="Michael"), None)[0]
+    assert p9.blocked == "no offer running today: skipped"
     assert fc.render(offer.body, {"first_name": "Michael"}, {}).blocked == "missing_offer_clause"
     assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), None)] == ["no_offer"]
     assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), {"clauses": {}})] == ["no_offer"]
@@ -664,3 +670,31 @@ def test_8_photo_file_matches_the_blueprint():
     data = f.read_bytes()
     assert len(data) == a["bytes"] and len(data) < 600_000                     # small enough for a picture text
     assert hashlib.sha256(data).hexdigest() == a["sha256"]
+
+
+def test_9_switches_from_christmas_to_new_years_on_dec_22(db):
+    for promo in (promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026):
+        row = promotions.create_version(db, dict(promo), actor="alan")
+        promotions.approve(db, row, actor="alan", owner=True)
+    db.commit()
+    assert promotions.active(db, ct(2026, 12, 21, 10, 0))["promo_id"] == "christmas-2026"
+    assert promotions.active(db, ct(2026, 12, 22, 10, 0))["promo_id"] == "new-years-2026"
+    assert promotions.active(db, ct(2026, 12, 31, 23, 0))["promo_id"] == "new-years-2026"
+    assert promotions.active(db, ct(2027, 1, 1, 10, 0)) is None
+
+
+def test_second_coat_deadline_and_older_wording():
+    from services import second_coat as sc
+    assert sc.deal(ct(2026, 12, 21, 23, 0)) is sc.CHRISTMAS
+    assert sc.deal(ct(2026, 12, 22, 0, 30)) is sc.NEW_YEARS
+    assert sc.deal(ct(2027, 1, 1, 0, 30)) is None
+    vm = "Right now we're including a second coat of stain for free if you book by Christmas, Friday, December 25."
+    assert sc.localize(vm, ct(2026, 12, 21, 12, 0)) == vm
+    assert sc.localize(vm, ct(2026, 12, 22, 12, 0)) == (
+        "Right now we're including a second coat of stain for free if you book by New Year's, Thursday, December 31.")
+    assert sc.localize("second coat free through Christmas", ct(2026, 12, 23, 9, 0)) == (
+        "second coat free through New Year's")
+    from services import followup_engine as fe
+    assert "Friday, December 25" in fe.current_offer(ct(2026, 12, 15, 9, 0))
+    assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 22, 9, 0))
+    assert fe.current_offer(ct(2027, 1, 1, 9, 0)) == ""

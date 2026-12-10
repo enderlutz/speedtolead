@@ -984,17 +984,16 @@ def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
 
 # The offer the A/B texts may mention through {{current_offer}}. It renders
 # empty after the last day (Central), so no step ever quotes a dead offer.
+# The deadline moves from Christmas to New Year's on Dec 22 (services/second_coat.py).
 CURRENT_OFFER_TEXT = "Through Christmas we include a free second coat when you book by Friday, December 25."
-CURRENT_OFFER_LAST_DAY = (2026, 12, 25)
 
 
 def current_offer(now: Optional[datetime] = None) -> str:
-    from datetime import date as _date
+    from services import second_coat
     now = now or _now_dt()
-    tz = ZoneInfo("America/Chicago") if ZoneInfo else timezone.utc
-    if now.astimezone(tz).date() <= _date(*CURRENT_OFFER_LAST_DAY):
-        return CURRENT_OFFER_TEXT
-    return ""
+    if second_coat.deal(now) is None:
+        return ""
+    return second_coat.localize(CURRENT_OFFER_TEXT, now)
 
 
 def _with_footer(kind: str, body: str) -> str:

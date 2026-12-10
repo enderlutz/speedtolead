@@ -114,9 +114,11 @@ def ask(db, task: str, file_text: str, max_tokens: int = 1500) -> dict | None:
     import anthropic
     client = anthropic.Anthropic(api_key=key)
     # Room for the model to think before it answers (it shares this budget).
+    # The second-coat deadline moves from Christmas to New Year's on Dec 22.
+    from services.second_coat import localize
     kw = dict(max_tokens=max(max_tokens * 4, 8000),
-              system=[{"type": "text", "text": f"You are {NAME}, the Sales Manager at Sterling Fence Staining.\n\n{playbook(db)}"},
-                      {"type": "text", "text": task, "cache_control": {"type": "ephemeral"}}],
+              system=[{"type": "text", "text": localize(f"You are {NAME}, the Sales Manager at Sterling Fence Staining.\n\n{playbook(db)}")},
+                      {"type": "text", "text": localize(task), "cache_control": {"type": "ephemeral"}}],
               messages=[{"role": "user", "content": file_text}])
     try:
         resp = client.messages.create(model=MODEL, **kw)

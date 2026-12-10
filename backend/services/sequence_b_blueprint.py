@@ -44,7 +44,9 @@ from services.followup_copy import Rendered, first_name, render
 # v8 (2026-12-10): #7 only asks whether they watched the video "we sent you yesterday" (no timing
 #     question, no offer). The engine drops "yesterday" when #6 didn't really go out the day before.
 # v9 (2026-12-10): #8 is option C, "the four-legged inspector" (Alan's own photo, no text-only version).
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v9"
+# v10 (2026-12-10): #9 is a friendly heads-up ("Just a little heads-up, ... Wanted to make sure you
+#     knew about it!"), no question; skipped when no offer runs. Christmas -> New Year's on Dec 22.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v10"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -381,15 +383,18 @@ SLOTS: tuple[Slot, ...] = (
                      "seriously \U0001F602",
                      "Alan's photo hosted", asset="fence_inspector_photo"),
          )),
-    Slot(9, "Day 10, 10 AM", "Seasonal invitation", "sms", "approved", offset=10 * D, at_local=(10, 0),
-         notes="10:00 AM Houston on the 10th calendar day (Sunday: 11:00 AM). Invitation to a real offer, "
-               "never an invented event. Replies go to Amy / Lilly.",
+    Slot(9, "Day 10, 10 AM", "Heads-up: the current offer", "sms", "approved", offset=10 * D, at_local=(10, 0),
+         notes="10:00 AM Houston on the 10th calendar day (Sunday: 11:00 AM). A friendly heads-up about the "
+               "offer running that day, never a pitch (Alan, 2026-12-10): no question, no ask, no mention of "
+               "their estimate, no countdown. The offer sentence comes from the approved promotion in force "
+               "on the send day (Christmas through Dec 21, New Year's Dec 22-31). No offer running = "
+               "follow-up 9 is skipped, nothing is sent. Replies go to Amy / Lilly.",
          variants=(
-             Variant("offer", "sms", "Hey [first_name]! [offer:s9_sms] Would you be interested?",
-                     "Active eligible offer", uses_offer=True),
-             Variant("no_offer", "sms",
-                     "Hey [first_name]! Would you be interested in seeing our upcoming available dates for your fence project?",
-                     "No active or eligible offer (owner approved 2026-12-05)"),
+             Variant("offer", "sms",
+                     "Hey [first_name]! Just a little heads-up, [offer:s9_sms] Wanted to make sure you knew about it!",
+                     "An approved offer is running on the send day", uses_offer=True),
+             Variant("no_offer", "sms", "(nothing is sent)",
+                     "No offer running: follow-up 9 is skipped"),
          )),
     Slot(10, "Day 14, 10 AM", "Informational link: protect your investment", "sms", "approved",
          offset=14 * D, at_local=(10, 0),
@@ -840,6 +845,8 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
             body = body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
         if v.key in ("personal_email", "video_email") and not facts.email_usable:
             blocked = "no usable email (no text version approved): skipped"
+        if n == 9 and v.key == "no_offer":
+            blocked = "no offer running today: skipped"
         if v.key == "text_backup" and not facts.assets_ready.get("owner_portrait"):
             send_kind = "sms"
         rendered = render(body, values, clauses, channel=send_kind)
@@ -1090,7 +1097,8 @@ OPEN_ITEMS: tuple[str, ...] = (
     "unsubscribe to verify in GHL (Chrome audit)",
     "#8: check the inspector photo text on Alan's phone once the site is pushed",
     "#3: no approved project photos yet, so #3 uses its text versions",
-    "Christmas offer: owner to confirm exact terms and approve it in the Promotion Manager",
+    "Christmas offer (through Dec 21) and New Year's offer (Dec 22-31): owner to confirm exact terms and "
+    "approve both in the Promotion Manager; until then #9 is skipped",
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
     "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
     "15 min before closing if never called): reminder times to confirm",

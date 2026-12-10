@@ -35,14 +35,33 @@ CHRISTMAS_2026 = {
     "name": "Christmas fence restoration special",
     "benefit": "Second coat of stain at no additional cost",
     "conditions": "Book by Friday, December 25, 2026 ($250 deposit). Verify exact terms before launch.",
-    "scope": "Fence staining packages (verify product suitability for a second coat)",
+    "scope": "Every fence staining package, Essential (clear) too (Alan, 2026-12-10). The second coat is really extra: we normally put on one coat.",
     "eligible": [],
     "starts_at": _houston_midnight(2026, 11, 27),
-    "ends_at": _houston_midnight(2026, 12, 26),     # through Dec 25, Houston
+    # Ends when the New Year's version takes over (Alan, 2026-12-10): from
+    # Dec 22 nothing says "by Christmas" any more.
+    "ends_at": _houston_midnight(2026, 12, 22),
     "clauses": {
         "vm_initial": "We also have a Christmas special going on right now, which I've included in your estimate.",
-        "s9_sms": "We'd love to have you take advantage of our Christmas fence restoration special this year. "
-                  "We're including a second coat of stain at no additional cost for homeowners who book by December 25.",
+        # #9, a friendly heads-up, never a pitch (Alan, 2026-12-10).
+        "s9_sms": "we're doing a free second coat of stain for anyone who books by Christmas.",
+    },
+}
+
+# The same free second coat, deadline moved to New Year's (Alan, 2026-12-10):
+# from Tuesday Dec 22 the deal is "book by Thursday, December 31".
+NEW_YEARS_2026 = {
+    "promo_id": "new-years-2026",
+    "name": "New Year's fence restoration special",
+    "benefit": "Second coat of stain at no additional cost",
+    "conditions": "Book by Thursday, December 31, 2026 ($250 deposit). Verify exact terms before launch.",
+    "scope": "Every fence staining package, Essential (clear) too (Alan, 2026-12-10). The second coat is really extra: we normally put on one coat.",
+    "eligible": [],
+    "starts_at": _houston_midnight(2026, 12, 22),
+    "ends_at": _houston_midnight(2027, 1, 1),       # through Dec 31, Houston
+    "clauses": {
+        "vm_initial": "We also have a New Year's special going on right now, which I've included in your estimate.",
+        "s9_sms": "we're doing a free second coat of stain for anyone who books by New Year's.",
     },
 }
 
@@ -58,7 +77,7 @@ NEW_YEAR_2027_EXAMPLE = {
     "conditions": "Book by January 31, 2027. PLANNED: terms, dates and wording not approved.",
     "scope": "Fence staining packages (verify product suitability for a second coat)",
     "eligible": [],
-    "starts_at": _houston_midnight(2026, 12, 26),
+    "starts_at": _houston_midnight(2027, 1, 1),
     "ends_at": _houston_midnight(2027, 2, 1),
     "clauses": {
         "s12_call": "We're currently running our New Year's fence restoration special, where we're including a "

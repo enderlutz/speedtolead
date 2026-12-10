@@ -9,6 +9,7 @@
 //
 // Written at a fifth-grade reading level on purpose: pictures first, few
 // words, one thing to do per screen (Alan, 2026-10-09).
+import { secondCoatDaysLeft, secondCoatDeal } from "@/lib/secondCoat";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
@@ -300,34 +301,28 @@ const REVIEW_COUNT_LIVE = false;
 // put a number of years back on the proposal.
 const INCLUDES_V2 = ["Cleaning", "2 coats of stain", "Loose boards screwed in"];
 // The free second coat (Alan, 2026-12-01): we usually put on one coat; through
-// Christmas the second one is free. A customer who never picks up our call
+// Christmas (New Year's from Dec 22) the second one is free. A customer who never picks up our call
 // gets the estimate and still sees the deal and how many days are left. The
 // banner and the "FREE" chip go away on their own after the last day.
 // Mockup first; true = on the customer's page too.
 const SECOND_COAT_LIVE = true;   // live 2026-12-01
-const SECOND_COAT_LAST_DAY = "2026-12-25";   // Friday, December 25
-/** Days left in the free second coat, counting today (Houston). Null once it's over. */
-function secondCoatDaysLeft(): number | null {
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
-  const ms = Date.parse(`${SECOND_COAT_LAST_DAY}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`);
-  const days = Math.round(ms / 86400000) + 1;
-  return days >= 1 ? days : null;
-}
+// The deadline moves from Christmas to New Year's on Dec 22 (lib/secondCoat.ts).
 /** The deal, on the wood above the packages. */
 function SecondCoatBanner({ daysLeft, wood }: { daysLeft: number; wood: boolean }) {
+  const deal = secondCoatDeal() ?? { occasion: "Christmas", weekdayDate: "Friday, December 25" };
   return (
     <div className={cn("mb-4 flex items-start gap-3 rounded-2xl p-3.5 ring-2",
       wood ? "bg-[#E3BE63] text-[#15130F] ring-[#F8F3E7]/60 shadow-lg shadow-black/30" : "bg-[#FBF3DF] text-[#15130F] ring-[#C9A24A]")}>
       <Gift className="mt-0.5 h-7 w-7 shrink-0 text-[#7A1F1F]" />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="text-[18px] font-extrabold leading-tight">Second coat FREE until Christmas</p>
+          <p className="text-[18px] font-extrabold leading-tight">Second coat FREE until {deal.occasion}</p>
           <span className="rounded-full bg-[#7A1F1F] px-2.5 py-1 text-[13px] font-bold leading-none text-white">
             {daysLeft === 1 ? "Last day today" : `${daysLeft} days left`}
           </span>
         </div>
         <p className="mt-1 text-[15px] leading-snug">
-          We usually put on one coat of stain. Book by <b>Friday, December 25</b> and we put on a second coat for free. Two coats look more even and last longer.
+          We usually put on one coat of stain. Book by <b>{deal.weekdayDate}</b> and we put on a second coat for free. Two coats look more even and last longer.
         </p>
       </div>
     </div>
