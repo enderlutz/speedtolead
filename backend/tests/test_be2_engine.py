@@ -1130,6 +1130,82 @@ def test_piggy_bank_city_falls_back_to_the_zip():
     assert job_city(N(address="4 Elm St, Park Row, TX 77493", zip_code="77493")) == "Katy"   # a road written as the town: the zip's area
 
 
+# ── follow-up 4: the owner's letter ──────────────────────────────────────
+
+PORTRAIT = "https://site.example.com/team/sterling_owner_email_portrait.jpg"
+
+
+def _to_four(db, clock, lead, monkeypatch, *, email_outcome="accepted", address="PO Box 1, Cypress, TX 77433"):
+    """Enroll and run to follow-up 4. Returns (run, emails, texts)."""
+    from database import SystemConfig
+    from services import ghl, owner_letter
+    if address:
+        SystemConfig.set(db, "business_postal_address", address)
+        db.commit()
+    monkeypatch.setattr(owner_letter, "portrait_url", lambda db=None: PORTRAIT)
+    emails, texts = [], []
+    monkeypatch.setattr(ghl, "send_email_tracked", lambda cid, subject, html, **kw: emails.append(
+        (subject, html, kw.get("text_body"))) or {"outcome": email_outcome, "message_id": "m1" if email_outcome == "accepted" else "",
+                                                  "error": "" if email_outcome == "accepted" else "GHL 400: bad"})
+    monkeypatch.setattr(ghl, "send_email", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("untracked email route")))
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        texts.append((message, kw.get("attachments"))) or True)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 3
+    db.commit()
+    clock.now = _due(db, run, 3) + timedelta(minutes=1)
+    _tick(db, run)
+    return run, emails, texts
+
+
+def test_four_emails_the_owners_letter_with_the_portrait(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="someone@example.com")
+    run, emails, texts = _to_four(db, clock, lead, monkeypatch)
+    assert len(emails) == 1 and not texts
+    subject, html, text = emails[0]
+    assert subject == "A personal note from Sterling"
+    assert PORTRAIT in html and html.index(PORTRAIT) < html.index(">Alan")   # portrait above the signature
+    assert "PO Box 1, Cypress" in html and "UNSUBSCRIBE" in html and "[owner_portrait]" not in html
+    assert "Reply STOP" not in (text or "")
+
+
+def test_four_waits_without_the_footer_address(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="someone@example.com")
+    run, emails, texts = _to_four(db, clock, lead, monkeypatch, address="")
+    assert not emails and not texts
+    ev = db.query(FollowUpEvent).filter(FollowUpEvent.run_id == run.id, FollowUpEvent.event_type == "step_blocked").all()
+    assert any("business_postal_address" in (e.payload or "") for e in ev)
+
+
+def test_four_texts_the_portrait_when_there_is_no_email(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="")
+    run, emails, texts = _to_four(db, clock, lead, monkeypatch)
+    assert not emails and len(texts) == 1
+    assert "Alan here, the owner of Sterling" in texts[0][0] and texts[0][1] == [PORTRAIT]
+
+
+def test_four_texts_only_after_a_confirmed_email_failure(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="someone@example.com")
+    run, emails, texts = _to_four(db, clock, lead, monkeypatch, email_outcome="failed")
+    assert len(emails) == 1 and len(texts) == 1 and texts[0][1] == [PORTRAIT]
+
+
+def test_four_never_texts_after_an_unknown_email_answer(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="someone@example.com")
+    run, emails, texts = _to_four(db, clock, lead, monkeypatch, email_outcome="unknown")
+    assert len(emails) == 1 and not texts                          # it may have gone out: no second touch
+
+
 def test_piggy_bank_fixes_a_jobs_color_name(db):
     from database import CompanyCamJob
     from services import project_examples as pe

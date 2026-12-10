@@ -838,8 +838,11 @@ def _call_owner(db, lead: Lead, run: FollowUpRun, ref: dict, due: datetime) -> t
 
 
 def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
-                      anchor: Optional[datetime] = None, agent: str = "") -> tuple[str, Optional[tuple]]:
-    """(blocked_reason, (subject, body, picture URLs)). Renders a Sequence B blueprint slot
+                      anchor: Optional[datetime] = None, agent: str = "",
+                      email_failed: bool = False) -> tuple[str, Optional[tuple]]:
+    """(blocked_reason, (subject, body, picture URLs, extra)). `extra` may hold
+    "send_kind" (the touch goes out as a text although the step is an email:
+    #4's text version) and "html" (#4's letter). Renders a Sequence B blueprint slot
     for this lead with services.sequence_b_live facts, the same path as the
     preview screen. A call task's note is the call script, voicemail and
     backup text one after another."""
@@ -851,6 +854,8 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     from services import sequence_b_live as live
     try:
         facts = live.lead_facts(db, lead, anchor=anchor, agent=agent)
+        if email_failed:
+            facts.email_failed = True          # a CONFIRMED email failure: #4's text version
         touches = bp.preview(int(ref["slot"]), facts, live.offer_snapshot(db))
     except Exception as e:  # noqa: BLE001
         return f"blueprint_render_failed:{str(e)[:120]}", None
@@ -861,16 +866,35 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         return f"blueprint:{first.blocked}"[:240], None
     if kind == "call_task":
         note = "\n\n".join(f"{t.variant.when}:\n{t.rendered.text}" for t in touches if not t.blocked)
-        return "", ("", note, [])
+        return "", ("", note, [], {})
     if first.send_kind == "mms" and first.variant.key in ("matched_project", "matched_any_age"):
         # #3: the picture comes from the approved job the wording names.
         photos = list((facts.project_match or {}).get("photos") or [])
         if not photos:
             return "blueprint:matched_project_without_picture", None
-        return "", (first.variant.subject, first.rendered.text, photos)
+        return "", (first.variant.subject, first.rendered.text, photos, {})
+    if first.variant.key == "email" and int(ref.get("slot") or 0) == 4:
+        # #4: the owner's letter, portrait above the signature, address footer.
+        from database import SystemConfig
+        from services import owner_letter
+        letter = owner_letter.build(first.rendered.text, first.variant.subject,
+                                    portrait_url=owner_letter.portrait_url(db),
+                                    postal_address=(SystemConfig.get(db, "business_postal_address", "") or "").strip())
+        if letter.blocked:
+            return f"blueprint:owner_letter:{letter.blocked}", None
+        return "", (letter.subject, letter.text, [], {"html": letter.html})
+    if first.variant.key == "text_backup":
+        # #4 as a text: no usable email, or the email CONFIRMED failed.
+        if first.send_kind == "mms":
+            from services import owner_letter
+            pic = owner_letter.portrait_url(db)
+            if not pic:
+                return "blueprint:owner_portrait_not_hosted", None
+            return "", ("", first.rendered.text, [pic], {"send_kind": "sms"})
+        return "", ("", first.rendered.text, [], {"send_kind": "sms"})
     if first.send_kind not in ("sms", "email", "backup_sms"):
         return f"blueprint_channel_not_wired:{first.send_kind}", None
-    return "", (first.variant.subject, first.rendered.text, [])
+    return "", (first.variant.subject, first.rendered.text, [], {})
 
 
 def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
@@ -927,12 +951,24 @@ def _with_footer(kind: str, body: str) -> str:
 
 
 def _family_send(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, kind: str,
-                 subject: str, body: str, key: str, pictures: Optional[list] = None) -> tuple[bool, str, str, str]:
+                 subject: str, body: str, key: str, pictures: Optional[list] = None,
+                 html: str = "") -> tuple[bool, str, str, str]:
     """Send one sms/email touch with the step's idempotency key. `pictures`
     (public image URLs) make a text a picture text.
     Returns (ok, message_id, method, error)."""
     pictures = [u for u in (pictures or []) if u] or None
     from services import ghl as _ghl
+    if kind == "email" and html:
+        # A built letter (#4): the tracked route never re-posts after GHL may
+        # have it, so a timeout is "unknown" (counted as sent, no text after it).
+        res = _ghl.send_email_tracked(lead.ghl_contact_id or "", subject or "A personal note from Sterling", html,
+                                      text_body=body, location_id=lead.ghl_location_id or None,
+                                      idempotency_key=key)
+        outcome = res.get("outcome")
+        if outcome == "failed":
+            return (False, "", "ghl_email", "email_failed_confirmed: " + (res.get("error") or ""))
+        return (True, res.get("message_id") or "", "ghl_email" if outcome == "accepted" else "ghl_email_unknown",
+                res.get("error") or "")
     if kind == "email":
         import html as _html
         html_body = _html.escape(body).replace("\n", "<br>")
@@ -1085,6 +1121,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
 
         # 3. Eligibility.
         channel = {"sms": "sms", "email": "email", "call_task": "call"}.get(kind, "sms")
+        if bp_out is not None and len(bp_out) > 3 and (bp_out[3] or {}).get("send_kind") == "sms":
+            channel = "sms"                       # #4 going out as its text version
         allowed, reason = eligibility.can_send(db, lead, channel, now=now, count_shadow=shadow)
         if not allowed:
             outcome = f"blocked_ineligible:{reason}"
@@ -1230,13 +1268,17 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             return
 
         pictures: list = []
+        html_body = ""
         if bp_out is not None:
-            subject, body, pictures = bp_out
+            subject, body, pictures, bp_extra = bp_out
+            kind = bp_extra.get("send_kind") or kind
+            html_body = bp_extra.get("html") or ""
         else:
             subject, body = _family_render(db, lead, step, now, extra_vars)
         if pictures:
             base = {**base, "pictures": pictures}
-        body = _with_footer(kind, body)
+        if not html_body:                         # the letter carries its own footer
+            body = _with_footer(kind, body)
         if shadow:
             if _claim_step(db, run, step, "step_shadow",
                            {**base, "subject": subject, "body": body}, "shadow") is None:
@@ -1250,7 +1292,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         if ev is None:
             return
         key = ev.idempotency_key
-        ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key, pictures=pictures)
+        ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key, pictures=pictures,
+                                               html=html_body)
         ev.outcome = "sent" if ok else "failed"
         ev.event_type = "step_sent" if ok else "step_failed"
         ev.payload = json.dumps({**base, "subject": subject, "body": body, "method": method,
@@ -1261,9 +1304,35 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             # One failed touch doesn't end a year-long sequence; it's logged
             # (lead.last_send_failure + the event) and the run moves on.
             lead.last_send_failure = (err or "send failed")[:240]
+            if html_body and bp_ref is not None and err.startswith("email_failed_confirmed"):
+                _send_letter_text(db, run, step, lead, bp_ref, base)   # #4: only on a CONFIRMED failure
         _family_advance(run, step, positions)
         _SENT_THIS_TICK.add(run_id)
         return
+
+
+def _send_letter_text(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref: dict, base: dict) -> None:
+    """#4's text version, once, after GHL refused the email outright. Never
+    after a timeout or an unknown answer (that email may have gone out)."""
+    why, out = _blueprint_render(db, lead, step, ref, "email", anchor=_run_anchor(run), email_failed=True)
+    if why or out is None:
+        _family_event(db, run, "step_blocked", {**base, "reason": f"letter_text:{why or 'no_wording'}"},
+                      outcome="blocked_unapproved", key=f"{run.id}:{step.position}:backup_blocked")
+        return
+    _, text, pictures, _extra = out
+    body = _with_footer("sms", text)
+    ev = _claim_step(db, run, step, "step_sent", {**base, "body": body, "pictures": pictures,
+                                                  "why": "email_failed_confirmed"}, "sending", suffix=":backup")
+    if ev is None:
+        return
+    ok, msg_id, method, err = _family_send(db, run, step, lead, "sms", "", body, ev.idempotency_key,
+                                           pictures=pictures)
+    ev.outcome = "sent" if ok else "failed"
+    ev.event_type = "step_sent" if ok else "step_failed"
+    ev.payload = json.dumps({**base, "body": body, "pictures": pictures, "method": method,
+                             "ghl_message_id": msg_id, "error": err, "why": "email_failed_confirmed"})
+    if ok:
+        run.last_sent_at = _now()
 
 
 def _first_name(lead: Lead) -> str:
