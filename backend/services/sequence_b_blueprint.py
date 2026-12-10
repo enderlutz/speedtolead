@@ -46,7 +46,9 @@ from services.followup_copy import Rendered, first_name, render
 # v9 (2026-12-10): #8 is option C, "the four-legged inspector" (Alan's own photo, no text-only version).
 # v10 (2026-12-10): #9 is a friendly heads-up ("Just a little heads-up, ... Wanted to make sure you
 #     knew about it!"), no question; skipped when no offer runs. Christmas -> New Year's on Dec 22.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v10"
+# v11 (2026-12-10): #10 is wording A, "Here's a good article from This Old House about protecting outdoor
+#     wood from the elements." (no repairs/replacements money angle).
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v11"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -401,12 +403,12 @@ SLOTS: tuple[Slot, ...] = (
          notes="Owner decision 2026-12-05 (with the sales mentor): an independent article, This Old House, "
                "not a Sterling page. Same article for everyone. No text-only version: if the link is "
                "confirmed broken the step waits and is flagged; an uncertain check is reviewed first. Never "
-               "claim This Old House recommends Sterling.",
+               "claim This Old House recommends Sterling. Wording A (Alan, 2026-12-10): pure value, no pitch, "
+               "no ask, no offer, no fear, no estimate; the Houston line is Sterling's own remark.",
          variants=(
              Variant("article", "sms",
-                     "Hey [first_name]! I came across this article from This Old House explaining how staining "
-                     "exterior wood can help homeowners avoid more expensive repairs and replacements down the "
-                     "road. Thought it was worth sharing, especially with the weather we get here in Houston!"
+                     "Hey [first_name]! Here's a good article from This Old House about protecting outdoor wood "
+                     "from the elements. Especially useful with the weather we get here in Houston!"
                      "\n\n[verified_article_url]",
                      "Approved article link checked", asset="article_protect_investment"),
          )),

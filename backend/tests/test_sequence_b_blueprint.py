@@ -550,10 +550,13 @@ def test_10_exact_text_and_url():
     s = bp.slot(10)
     assert s.status == "approved" and [v.key for v in s.variants] == ["article"]
     r = fc.render(s.variants[0].body, {"first_name": "Michael", "verified_article_url": TOH})
-    assert r.text == ("Hey Michael! I came across this article from This Old House explaining how staining exterior "
-                      "wood can help homeowners avoid more expensive repairs and replacements down the road. Thought "
-                      "it was worth sharing, especially with the weather we get here in Houston!\n\n" + TOH)
-    assert fc.render(s.variants[0].body, {"verified_article_url": TOH}).text.startswith("Hey there! I came across")
+    assert r.text == ("Hey Michael! Here's a good article from This Old House about protecting outdoor wood from the "
+                      "elements. Especially useful with the weather we get here in Houston!\n\n" + TOH)
+    # pure value: no ask, no offer, no fear words, no estimate, plain characters, one text
+    low = r.text.lower()
+    assert "?" not in r.text and all(w not in low for w in ("estimate", "free", "book", "repair", "replace", "expensive"))
+    assert all(ord(c) < 128 for c in r.text) and len(r.text) <= 320
+    assert fc.render(s.variants[0].body, {"verified_article_url": TOH}).text.startswith("Hey there! Here's a good")
     assert fc.render(s.variants[0].body, {"first_name": "Michael"}).blocked == "missing_verified_article_url"
     assert fc.render(s.variants[0].body, {"first_name": "M", "verified_article_url": "http://x"}).blocked \
         == "unverified_verified_article_url"
