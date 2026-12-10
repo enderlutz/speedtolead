@@ -571,6 +571,7 @@ export default function PayLink() {
 function FencePhotos({ photos }: { photos: string[] }) {
   const [bad, setBad] = useState<Set<string>>(() => new Set());
   const [at, setAt] = useState(0);
+  const [big, setBig] = useState<number | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const list = photos.filter((u) => !bad.has(u));
   if (!list.length) return null;
@@ -589,7 +590,8 @@ function FencePhotos({ photos }: { photos: string[] }) {
         <div ref={strip} onScroll={onScroll} className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {list.map((u, i) => (
             <img key={u} src={u} alt={`Your finished fence, photo ${i + 1} of ${list.length}`} draggable={false}
-              loading={i < 2 ? "eager" : "lazy"} className="h-72 w-full shrink-0 snap-center object-cover"
+              loading={i < 2 ? "eager" : "lazy"} className="h-72 w-full shrink-0 cursor-zoom-in snap-center object-cover"
+              onClick={() => setBig(i)}
               onError={() => setBad((b) => new Set(b).add(u))} />
           ))}
         </div>
@@ -602,14 +604,75 @@ function FencePhotos({ photos }: { photos: string[] }) {
         ) : null}
       </div>
       <figcaption className="flex items-center justify-between gap-3 bg-[#F6F5F2] px-4 py-2.5 text-[15px] text-[#55534D]">
-        <span>Your fence, finished.{list.length > 1 ? " Swipe to see it all." : ""}</span>
+        <span>Your fence, finished. Tap a photo to see it big.</span>
         {list.length > 1 && list.length <= 12 ? (
           <span className="flex shrink-0 gap-1.5" aria-hidden>
             {list.map((u, i) => <span key={u} className={`h-2 w-2 rounded-full ${i === at ? "bg-[#111110]" : "bg-[#D8D5CE]"}`} />)}
           </span>
         ) : null}
       </figcaption>
+      {big !== null ? <PhotoViewer list={list} start={big} onClose={(i) => { setBig(null); go(i); }} /> : null}
     </figure>
+  );
+}
+
+/** Full screen, one photo at a time, swiped like the phone's own photos
+ * (Alan, 2026-12-10: the photos on the bill were too small to really see).
+ * Tap X, the dark edge or Escape to close; it closes on the photo they were
+ * looking at. */
+function PhotoViewer({ list, start, onClose }: { list: string[]; start: number; onClose: (at: number) => void }) {
+  const [at, setAt] = useState(start);
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (el) el.scrollLeft = start * el.clientWidth;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [start]);
+  const go = (i: number) => {
+    const el = strip.current;
+    if (el) el.scrollTo({ left: Math.max(0, Math.min(i, list.length - 1)) * el.clientWidth, behavior: "smooth" });
+  };
+  const atRef = useRef(at);
+  atRef.current = at;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose(atRef.current);
+      if (e.key === "ArrowRight") go(atRef.current + 1);
+      if (e.key === "ArrowLeft") go(atRef.current - 1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onScroll = () => {
+    const el = strip.current;
+    if (el && el.clientWidth) setAt(Math.round(el.scrollLeft / el.clientWidth));
+  };
+  const arrow = "absolute top-1/2 hidden h-12 w-12 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-[26px] text-[#111110] shadow sm:flex";
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Your fence photos" className="fixed inset-0 z-50 flex flex-col bg-black">
+      <div className="flex items-center justify-between px-4 pb-2 pt-[max(12px,env(safe-area-inset-top))] text-white">
+        <span className="text-[16px] font-semibold">{list.length > 1 ? `${Math.min(at, list.length - 1) + 1} of ${list.length}` : ""}</span>
+        <button type="button" aria-label="Close photos" onClick={() => onClose(at)}
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-[26px] leading-none text-white">&times;</button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <div ref={strip} onScroll={onScroll} className="flex h-full snap-x snap-mandatory overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {list.map((u, i) => (
+            <div key={u} className="flex h-full w-full shrink-0 snap-center items-center justify-center" onClick={(e) => { if (e.target === e.currentTarget) onClose(at); }}>
+              <img src={u} alt={`Your finished fence, photo ${i + 1} of ${list.length}`} draggable={false}
+                loading={Math.abs(i - start) < 2 ? "eager" : "lazy"} className="max-h-full max-w-full object-contain" />
+            </div>
+          ))}
+        </div>
+        {at > 0 ? <button type="button" aria-label="Previous photo" onClick={() => go(at - 1)} className={`${arrow} left-4`}>&lsaquo;</button> : null}
+        {at < list.length - 1 ? <button type="button" aria-label="Next photo" onClick={() => go(at + 1)} className={`${arrow} right-4`}>&rsaquo;</button> : null}
+      </div>
+      <p className="px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-3 text-center text-[15px] text-white/80">
+        {list.length > 1 ? "Swipe to see the next photo." : "Your fence, finished."}
+      </p>
+    </div>
   );
 }
 
