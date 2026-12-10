@@ -69,7 +69,7 @@ Return ONLY a JSON object, no prose around it:
   "blocker": "ONE of: price | timing | spouse_or_partner | competitor | scope_unclear | access | waiting_on_us | none | unknown",
   "blocker_detail": "One sentence on the blocker, quoting them where you can. Empty if blocker is none or unknown.",
   "commitment": "Something the customer said THEY would do, close to verbatim. Empty string if they committed to nothing.",
-  "callback_phrase": "The customer's own words about when to follow up, e.g. 'call me after Thursday'. Empty string if they never said.",
+  "callback_phrase": "The customer's own words about when to follow up, or that they can't talk or don't want a call for now, e.g. 'call me after Thursday', 'I'm at work, just text me', 'we're on vacation all this week'. Empty string if they never said.",
   "temperature": "hot | warm | cold | unknown",
   "one_line": "One line Alan reads in two seconds before he dials.",
   "brief": "Three to five plain sentences for the person making the next call: what the customer wants (which sides, color, tier if they picked one), where it stands (what was quoted or sent and when, what they said last), what is in the way, and what to do or say on this call. Only what the transcript supports.",

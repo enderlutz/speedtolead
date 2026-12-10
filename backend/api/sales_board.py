@@ -91,6 +91,14 @@ def _next_steps(db, lead_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+def _text_only(db, lead, anchor, opens) -> bool:
+    try:
+        from services import walkthrough
+        return bool(walkthrough.no_call_reason(db, lead, anchor, opens))
+    except Exception:  # noqa: BLE001 - the card still shows without it
+        return False
+
+
 @router.get("/sales-board")
 def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Depends(require_staff)):
     """owner: 'dashboard' | 'ghl' filters who follows the lead up; any other
@@ -254,6 +262,8 @@ def followup_track(user: dict = Depends(require_staff)):
                 text_label = hours.describe(text_at)
                 if called_since:
                     call_state = "called"
+                elif _text_only(db, l, anchor, cur_due):
+                    call_state = "text_only"            # they said not to call: only the text goes
                 elif now < cur_due:
                     call_state, left = "waiting", int(hours.open_left(now, cur_due).total_seconds())
                 elif now < text_at:

@@ -159,7 +159,10 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
         {showStep ? `Follow-up ${col.number} · ` : ""}Day {l.day} since the estimate
       </p>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-        {l.call_state === "waiting" ? (
+        {l.call_state === "text_only" ? (
+          // The customer said not to call: no call task, only the text.
+          <span className={cn(chip, "bg-sky-100 text-sky-900")}><MessageSquare className="h-4 w-4" />Text only · customer asked for no call · text goes {l.call_opens_label}</span>
+        ) : l.call_state === "waiting" ? (
           // The hour after the estimate: nobody calls yet.
           <span className={cn(chip, "bg-slate-200 text-slate-900")}>
             <Hourglass className="h-4 w-4" />

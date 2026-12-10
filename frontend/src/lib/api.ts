@@ -7264,8 +7264,8 @@ export interface FollowupTrackCard {
   id: string; name: string; address: string; day: number; estimate_sent_at: string; signature_value: number;
   on_since: string; call_today: boolean; call_overdue: boolean; called: boolean; last_call_at: string;
   next: number; next_due: string;
-  /** The timed call (#2): waiting = the hour before the call window, open = the 2 hours to call, text_due = nobody called. */
-  call_state?: "" | "waiting" | "open" | "text_due" | "called";
+  /** The timed call (#2): waiting = the hour before the call window, open = the 2 hours to call, text_due = nobody called, text_only = the customer said not to call. */
+  call_state?: "" | "waiting" | "open" | "text_due" | "called" | "text_only";
   call_opens_at?: string; call_opens_label?: string; text_at?: string; text_at_label?: string;
   /** Open-hours seconds left on the current timer when the page was built (the clock stops while we are closed). */
   open_seconds_left?: number;

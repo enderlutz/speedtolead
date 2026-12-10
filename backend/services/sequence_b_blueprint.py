@@ -37,7 +37,7 @@ from services.followup_copy import Rendered, first_name, render
 # Bump on every change to wording, timing, status or assets of a slot.
 # v2 (2026-12-08/09): #7 Lilly's whole 4th day, #9 Day 10 10 AM, #10 This Old
 # House article, #11 V3 owner video + video email, #12-27 latest drafts.
-BLUEPRINT_VERSION = "sterling-b-2026-12-09.v3"
+BLUEPRINT_VERSION = "sterling-b-2026-12-09.v4"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -231,10 +231,12 @@ SLOTS: tuple[Slot, ...] = (
                      "Missed, voicemail or busy (no walkthrough)"),
          )),
     Slot(2, "Day 0 +60 min", "Customer assistance", "call_task", "approved", offset=60 * M, from_walkthrough=True,
-         reminder=60 * M, grace=120 * M,
+         reminder=30 * M, grace=120 * M,
          notes="Help, not a close. Owner 2026-12-09: the clock only runs while we are open. 1 hour after the "
-               "estimate the call window opens; 2 hours to call or leave a voicemail (one reminder at the "
-               "halfway mark, PROPOSED); the backup text goes when the 2 hours run out with no call made.",
+               "estimate the call window opens and the caller gets a text (whoever explained the packages, "
+               "otherwise Lilly). 30 minutes in with no call, everyone who makes calls gets a text: anyone can "
+               "make it. 2 hours in with no call, the backup text goes to the customer. A customer who said "
+               "not to call (at work, away, call me later) gets only the text, at the hour mark.",
          variants=(
              Variant("walkthrough_call", "call_script",
                      "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
@@ -913,6 +915,14 @@ def backup_text_at(n: int, opens: datetime) -> Optional[datetime]:
     if s.kind != "call_task" or s.call_day or s.grace is None:
         return None
     return hours.add_open(opens, s.grace, end_ok=True)
+
+
+def call_reminder_at(n: int, opens: datetime) -> Optional[datetime]:
+    """When everyone gets the "still not called" text for the timed call."""
+    s = slot(n)
+    if s.kind != "call_task" or s.call_day or s.reminder is None:
+        return None
+    return hours.add_open(opens, s.reminder, end_ok=True)
 
 
 def schedule(anchor: datetime, *, walkthrough_end: Optional[datetime] = None) -> list[dict]:

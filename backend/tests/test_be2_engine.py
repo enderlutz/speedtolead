@@ -868,3 +868,114 @@ def test_backup_text_clock_pauses_overnight(db, clock, sends):
     assert fe._tick_call_backups(db) == 0 and len(sends) == n
     clock.now = six_pm + timedelta(hours=15, minutes=31)                         # Wed 9:31 AM
     assert fe._tick_call_backups(db) == 1 and len(sends) == n + 1
+
+
+@pytest.fixture
+def team_texts(monkeypatch):
+    """Record the texts the engine sends to the team (never really sent)."""
+    from services import on_call
+    got = []
+    monkeypatch.setattr(on_call, "message_person",
+                        lambda db, user, text, force=False: got.append((user.username, text, force)) or True)
+    return got
+
+
+def _all_staff(db):
+    from database import User
+    _staff(db)
+    db.add(User(id=str(uuid.uuid4()), username="alanbonner", display_name="Alan", role="admin", password_hash="x",
+                ghl_user_id="G-ALAN"))
+    db.commit()
+
+
+def test_caller_is_texted_at_the_hour_then_everyone_at_thirty_minutes(db, clock, sends, team_texts):
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _all_staff(db)
+    lead = _lead(db)
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)                             # Amy walked them through
+    run, opens = _run_to_call(db, clock, lead)
+    assert [t[0] for t in team_texts] == ["olga"] and team_texts[0][2] is True   # only the caller, at the hour
+    assert "FOLLOW-UP 2: call Test Person now" in team_texts[0][1] and "1:00 PM" in team_texts[0][1]
+    clock.now = opens + timedelta(minutes=29)
+    fe._tick_call_backups(db)
+    assert len(team_texts) == 1                                                  # nothing more before 30 minutes
+    clock.now = opens + timedelta(minutes=31)
+    fe._tick_call_backups(db)
+    assert sorted(t[0] for t in team_texts[1:]) == ["Geoconda", "alanbonner", "olga"]
+    assert "FOLLOW-UP 2 not done by Olga: Test Person" in team_texts[1][1] and "Anyone can make this call" in team_texts[1][1]
+    fe._tick_call_backups(db)
+    assert len(team_texts) == 4                                                  # once only
+    assert not [x for x in sends if "came through properly" in str(x) or "covered everything" in str(x)]
+
+
+def test_no_everyone_text_once_the_call_is_made(db, clock, sends, team_texts):
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _all_staff(db)
+    lead = _lead(db)
+    run, opens = _run_to_call(db, clock, lead)
+    assert [t[0] for t in team_texts] == ["Geoconda"]                            # no walkthrough: Lilly
+    _call(db, lead, opens + timedelta(minutes=10), "Hi it's Lilly with Sterling", by="G-LILLY")
+    clock.now = opens + timedelta(minutes=45)
+    fe._tick_call_backups(db)
+    assert len(team_texts) == 1
+
+
+def test_customer_who_said_not_to_call_gets_only_the_text(db, clock, sends, tasks, team_texts):
+    from database import CallIntent, TaskFollowUp
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _all_staff(db)
+    lead = _lead(db)
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)
+    db.add(CallIntent(id=str(uuid.uuid4()), recording_id="r1", lead_id=lead.id,
+                      callback_phrase="I'm at work the rest of the day, just text me",
+                      call_at=(T0 - timedelta(minutes=5)).isoformat(), created_at=T0.isoformat()))
+    db.commit()
+    run, opens = _run_to_call(db, clock, lead)
+    assert tasks["create"] == [] and team_texts == []                            # no call task, nobody pinged
+    assert "covered everything when we went over your estimate" in sends[-1][2]  # the text went at the hour mark
+    ev = [e for e in _events(db, run.id) if e.event_type == "call_skipped_text_only"]
+    assert len(ev) == 1 and "at work" in json.loads(ev[0].payload)["reason"]
+    n = len(sends)
+    clock.now = opens + timedelta(hours=3)
+    assert fe._tick_call_backups(db) == 0 and len(sends) == n                    # never a second text
+
+
+def test_a_call_back_set_for_later_changes_nothing(db):
+    """Owner 2026-12-09: "there could be a call back on Thursday, but all the
+    automations are still going to flow as normal", unless they say not to."""
+    from database import CallIntent
+    from services import walkthrough
+    lead = _lead(db)
+    opens = T0 + timedelta(hours=1)
+    lead.callback_at = (T0 + timedelta(days=2)).isoformat()
+    lead.callback_note = "asked for a call Thursday"
+    db.add(CallIntent(id=str(uuid.uuid4()), recording_id="r1", lead_id=lead.id,
+                      callback_phrase="call me back Thursday afternoon",
+                      call_at=(T0 - timedelta(minutes=5)).isoformat(), created_at=T0.isoformat()))
+    db.commit()
+    assert walkthrough.no_call_reason(db, lead, T0, opens) == ""
+    for said in ("we're on vacation all this week", "please don't call me, just text", "I'm busy at work today"):
+        db.add(CallIntent(id=str(uuid.uuid4()), recording_id=said[:8], lead_id=lead.id, callback_phrase=said,
+                          call_at=(T0 - timedelta(minutes=1)).isoformat(), created_at=T0.isoformat()))
+        db.commit()
+        assert walkthrough.no_call_reason(db, lead, T0, opens)
+        db.query(CallIntent).filter(CallIntent.callback_phrase == said).delete()
+        db.commit()
+
+
+def test_estimate_sender_calls_when_nobody_walked_them_through(db, clock, sends, team_texts):
+    from database import Estimate
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _all_staff(db)
+    lead = _lead(db)
+    db.add(Estimate(id=str(uuid.uuid4()), lead_id=lead.id, sent_at=T0.isoformat(), sent_by="olga"))
+    db.commit()
+    run, opens = _run_to_call(db, clock, lead)
+    assert [t[0] for t in team_texts] == ["olga"]                                # the sender, not Lilly
+    clock.now = opens + timedelta(minutes=31)
+    fe._tick_call_backups(db)
+    assert "FOLLOW-UP 2 not done by Olga: Test Person" in team_texts[1][1]

@@ -82,3 +82,81 @@ def spoken_name(db, username: str) -> str:
         return SPOKEN[key]
     u = db.query(User).filter(User.username == username).first()
     return ((getattr(u, "display_name", "") or "").split() or [""])[0] if u is not None else ""
+
+
+# Words that mean "don't call me" (owner 2026-12-09: at work, busy, on
+# vacation, just text me). A plain "call me back Thursday" is NOT one: that
+# customer keeps every follow-up, the help call included.
+NO_CALL = re.compile(
+    r"don'?t (?:call|talk|phone)|do not (?:call|phone)|stop calling|no (?:more )?(?:phone )?calls|"
+    r"(?:just|only|rather|prefer(?:s)?(?: you| to| a)?) (?:send (?:me )?a )?text|text (?:me )?(?:instead|only)|text is (?:better|best|fine)|"
+    r"\bat work\b|\bworking\b|\bin (?:a |an )?meetings?\b|\bbusy\b|can'?t (?:talk|take (?:a )?calls?|answer)|cannot (?:talk|answer)|"
+    r"vacation|out of (?:town|the country|state)|travel(?:l)?ing|on a trip", re.I)
+
+
+def no_call_reason(db, lead, anchor: datetime, opens: datetime) -> str:
+    """Why the timed help call should NOT be made and only the text sent, or
+    "" when the call goes ahead.
+
+    Only the customer's own words that they can't or don't want to take a
+    call count ("I'm at work, just text me", "we're on vacation this week",
+    "don't call me"), said on a call around the estimate
+    (call_intents.callback_phrase, written by the AI read of every call).
+    A call-back set for later does not stop anything: the follow-ups run as
+    normal and the call-back still happens (owner 2026-12-09)."""
+    from database import CallIntent
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    lo = anchor - BEFORE
+    newest = None
+    for row in db.query(CallIntent).filter(CallIntent.lead_id == lead.id).all():
+        at = _parse(row.call_at or row.created_at)
+        phrase = (row.callback_phrase or "").strip()
+        if at is None or not (lo <= at <= opens) or not NO_CALL.search(phrase):
+            continue
+        if newest is None or at > newest[0]:
+            newest = (at, phrase)
+    return f'customer said: "{newest[1][:160]}"' if newest else ""
+
+
+def estimate_sender(db, lead_id: str, anchor: datetime) -> str:
+    """The dashboard username that sent the estimate this run counts from
+    (estimates.sent_by, the send nearest the anchor within a day), or ""."""
+    from database import Estimate, User
+    if not lead_id or anchor is None:
+        return ""
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    best = None
+    for sent_at, by in (db.query(Estimate.sent_at, Estimate.sent_by)
+                        .filter(Estimate.lead_id == lead_id, Estimate.sent_by != "").all()):
+        at = _parse(sent_at)
+        if at is None or not (by or "").strip() or abs(at - anchor) > BEFORE:
+            continue
+        if best is None or abs(at - anchor) < abs(best[0] - anchor):
+            best = (at, by.strip())
+    if best is None:
+        return ""
+    u = db.query(User).filter(User.username == best[1]).first()
+    return (u.username or "") if u is not None and not getattr(u, "disabled", False) else ""
+
+
+# What the team calls each other (staff texts), not the customer-facing name.
+STAFF = {"olga": "Olga", "geoconda": "Lilly", "alanbonner": "Alan"}
+
+
+def staff_name(db, username: str) -> str:
+    from database import User
+    key = (username or "").strip().lower()
+    if key in STAFF:
+        return STAFF[key]
+    u = db.query(User).filter(User.username == username).first() if key else None
+    return ((getattr(u, "display_name", "") or "").split() or [username or ""])[0] if u is not None else (username or "")
+
+
+def callers(db) -> list:
+    """Everyone who makes customer calls: active users tied to a Go High
+    Level caller (Alan, Amy, Lilly today)."""
+    from database import User
+    return [u for u in db.query(User).filter(User.ghl_user_id != "").order_by(User.username).all()
+            if not u.disabled and (u.role or "") in ("admin", "va")]

@@ -817,8 +817,8 @@ def _call_owner(db, lead: Lead, run: FollowUpRun, ref: dict, due: datetime) -> t
     """(dashboard username, the name the customer hears) for a blueprint call.
 
     The timed help call (#2) goes to whoever walked the customer through the
-    packages; nobody did, or we can't tell who: the follow-up specialist
-    (Lilly). Owner 2026-12-09. Other calls keep the follow-up specialist;
+    packages; nobody did: whoever sent the estimate; we can't tell who: the
+    follow-up specialist (Lilly). Owner 2026-12-09. Other calls keep the follow-up specialist;
     a slot the blueprint gives to Alan is spoken as Alan."""
     from services import sales_tasks
     from services import sequence_b_blueprint as bp
@@ -827,7 +827,8 @@ def _call_owner(db, lead: Lead, run: FollowUpRun, ref: dict, due: datetime) -> t
     try:
         n = int(ref["slot"])
         if bp.backup_text_at(n, due) is not None:
-            user = (wt.find(db, lead.id, _run_anchor(run)) or {}).get("by", "")
+            user = ((wt.find(db, lead.id, _run_anchor(run)) or {}).get("by", "")
+                    or wt.estimate_sender(db, lead.id, _run_anchor(run)))
         if bp.slot(n).assignee == "alan":
             return (user or sales_tasks.followup_specialist(db)), "Alan"
     except Exception as e:  # noqa: BLE001 - the lookup failing never blocks the task
@@ -1153,7 +1154,23 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         # 4. Act on the step (one touch per run per tick).
         if kind == "call_task":
             script = bp_out[1] if bp_out is not None else (step.message_template or "").strip()
-            if shadow:
+            # A customer who said not to call (at work, away, "just text me")
+            # gets only the text, at the hour mark. A call-back set for later
+            # changes nothing here. Owner 2026-12-09.
+            no_call = ""
+            if bp_ref is not None:
+                try:
+                    from services import sequence_b_blueprint as _bp, walkthrough as _wt
+                    if _bp.backup_text_at(int(bp_ref["slot"]), due) is not None:
+                        no_call = _wt.no_call_reason(db, lead, _run_anchor(run), due)
+                except Exception as e:  # noqa: BLE001 - the check failing means the call goes ahead
+                    logger.warning(f"Follow-up: no-call check failed for lead {lead.id}: {e}")
+            if no_call:
+                if _claim_step(db, run, step, "call_skipped_text_only", {**base, "reason": no_call},
+                               "text_only") is None:
+                    return
+                _send_call_backup(db, run, step, lead, bp_ref, due_at=due, why="customer_asked_no_call")
+            elif shadow:
                 if _claim_step(db, run, step, "call_task_shadow", {**base, "body": script}, "shadow") is None:
                     return
             else:
@@ -1174,6 +1191,28 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                     ev.outcome = "task_created"
                     ev.payload = json.dumps({**base, "note": script,
                                              "task_id": str(getattr(task, "id", "") or "")})
+                    # The timed call (#2): its caller gets one text now.
+                    try:
+                        from database import User
+                        from services import sequence_b_blueprint as _bp, walkthrough as _wt
+                        text_at = _bp.backup_text_at(int(bp_ref["slot"]), due) if bp_ref is not None else None
+                        if text_at is not None:
+                            # the caller, plus whoever sent the estimate when that is someone else
+                            names = [getattr(task, "assigned_to", "") or "",
+                                     _wt.estimate_sender(db, lead.id, _run_anchor(run))]
+                            who = [u for u in (db.query(User).filter(User.username == x).first()
+                                               for x in dict.fromkeys(n for n in names if n))
+                                   if u is not None and not u.disabled]
+                            when = text_at.astimezone(ZoneInfo("America/Chicago")).strftime("%-I:%M %p")
+                            if who:
+                                _tell_callers(db, run, step, who,
+                                              f"📞 FOLLOW-UP 2: call {lead.contact_name or 'this customer'} now.\n"
+                                              f"Quick check-in: ask {_first_name(lead)} if there is anything else we "
+                                              f"can explain about the estimate.\n"
+                                              f"No call by {when} and a text goes to them instead.",
+                                              ":notify", {"step_position": pos, "kind": "call_reminder_caller"})
+                    except Exception as e:  # noqa: BLE001 - the team text never blocks the task
+                        logger.warning(f"Follow-up: caller text failed for lead {lead.id}: {e}")
                 except Exception as e:  # noqa: BLE001
                     ev.outcome = "failed"
                     ev.payload = json.dumps({**base, "note": script, "error": str(e)[:240]})
@@ -1215,16 +1254,108 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         return
 
 
-def _tick_call_backups(db, limit: int = 50) -> int:
-    """The timed help call (#2, owner 2026-12-09): when the 2 open hours to
-    call run out and nobody called, the backup text goes by itself and the
-    call task is closed as missed. Any call with the customer since the
-    window opened counts as the call being made. One send per step
-    ("<run>:<position>:backup"); a shadow run only logs the text."""
-    from database import CallRecording, TaskFollowUp
+def _first_name(lead: Lead) -> str:
+    return ((lead.contact_name or "").split() or ["the customer"])[0]
+
+
+def _tell_callers(db, run: FollowUpRun, step: FollowUpStep, users: list, text: str, suffix: str, payload: dict) -> int:
+    """Text team members about a call, once per step (`suffix` keys it).
+    These go to the person on purpose (owner 2026-12-09), so the usual
+    alert mutes don't hold them back. Returns how many got it."""
+    if _claim_step(db, run, step, "call_team_text", {**payload, "to": [u.username for u in users], "text": text},
+                   "notified", suffix=suffix) is None:
+        return 0
+    from services import on_call
+    n = 0
+    for u in users:
+        try:
+            n += 1 if on_call.message_person(db, u, text, force=True) else 0
+        except Exception as e:  # noqa: BLE001 - a failed team text never blocks the follow-up
+            logger.warning(f"Follow-up: call text to {u.username} failed: {e}")
+    return n
+
+
+def _called_since(db, lead_id: str, opens: datetime) -> bool:
+    """Any recorded call with the customer since the call window opened."""
+    from database import CallRecording
+    for (c,) in db.query(CallRecording.created_at).filter(CallRecording.lead_id == lead_id).all():
+        at = _parse_iso(c or "")
+        if at is not None and (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) >= opens:
+            return True
+    return False
+
+
+def _send_call_backup(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref: dict, *,
+                      due_at: datetime, why: str, task=None) -> str:
+    """Send the timed call's backup text to the customer, once per step
+    ("<run>:<position>:backup"). Returns sent | shadow | blocked | retry | done."""
     from services import eligibility, sales_tasks
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
+    now = _now_dt()
+    key = f"{run.id}:{step.position}:backup"
+    if db.query(FollowUpEvent.id).filter(FollowUpEvent.idempotency_key == key).first():
+        return "done"
+    shadow = _family_shadow(db, run)
+    touches = bp.preview(int(ref["slot"]), live.lead_facts(db, lead, anchor=_run_anchor(run), agent="Lilly"),
+                         live.offer_snapshot(db))                        # the backup text names nobody
+    backup = next((t for t in touches if t.variant.channel == "backup_sms" and not t.blocked), None)
+    base = {"step_position": step.position, "kind": "call_backup_sms", "due_at": due_at.isoformat(),
+            "mode": "shadow" if shadow else "live", "why": why, "task_id": getattr(task, "id", "") or ""}
+
+    def block(reason: str, outcome: str) -> str:
+        _claim_step(db, run, step, "call_backup_blocked", {**base, "reason": reason}, outcome, suffix=":backup")
+        return "blocked"
+
+    if backup is None:
+        return block("no_backup_wording", "blocked_unapproved")
+    allowed, reason = eligibility.can_send(db, lead, "sms", now=now, count_shadow=shadow)
+    # The one-automated-touch-a-day cap does not hold this text back: it
+    # stands in for the call, and on Day 0 the thank-you text (#1) has
+    # already used the day's one touch. It is the last check in can_send, so
+    # every other rule has passed when it is the reason.
+    if not allowed and reason != "daily_cap":
+        if reason in ("quiet_hours", "deferred"):
+            return "retry"                                  # a later tick tries again
+        return block(reason, f"blocked_ineligible:{reason}")
+    body = _with_footer("sms", backup.rendered.text)
+    if shadow:
+        _claim_step(db, run, step, "call_backup_shadow", {**base, "body": body}, "shadow", suffix=":backup")
+        return "shadow"
+    if not lead.ghl_contact_id:
+        return block("no_ghl_contact", "blocked_ineligible:no_ghl_contact")
+    ev = _claim_step(db, run, step, "call_backup_sent", {**base, "body": body}, "sending", suffix=":backup")
+    if ev is None:
+        return "done"
+    ok, msg_id, method, err = _family_send(db, run, step, lead, "sms", "", body, key)
+    ev.outcome = "sent" if ok else "failed"
+    ev.event_type = "call_backup_sent" if ok else "call_backup_failed"
+    ev.payload = json.dumps({**base, "body": body, "method": method, "ghl_message_id": msg_id, "error": err})
+    if ok:
+        run.last_sent_at = _now()
+        if task is not None:
+            sales_tasks.finish_task(db, task, outcome="missed_backup_text_sent")
+    else:
+        lead.last_send_failure = (err or "send failed")[:240]
+    db.commit()
+    return "sent" if ok else "blocked"
+
+
+def _tick_call_backups(db, limit: int = 50) -> int:
+    """The timed help call (#2, owner 2026-12-09), after its window opened:
+
+      30 open minutes in, nobody called -> everyone who makes calls gets one
+        text: anyone can make it.
+      2 open hours in, nobody called    -> the backup text goes to the
+        customer by itself and the call task closes as missed.
+      text-only customers ("don't call me") whose text had to wait (quiet
+        hours) -> sent here.
+
+    Any recorded call with the customer since the window opened counts as
+    the call being made. Returns how many customer texts went out."""
+    from database import TaskFollowUp
+    from services import sequence_b_blueprint as bp
+    from services import walkthrough as wt
     now = _now_dt()
     sent = 0
     tasks = (db.query(TaskFollowUp)
@@ -1245,70 +1376,54 @@ def _tick_call_backups(db, limit: int = 50) -> int:
             ref = _blueprint_ref(step) if step is not None else None
             if ref is None or not _blueprint_current(ref):
                 continue
-            text_at = bp.backup_text_at(int(ref["slot"]), opens)
-            if text_at is None or now < text_at or now - text_at > FAMILY_MISSED_AFTER:
-                continue                                    # not a timed call, not yet, or too stale to send
+            n = int(ref["slot"])
+            text_at = bp.backup_text_at(n, opens)
+            if text_at is None or now - text_at > FAMILY_MISSED_AFTER:
+                continue                                    # not a timed call, or too stale to act on
             lead = db.query(Lead).filter(Lead.id == run.lead_id).first()
-            if lead is None:
-                continue
-            called = False
-            for (c,) in db.query(CallRecording.created_at).filter(CallRecording.lead_id == lead.id).all():
-                at = _parse_iso(c or "")
-                if at is not None and (at if at.tzinfo else at.replace(tzinfo=timezone.utc)) >= opens:
-                    called = True
-                    break
-            if called:
+            if lead is None or _called_since(db, lead.id, opens):
                 continue                                    # somebody called: the person closes the task
-            key = f"{run.id}:{step.position}:backup"
-            if db.query(FollowUpEvent.id).filter(FollowUpEvent.idempotency_key == key).first():
+            if now >= text_at:
+                if _send_call_backup(db, run, step, lead, ref, due_at=text_at, why="nobody_called", task=task) == "sent":
+                    sent += 1
                 continue
-            shadow = _family_shadow(db, run)
-            touches = bp.preview(int(ref["slot"]),
-                                 live.lead_facts(db, lead, anchor=_run_anchor(run), agent="Lilly"),
-                                 live.offer_snapshot(db))                # the backup text names nobody
-            backup = next((t for t in touches if t.variant.channel == "backup_sms" and not t.blocked), None)
-            base = {"step_position": step.position, "kind": "call_backup_sms", "due_at": text_at.isoformat(),
-                    "mode": "shadow" if shadow else "live", "task_id": task.id}
-            if backup is None:
-                _claim_step(db, run, step, "call_backup_blocked", {**base, "reason": "no_backup_wording"},
-                            "blocked_unapproved", suffix=":backup")
-                continue
-            allowed, reason = eligibility.can_send(db, lead, "sms", now=now, count_shadow=shadow)
-            # The one-automated-touch-a-day cap does not hold this text back:
-            # it stands in for the call, and on Day 0 the thank-you text (#1)
-            # has already used the day's one touch. It is the last check in
-            # can_send, so every other rule has passed when it is the reason.
-            if not allowed and reason != "daily_cap":
-                if reason in ("quiet_hours", "deferred"):
-                    continue                                # try again on a later tick
-                _claim_step(db, run, step, "call_backup_blocked", {**base, "reason": reason},
-                            f"blocked_ineligible:{reason}", suffix=":backup")
-                continue
-            body = _with_footer("sms", backup.rendered.text)
-            if shadow:
-                _claim_step(db, run, step, "call_backup_shadow", {**base, "body": body}, "shadow", suffix=":backup")
-                continue
-            if not lead.ghl_contact_id:
-                _claim_step(db, run, step, "call_backup_blocked", {**base, "reason": "no_ghl_contact"},
-                            "blocked_ineligible:no_ghl_contact", suffix=":backup")
-                continue
-            ev = _claim_step(db, run, step, "call_backup_sent", {**base, "body": body}, "sending", suffix=":backup")
-            if ev is None:
-                continue
-            ok, msg_id, method, err = _family_send(db, run, step, lead, "sms", "", body, key)
-            ev.outcome = "sent" if ok else "failed"
-            ev.event_type = "call_backup_sent" if ok else "call_backup_failed"
-            ev.payload = json.dumps({**base, "body": body, "method": method, "ghl_message_id": msg_id, "error": err})
-            if ok:
-                run.last_sent_at = _now()
-                sales_tasks.finish_task(db, task, outcome="missed_backup_text_sent")
-                sent += 1
-            else:
-                lead.last_send_failure = (err or "send failed")[:240]
-            db.commit()
+            remind_at = bp.call_reminder_at(n, opens)
+            if remind_at is not None and now >= remind_at:
+                when = text_at.astimezone(ZoneInfo("America/Chicago")).strftime("%-I:%M %p")
+                _tell_callers(db, run, step, wt.callers(db),
+                              f"📞 FOLLOW-UP 2 not done by {wt.staff_name(db, task.assigned_to) or 'anyone'}: "
+                              f"{lead.contact_name or 'a customer'}.\n"
+                              f"Anyone can make this call. Quick check-in: ask {_first_name(lead)} if there is "
+                              f"anything else we can explain about the estimate.\n"
+                              f"No call by {when} and a text goes to them instead.",
+                              ":remind", {"step_position": step.position, "kind": "call_reminder_everyone",
+                                          "task_id": task.id})
+                db.commit()
         except Exception as e:  # noqa: BLE001 - one bad task never stops the sweep
             db.rollback()
             logger.error(f"Follow-up: call backup failed for task {getattr(task, 'id', '')}: {e}")
+
+    # Text-only customers whose text was held back at the hour mark.
+    for ev in (db.query(FollowUpEvent)
+               .filter(FollowUpEvent.event_type == "call_skipped_text_only",
+                       FollowUpEvent.created_at >= (now - FAMILY_MISSED_AFTER).isoformat())
+               .limit(limit).all()):
+        try:
+            run = db.query(FollowUpRun).filter(FollowUpRun.id == ev.run_id).first()
+            if run is None or run.status != "active":
+                continue
+            pos = json.loads(ev.payload or "{}").get("step_position")
+            step = (db.query(FollowUpStep).filter(FollowUpStep.sequence_id == run.sequence_id,
+                                                  FollowUpStep.position == pos).first())
+            ref = _blueprint_ref(step) if step is not None else None
+            lead = db.query(Lead).filter(Lead.id == run.lead_id).first()
+            if ref is None or lead is None or not _blueprint_current(ref):
+                continue
+            if _send_call_backup(db, run, step, lead, ref, due_at=now, why="customer_asked_no_call") == "sent":
+                sent += 1
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.error(f"Follow-up: text-only backup failed for run {getattr(ev, 'run_id', '')}: {e}")
     return sent
 
 
