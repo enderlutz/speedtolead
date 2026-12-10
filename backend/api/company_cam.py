@@ -1651,6 +1651,31 @@ def public_job_photo(name: str):
         db.close()
 
 
+@router.get("/public/example-photo/{name}")
+def public_example_photo(name: str):
+    """One piggy bank picture for a follow-up text. Only a photo that an
+    APPROVED example uses is ever served; sized down for a picture text.
+    Nothing else about the customer rides along."""
+    from fastapi.responses import RedirectResponse
+    from services import project_examples as pe
+    photo_id = name[:-4] if name.lower().endswith(".jpg") else name
+    db = get_db()
+    try:
+        if not pe.photo_is_public(db, photo_id):
+            raise HTTPException(404, "No such photo")
+        p = db.query(CompanyCamPhoto).filter(CompanyCamPhoto.id == photo_id).first()
+        if p is None:
+            raise HTTPException(404, "No such photo")
+        if p.image_data:
+            data = make_thumb(p.image_data, side=1600) or p.image_data
+            return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+        if p.storage_url:
+            return RedirectResponse(p.storage_url)
+        raise HTTPException(404, "No such photo")
+    finally:
+        db.close()
+
+
 @router.delete("/company-cam/{lead_id}/photos/{photo_id}", dependencies=[Depends(crew_guard)])
 def delete_photo(lead_id: str, photo_id: str, user: dict = Depends(get_current_user)):
     db = get_db()

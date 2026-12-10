@@ -221,3 +221,206 @@ def example_text_for_lead(db, lead) -> str:
         return ""
     found = find_examples(db, near_zip=getattr(lead, "zip_code", "") or "", limit=1)
     return render_example(found[0]) if found else ""
+
+
+# ── Follow-up 3: a finished fence of the same age, with a picture ────────
+RECENT_DAYS = 90          # "recently completed" is only said inside this
+
+
+def age_bracket(age: str) -> str:
+    """The customer's fence-age answer as a bracket, or "" when they never
+    said or didn't know (never guessed: a blank is not "1-6 years" here)."""
+    s = str(age or "").lower().strip()
+    if not s or "know" in s or "sure" in s or s in ("didn't say", "unknown", "n/a"):
+        return ""
+    from services.estimator import parse_age_bracket
+    if not any(k in s for k in ("brand new", "less than 6", "1-6", "1\u20136", "6-15", "6\u201315", "15", "older")):
+        return ""
+    return parse_age_bracket(s)
+
+
+JOB_PHOTO = "job-photo:"       # an asset ref to one of our own job photos (company_cam_photos.id)
+
+
+def _public_base() -> str:
+    """The https site customers' phones can reach ("" in local dev)."""
+    try:
+        from config import get_settings
+        base = (get_settings().frontend_url or "").rstrip("/")
+    except Exception:  # noqa: BLE001
+        base = ""
+    return base if base.startswith("https://") else ""
+
+
+def photo_ids(row) -> list[str]:
+    """The job photos an example uses, in the order they are sent."""
+    try:
+        assets = json.loads(row.assets_json or "[]")
+    except ValueError:
+        return []
+    return [str(a["ref"])[len(JOB_PHOTO):] for a in assets
+            if isinstance(a, dict) and a.get("kind") == "photo" and str(a.get("ref") or "").startswith(JOB_PHOTO)]
+
+
+def _photos(row) -> list[str]:
+    """Public picture addresses for an example: its own job photos through
+    /api/public/example-photo (approved examples only), or an https link
+    typed in by hand."""
+    try:
+        assets = json.loads(row.assets_json or "[]")
+    except ValueError:
+        return []
+    base, out = _public_base(), []
+    for a in assets:
+        ref = str((a or {}).get("ref") or "") if isinstance(a, dict) else ""
+        if not isinstance(a, dict) or a.get("kind") != "photo":
+            continue
+        if ref.startswith("https://"):
+            out.append(ref)
+        elif ref.startswith(JOB_PHOTO) and base:
+            out.append(f"{base}/api/public/example-photo/{ref[len(JOB_PHOTO):]}.jpg")
+    return out
+
+
+def photo_is_public(db, photo_id: str) -> bool:
+    """True only for a job photo that an APPROVED example uses."""
+    from database import ProjectExample
+    if not photo_id:
+        return False
+    return any(photo_id in photo_ids(r)
+               for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all())
+
+
+AGE_LABEL = {"brand_new": "Brand new", "1_6yr": "1 to 6 years", "6_15yr": "6 to 15 years", "15plus": "15 years or older"}
+
+
+def candidates(db) -> dict:
+    """Finished jobs that could go in the piggy bank: every job with after
+    photos, with its fence age, city and the example made from it (if any).
+    Staff screen only (names included)."""
+    from database import CompanyCamJob, CompanyCamPhoto, Lead, ProjectExample
+    from services import company_cam
+    from services.sequence_b_live import city_from_address
+    photos: dict[str, dict] = {}
+    for pid, lead_id, section, at in (db.query(CompanyCamPhoto.id, CompanyCamPhoto.lead_id, CompanyCamPhoto.section,
+                                               CompanyCamPhoto.uploaded_at)
+                                      .filter(CompanyCamPhoto.section.in_(("stain_after", "clean_before", "stain_before")))
+                                      .order_by(CompanyCamPhoto.uploaded_at.asc()).all()):
+        d = photos.setdefault(lead_id, {"after": [], "before": [], "last": ""})
+        if section == "stain_after":
+            d["after"].append(pid)
+            d["last"] = max(d["last"], at or "")
+        else:
+            d["before"].append(pid)
+    by_lead = {r.lead_id: r for r in db.query(ProjectExample).filter(ProjectExample.lead_id != "").all()}
+    jobs = {j.lead_id: j for j in db.query(CompanyCamJob).all()}
+    out = []
+    for lead_id, d in photos.items():
+        if not d["after"]:
+            continue
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if lead is None:
+            continue
+        job = jobs.get(lead_id)
+        age = company_cam.fence_age(db, lead)
+        ex = by_lead.get(lead_id)
+        out.append({
+            "lead_id": lead_id, "name": lead.contact_name or "", "city": city_from_address(lead.address or ""),
+            "fence_age": age, "bracket": age_bracket(age),
+            "color": (getattr(job, "final_color", "") or getattr(job, "color", "") or "") if job else "",
+            "package": (getattr(job, "package", "") or "") if job else "",
+            "finished_on": (d["last"] or "")[:10],
+            "after": d["after"], "before": d["before"],
+            "example": ({"id": ex.id, "approved": bool(ex.approved_for_public), "photos": photo_ids(ex),
+                         "city": ex.city or ""} if ex is not None else None),
+        })
+    out.sort(key=lambda j: j["finished_on"], reverse=True)
+    approved = {k: 0 for k in AGE_LABEL}
+    for j in out:
+        if j["example"] and j["example"]["approved"] and j["bracket"] in approved:
+            approved[j["bracket"]] += 1
+    return {"jobs": out, "brackets": [{"key": k, "label": v, "approved": approved[k],
+                                       "jobs": sum(1 for j in out if j["bracket"] == k)} for k, v in AGE_LABEL.items()],
+            "age_unknown": sum(1 for j in out if not j["bracket"])}
+
+
+def add_from_job(db, lead_id: str, photos: list[str], *, actor: str):
+    """Make (or change) the example for one finished job from its own
+    record: city, fence age, color, package, finish day and the picked
+    photos. Never approved here; changing an approved one un-approves it."""
+    from database import CompanyCamJob, CompanyCamPhoto, Lead, ProjectExample
+    from services import company_cam
+    from services.sequence_b_live import city_from_address
+    lead = db.query(Lead).filter(Lead.id == lead_id).first()
+    if lead is None:
+        raise ValueError("Customer not found")
+    picked = []
+    for pid in photos or []:
+        p = db.query(CompanyCamPhoto.id, CompanyCamPhoto.section, CompanyCamPhoto.uploaded_at).filter(
+            CompanyCamPhoto.id == pid, CompanyCamPhoto.lead_id == lead_id).first()
+        if p is None:
+            raise ValueError("That photo isn't from this job")
+        picked.append(p)
+    if not any((p.section or "") == "stain_after" for p in picked):
+        raise ValueError("Pick at least one after photo")
+    if len(picked) > 2:
+        raise ValueError("Two photos at most (a before and an after)")
+    picked.sort(key=lambda p: 0 if (p.section or "").endswith("_before") else 1)     # before first, then after
+    city = city_from_address(lead.address or "")
+    if not city:
+        raise ValueError("This job has no city on its address, and the text names the city")
+    job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
+    done = max((p.uploaded_at or "") for p in picked if (p.section or "") == "stain_after")[:10]
+    pkg = ((getattr(job, "package", "") or "") if job else "").lower()
+    ex = db.query(ProjectExample).filter(ProjectExample.lead_id == lead_id).first()
+    data = {"lead_id": lead_id, "city": city, "fence_age": company_cam.fence_age(db, lead),
+            "stain_color": ((getattr(job, "final_color", "") or getattr(job, "color", "") or "") if job else ""),
+            "package": pkg if pkg in PACKAGES else "", "completed_on": done,
+            "wood_type": (getattr(job, "wood_type", "") or "") if job else "",
+            "assets": [{"kind": "photo", "ref": JOB_PHOTO + p.id} for p in picked],
+            "sources": {f: "recorded" for f in ("city", "fence_age", "stain_color", "package", "completed_on", "wood_type")}}
+    return upsert(db, data, actor=actor, example_id=ex.id if ex is not None else "")
+
+
+def remove(db, example_id: str) -> bool:
+    from database import ProjectExample
+    row = db.query(ProjectExample).filter(ProjectExample.id == example_id).first()
+    if row is None:
+        return False
+    db.delete(row)
+    db.commit()
+    return True
+
+
+def has_photo_examples(db) -> bool:
+    from database import ProjectExample
+    return any(_photos(r) for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all())
+
+
+def match_for_age(db, age: str, *, today=None) -> dict | None:
+    """An approved example of the same fence age that has a picture and a
+    city to name, newest finished first. {"id", "city", "recent", "photos"}
+    or None. Never returns an unapproved job, and never when the customer's
+    fence age is unknown."""
+    from database import ProjectExample
+    want = age_bracket(age)
+    if not want:
+        return None
+    today = today or datetime.now(timezone.utc).date()
+    best = None
+    for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all():
+        city = (r.city or r.neighbourhood or "").strip()
+        photos = _photos(r)
+        if not city or not photos or age_bracket(r.fence_age) != want:
+            continue
+        if best is None or (r.completed_on or "") > (best[0].completed_on or ""):
+            best = (r, city, photos)
+    if best is None:
+        return None
+    recent = False
+    try:
+        done = datetime.strptime((best[0].completed_on or "")[:10], "%Y-%m-%d").date()
+        recent = 0 <= (today - done).days <= RECENT_DAYS
+    except ValueError:
+        recent = False
+    return {"id": best[0].id, "city": best[1], "recent": recent, "photos": best[2][:2]}

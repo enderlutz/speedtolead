@@ -14,6 +14,9 @@ always available; anything that writes is behind its sales_flags switch
     GET  /api/leads/{id}/customer-lifetime       lifetime value, every lead of the customer (read-only)
     GET  /api/project-examples                   staff list (internal fields)
     GET  /api/project-examples/find              approved, public-safe fields only
+    GET  /api/project-examples/candidates        finished jobs with after photos, by fence age
+    POST /api/project-examples/from-job          save a job + picked photos (not approved)
+    (the public picture itself is served by api/company_cam.py: /api/public/example-photo/{id}.jpg)
     POST /api/project-examples                   add one (staff data entry)
     PUT  /api/project-examples/{id}              edit (un-approves it)
     POST /api/project-examples/{id}/approve      {approved}  owner / admin only
@@ -253,6 +256,66 @@ def find_examples(zip: str = Query(""), package: str = Query(""), color: str = Q
         found = pe.find_examples(db, near_zip=zip or None, package=package or None, color=color or None,
                                  wood=wood or None, limit=min(max(limit, 1), 20))
         return {"examples": found, "lines": [pe.render_example(x) for x in found]}
+    finally:
+        db.close()
+
+
+@router.get("/project-examples/candidates")
+def example_candidates(user: dict = Depends(require_staff)):
+    """The piggy bank screen: finished jobs with after photos, by fence age."""
+    from services import project_examples as pe
+    db = get_db()
+    try:
+        return pe.candidates(db)
+    finally:
+        db.close()
+
+
+class FromJobIn(BaseModel):
+    lead_id: str
+    photos: list[str]
+
+
+@router.post("/project-examples/from-job")
+def example_from_job(body: FromJobIn, user: dict = Depends(require_staff)):
+    """Save one finished job into the piggy bank (not approved yet)."""
+    from services import project_examples as pe
+    db = get_db()
+    try:
+        try:
+            row = pe.add_from_job(db, body.lead_id, body.photos, actor=_sub(user))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return pe.staff_dict(row)
+    finally:
+        db.close()
+
+
+@router.delete("/project-examples/{example_id}")
+def remove_example(example_id: str, user: dict = Depends(require_staff)):
+    from services import project_examples as pe
+    db = get_db()
+    try:
+        if not pe.remove(db, example_id):
+            raise HTTPException(404, "Example not found")
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+@router.get("/project-examples/photo/{photo_id}/thumb")
+def example_photo_thumb(photo_id: str, user: dict = Depends(require_staff)):
+    """A small preview of a job photo, for picking on the piggy bank screen."""
+    from fastapi import Response
+    from api.company_cam import make_thumb
+    from database import CompanyCamPhoto
+    db = get_db()
+    try:
+        p = db.query(CompanyCamPhoto).filter(CompanyCamPhoto.id == photo_id).first()
+        if p is None or not p.image_data:
+            raise HTTPException(404, "No image stored for this photo")
+        data = make_thumb(p.image_data) or p.image_data
+        return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
     finally:
         db.close()
 

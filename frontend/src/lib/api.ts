@@ -7338,8 +7338,35 @@ export type SequenceBBlueprint = {
   assets: Record<string, { file: string; for: string; needs: string }>;
 };
 
+/** The piggy bank (follow-up 3): a finished job that could be shown to a customer with a fence the same age. */
+export interface PiggyJob {
+  lead_id: string; name: string; city: string; fence_age: string;
+  /** "" = the customer never said how old the fence is. */
+  bracket: string; color: string; package: string; finished_on: string;
+  after: string[]; before: string[];
+  example: { id: string; approved: boolean; photos: string[]; city: string } | null;
+}
+export interface PiggyBank {
+  jobs: PiggyJob[];
+  brackets: { key: string; label: string; approved: number; jobs: number }[];
+  age_unknown: number;
+}
+
 export const salesApi = {
   sequenceBBlueprint: () => request<SequenceBBlueprint>("/api/followups/sequence-b-blueprint"),
+  piggyBank: () => request<PiggyBank>("/api/project-examples/candidates"),
+  piggySave: (lead_id: string, photos: string[]) =>
+    request<{ id: string }>("/api/project-examples/from-job", { method: "POST", body: JSON.stringify({ lead_id, photos }) }),
+  piggyApprove: (id: string, approved: boolean) =>
+    request<{ id: string }>(`/api/project-examples/${id}/approve`, { method: "POST", body: JSON.stringify({ approved }) }),
+  piggyThumb: async (photoId: string) => {
+    const token = getToken();
+    const res = await fetch(`${BASE}/api/project-examples/photo/${photoId}/thumb`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  },
   // BE1: closers + claims
   closers: async (): Promise<Closer[]> => {
     const r = await request<unknown>("/api/closers");

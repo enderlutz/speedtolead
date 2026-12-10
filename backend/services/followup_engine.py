@@ -838,8 +838,8 @@ def _call_owner(db, lead: Lead, run: FollowUpRun, ref: dict, due: datetime) -> t
 
 
 def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
-                      anchor: Optional[datetime] = None, agent: str = "") -> tuple[str, Optional[tuple[str, str]]]:
-    """(blocked_reason, (subject, body)). Renders a Sequence B blueprint slot
+                      anchor: Optional[datetime] = None, agent: str = "") -> tuple[str, Optional[tuple]]:
+    """(blocked_reason, (subject, body, picture URLs)). Renders a Sequence B blueprint slot
     for this lead with services.sequence_b_live facts, the same path as the
     preview screen. A call task's note is the call script, voicemail and
     backup text one after another."""
@@ -850,8 +850,8 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
     try:
-        touches = bp.preview(int(ref["slot"]), live.lead_facts(db, lead, anchor=anchor, agent=agent),
-                             live.offer_snapshot(db))
+        facts = live.lead_facts(db, lead, anchor=anchor, agent=agent)
+        touches = bp.preview(int(ref["slot"]), facts, live.offer_snapshot(db))
     except Exception as e:  # noqa: BLE001
         return f"blueprint_render_failed:{str(e)[:120]}", None
     if not touches:
@@ -861,10 +861,16 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         return f"blueprint:{first.blocked}"[:240], None
     if kind == "call_task":
         note = "\n\n".join(f"{t.variant.when}:\n{t.rendered.text}" for t in touches if not t.blocked)
-        return "", ("", note)
+        return "", ("", note, [])
+    if first.send_kind == "mms" and first.variant.key == "matched_project":
+        # #3: the picture comes from the approved job the wording names.
+        photos = list((facts.project_match or {}).get("photos") or [])
+        if not photos:
+            return "blueprint:matched_project_without_picture", None
+        return "", (first.variant.subject, first.rendered.text, photos)
     if first.send_kind not in ("sms", "email", "backup_sms"):
         return f"blueprint_channel_not_wired:{first.send_kind}", None
-    return "", (first.variant.subject, first.rendered.text)
+    return "", (first.variant.subject, first.rendered.text, [])
 
 
 def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
@@ -921,9 +927,11 @@ def _with_footer(kind: str, body: str) -> str:
 
 
 def _family_send(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, kind: str,
-                 subject: str, body: str, key: str) -> tuple[bool, str, str, str]:
-    """Send one sms/email touch with the step's idempotency key.
+                 subject: str, body: str, key: str, pictures: Optional[list] = None) -> tuple[bool, str, str, str]:
+    """Send one sms/email touch with the step's idempotency key. `pictures`
+    (public image URLs) make a text a picture text.
     Returns (ok, message_id, method, error)."""
+    pictures = [u for u in (pictures or []) if u] or None
     from services import ghl as _ghl
     if kind == "email":
         import html as _html
@@ -940,13 +948,14 @@ def _family_send(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, kind: str
         ok, msg_id, err = _ghl.send_via_provider(
             contact_id=lead.ghl_contact_id or "", message=body,
             conversation_provider_id=provider_id,
-            location_id=lead.ghl_location_id or None, idempotency_key=key)
+            location_id=lead.ghl_location_id or None, idempotency_key=key,
+            **({"attachments": pictures} if pictures else {}))
         method = "mycrmsim"
     if not ok:
         prior_err = err
         sms_key = f"{key}:sms" if method == "mycrmsim" else key
         if _ghl.send_sms(lead.ghl_contact_id or "", body, location_id=lead.ghl_location_id or None,
-                         idempotency_key=sms_key):
+                         idempotency_key=sms_key, **({"attachments": pictures} if pictures else {})):
             ok, err, method = True, "", "ghl_sms"
             # Keep the provider's message id so delivery webhooks match.
             msg_id = _ghl.last_message_id() or ""
@@ -1057,7 +1066,7 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         # step from an older blueprint, a touch the blueprint says isn't
         # ready, and picture texts (not wired yet) are blocked, never sent.
         bp_ref = _blueprint_ref(step)
-        bp_out: Optional[tuple[str, str]] = None
+        bp_out: Optional[tuple] = None
         if bp_ref is not None:
             if kind == "call_task":
                 try:
@@ -1220,10 +1229,13 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             _SENT_THIS_TICK.add(run_id)
             return
 
+        pictures: list = []
         if bp_out is not None:
-            subject, body = bp_out
+            subject, body, pictures = bp_out
         else:
             subject, body = _family_render(db, lead, step, now, extra_vars)
+        if pictures:
+            base = {**base, "pictures": pictures}
         body = _with_footer(kind, body)
         if shadow:
             if _claim_step(db, run, step, "step_shadow",
@@ -1238,7 +1250,7 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         if ev is None:
             return
         key = ev.idempotency_key
-        ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key)
+        ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key, pictures=pictures)
         ev.outcome = "sent" if ok else "failed"
         ev.event_type = "step_sent" if ok else "step_failed"
         ev.payload = json.dumps({**base, "subject": subject, "body": body, "method": method,

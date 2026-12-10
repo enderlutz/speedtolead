@@ -979,3 +979,106 @@ def test_estimate_sender_calls_when_nobody_walked_them_through(db, clock, sends,
     clock.now = opens + timedelta(minutes=31)
     fe._tick_call_backups(db)
     assert "FOLLOW-UP 2 not done by Olga: Test Person" in team_texts[1][1]
+
+
+# ── Follow-up 3: the great idea (color samples / a fence the same age) ───
+
+SAMPLES = WALK + " And on the first day, after the fence is cleaned, our cleaner puts color samples up against your fence."
+
+
+def _to_three(db, clock, lead, monkeypatch):
+    """Enroll and run to follow-up 3. Returns (run, [(message, pictures)])."""
+    from services import ghl
+    out = []
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        out.append((message, kw.get("attachments"))) or True)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 2
+    db.commit()
+    clock.now = _due(db, run, 2) + timedelta(minutes=1)
+    _tick(db, run)
+    return run, out
+
+
+def _example(db, age="6-15 years", approved=True, photo="https://cdn.example.com/after.jpg", city="Spring"):
+    from services import project_examples as pe
+    row = pe.upsert(db, {"city": city, "fence_age": age, "completed_on": (T0 - timedelta(days=10)).date().isoformat(),
+                         "assets": [{"kind": "photo", "ref": photo}] if photo else []}, actor="alan")
+    if approved:
+        pe.approve(db, row.id, actor="alan")
+    return row
+
+
+def test_three_teaches_the_color_samples_when_nobody_explained_them(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(0, 1, 2))
+    _live(db)
+    lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
+    _example(db)
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)                 # packages yes, samples never mentioned
+    run, out = _to_three(db, clock, lead, monkeypatch)
+    assert len(out) == 1 and "show you different stain samples directly on your fence" in out[0][0]
+    assert not out[0][1]                                             # plain text, no picture
+
+
+def test_three_sends_a_same_age_fence_picture_when_samples_were_explained(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(0, 1, 2))
+    _live(db)
+    lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
+    _example(db, age="1-6 years", city="Katy", photo="https://cdn.example.com/young.jpg")   # wrong age
+    _example(db, approved=False, city="Tomball")                                             # not approved
+    _example(db)                                                                             # the match
+    _call(db, lead, T0 - timedelta(minutes=5), SAMPLES)
+    run, out = _to_three(db, clock, lead, monkeypatch)
+    assert len(out) == 1
+    assert "around the same age as yours that we recently completed in Spring" in out[0][0]
+    assert out[0][1] == ["https://cdn.example.com/after.jpg"]
+
+
+def test_three_falls_back_to_words_without_an_approved_match(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(0, 1, 2))
+    _live(db)
+    lead = _lead(db, form_data=json.dumps({"fence_age": "I don't know"}))
+    _example(db)                                                     # exists, but this fence's age is unknown
+    _call(db, lead, T0 - timedelta(minutes=5), SAMPLES)
+    run, out = _to_three(db, clock, lead, monkeypatch)
+    assert len(out) == 1 and "natural wood grain" in out[0][0] and not out[0][1]
+
+
+def test_fence_age_brackets_never_guess():
+    from services import project_examples as pe
+    assert pe.age_bracket("6-15 years") == "6_15yr" and pe.age_bracket("15+ years") == "15plus"
+    assert pe.age_bracket("") == "" and pe.age_bracket("I don't know") == "" and pe.age_bracket("Didn't say") == ""
+
+
+# ── The piggy bank: finished jobs picked for follow-up 3 ─────────────────
+
+def _job_photo(db, lead, section, at=None):
+    from database import CompanyCamPhoto
+    pid = str(uuid.uuid4())
+    db.add(CompanyCamPhoto(id=pid, lead_id=lead.id, section=section, seq=1, image_data=b"not-a-real-image",
+                           mime="image/jpeg", uploaded_at=(at or T0 - timedelta(days=5)).isoformat()))
+    db.commit()
+    return pid
+
+
+def test_piggy_bank_job_is_only_public_once_approved(db, monkeypatch):
+    from services import project_examples as pe
+    monkeypatch.setattr(pe, "_public_base", lambda: "https://estimate.example.com")
+    done = _lead(db, address="12 Oak St, Spring, TX 77379", form_data=json.dumps({"fence_age": "6-15 years"}))
+    before, after = _job_photo(db, done, "clean_before"), _job_photo(db, done, "stain_after")
+    jobs = pe.candidates(db)
+    assert [j["lead_id"] for j in jobs["jobs"]] == [done.id] and jobs["jobs"][0]["bracket"] == "6_15yr"
+    with pytest.raises(ValueError):
+        pe.add_from_job(db, done.id, [before], actor="lilly")              # an after photo is required
+    row = pe.add_from_job(db, done.id, [after, before], actor="lilly")
+    assert pe.photo_ids(row) == [before, after]                             # before first, then after
+    assert pe.match_for_age(db, "6-15 years") is None and not pe.photo_is_public(db, after)   # not approved yet
+    pe.approve(db, row.id, actor="alan")
+    m = pe.match_for_age(db, "6-15 years", today=T0.date())
+    assert m["city"] == "Spring" and m["recent"] is True
+    assert m["photos"] == [f"https://estimate.example.com/api/public/example-photo/{before}.jpg",
+                           f"https://estimate.example.com/api/public/example-photo/{after}.jpg"]
+    assert pe.photo_is_public(db, after) and not pe.photo_is_public(db, "some-other-photo")
+    assert [b["approved"] for b in pe.candidates(db)["brackets"] if b["key"] == "6_15yr"] == [1]
+    pe.add_from_job(db, done.id, [after], actor="lilly")                    # changing it un-approves it
+    assert not pe.photo_is_public(db, after)

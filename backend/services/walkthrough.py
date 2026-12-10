@@ -67,6 +67,35 @@ def find(db, lead_id: str, anchor: datetime) -> Optional[dict]:
     return {"at": best[0], "by": user, "recording_id": best[2]}
 
 
+# "We put color samples up against your fence after it's cleaned": the
+# words real calls use (19 of 97 long calls in Nov-Dec 2026 say it).
+_SAMPLES = re.compile(r"samples?\b.{0,120}\b(fence|clean\w*)|\b(clean\w*|wash\w*)\b.{0,160}\bsamples?\b", re.I | re.S)
+
+
+def color_explained(db, lead_id: str, anchor: datetime, until: Optional[datetime] = None) -> str:
+    """Did we explain that the color is picked from samples on the cleaned
+    fence? "yes" when a real call from a day before the estimate up to now
+    says so; "no" when there were real calls and none did; "unknown" when
+    there was no real call to read."""
+    from database import CallRecording, CallTranscript
+    if not lead_id or anchor is None:
+        return "unknown"
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    lo, hi = anchor - BEFORE, until or datetime.now(timezone.utc)
+    seen = False
+    for created, text in (db.query(CallRecording.created_at, CallTranscript.full_text)
+                          .join(CallTranscript, CallTranscript.recording_id == CallRecording.id)
+                          .filter(CallRecording.lead_id == lead_id, CallRecording.is_voicemail.isnot(True)).all()):
+        at = _parse(created)
+        if at is None or not (lo <= at <= hi) or not (text or "").strip():
+            continue
+        seen = True
+        if _SAMPLES.search(text):
+            return "yes"
+    return "no" if seen else "unknown"
+
+
 # The name each caller uses with customers (Olga texts and calls as Amy,
 # Geoconda as Lilly).
 SPOKEN = {"olga": "Amy", "geoconda": "Lilly", "alanbonner": "Alan"}
