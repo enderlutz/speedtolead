@@ -39,7 +39,8 @@ from services.followup_copy import Rendered, first_name, render
 # House article, #11 V3 owner video + video email, #12-27 latest drafts.
 # v5 (2026-12-10): #3 is one picture text for everyone (owner: "everybody
 # should get that"), color samples line added, picture from the same area first.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v5"
+# v6 (2026-12-10): #5's written-out review uses a plain comma, not a long dash.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v6"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -324,7 +325,7 @@ SLOTS: tuple[Slot, ...] = (
              Variant("review_text", "sms",
                      "Hey [first_name]! I wanted to share something with you. Here's what one of our Houston customers "
                      "had to say about their experience with Sterling!\n\n"
-                     "\"The quality of the staining is absolutely outstanding—our fence looks flawless and has "
+                     "\"The quality of the staining is absolutely outstanding, our fence looks flawless and has "
                      "completely transformed the look of our yard.\"",
                      "Graphic unavailable or failed: the exact review as text"),
          )),

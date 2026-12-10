@@ -227,7 +227,7 @@ def test_shadow_sends_nothing_and_logs_the_text(db, clock, sends):
     ev = [e for e in _events(db, run.id) if e.outcome == "shadow"]
     assert len(ev) == 1
     body = json.loads(ev[0].payload)["body"]
-    assert "Sterling" in body and body.endswith("Reply STOP to opt out")
+    assert "Sterling" in body and "STOP" not in body
     assert "free second coat" in body  # before Dec 25
 
 
@@ -242,7 +242,7 @@ def test_sms_send_passes_the_idempotency_key(db, clock, sends):
     _tick(db, run)
     assert len(sends) == 1 and sends[0][0] == "sms"
     assert sends[0][3] == f"{run.id}:2"
-    assert sends[0][2].endswith("Reply STOP to opt out")
+    assert "Reply STOP" not in sends[0][2]
     assert (2, "sent") in _outcomes(db, run.id)
 
 
@@ -725,13 +725,13 @@ def test_stale_blueprint_step_is_blocked_never_sent(db, clock, sends):
 
 
 def test_picture_text_steps_wait(db, clock, sends):
-    _seed_blueprint(db, approve=(4,))         # #5 testimonial picture text
+    _seed_blueprint(db, approve=(7,))         # #8 "thinking of you" picture text: not wired yet
     _live(db)
     lead = _lead(db)
     run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
-    run.current_step = 4
+    run.current_step = 7
     db.commit()
-    clock.now = _due(db, run, 4) + timedelta(minutes=1)
+    clock.now = _due(db, run, 7) + timedelta(minutes=1)
     _tick(db, run)
     assert sends == []
     ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
@@ -1248,3 +1248,60 @@ def test_piggy_bank_fixes_a_fence_age_everywhere(db, monkeypatch):
     assert pushed == [{"fence_age": "1-6 years"}]
     with pytest.raises(ValueError):
         pe.set_job_age(db, lead.id, "about 10", actor="alan")
+
+
+# ── follow-up 5: the review picture (Alan, 2026-12-10) ────────────────────
+
+def test_five_sends_majdis_review_picture(db, clock, sends, monkeypatch):
+    from services import ghl, project_examples
+    monkeypatch.setattr(project_examples, "_public_base", lambda: "https://estimate.example.com")
+    texts = []
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        texts.append((message, kw.get("attachments"))) or True)
+    _seed_blueprint(db, approve=(4,))
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 4
+    db.commit()
+    clock.now = _due(db, run, 4) + timedelta(minutes=1)
+    _tick(db, run)
+    assert len(texts) == 1
+    body, pics = texts[0]
+    assert body.startswith("Hey Test! I wanted to share something with you. Here's what one of our Houston customers")
+    assert "Reply STOP" not in body
+    assert pics == ["https://estimate.example.com/followups/sterling_testimonial_2026-12-05.jpg"]
+
+
+def test_five_waits_three_hours_after_four_really_went_out(db, clock, sends, monkeypatch):
+    _seed_blueprint(db, approve=(3,))
+    _live(db)
+    lead = _lead(db, contact_email="someone@example.com")
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    planned_five = _due(db, run, 4)
+    late = _due(db, run, 3) + timedelta(hours=2)              # #4 went out two hours late
+    run2, emails, texts = _to_four_at(db, clock, lead, run, monkeypatch, late)
+    assert len(emails) == 1
+    five = _due(db, run, 4)
+    assert five >= late + timedelta(hours=3) and five > planned_five
+
+
+def test_five_written_review_has_no_long_dash():
+    from services import sequence_b_blueprint as bp
+    assert "\u2014" not in bp.variant(5, "review_text").body and "outstanding, our fence" in bp.variant(5, "review_text").body
+
+
+def _to_four_at(db, clock, lead, run, monkeypatch, when):
+    from database import SystemConfig
+    from services import ghl, owner_letter
+    SystemConfig.set(db, "business_postal_address", "PO Box 1, Cypress, TX 77433")
+    monkeypatch.setattr(owner_letter, "portrait_url", lambda db=None: PORTRAIT)
+    emails, texts = [], []
+    monkeypatch.setattr(ghl, "send_email_tracked", lambda cid, subject, html, **kw: emails.append(subject)
+                        or {"outcome": "accepted", "message_id": "m1", "error": ""})
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw: texts.append(message) or True)
+    run.current_step = 3
+    db.commit()
+    clock.now = when
+    _tick(db, run)
+    return run, emails, texts

@@ -80,5 +80,5 @@ def test_shadow_report_groups_what_would_send(db, monkeypatch):
     assert rep["totals"].get("skipped_missed") == 1
     assert rep["totals"].get("blocked_unapproved") == 1
     item = next(i for i in rep["items"] if i["outcome"] == "shadow")
-    assert item["kind"] == "sms" and item["step_position"] == 2 and "Reply STOP" in item["body"]
+    assert item["kind"] == "sms" and item["step_position"] == 2 and "Reply STOP" not in item["body"]
     assert rep["same_day_doubles"] == []

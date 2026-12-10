@@ -716,7 +716,7 @@ def _family_due(run: FollowUpRun, step: FollowUpStep, seq: FollowUpSequence) -> 
     if ref is not None:
         from services import sequence_b_blueprint as bp
         try:
-            d = bp.due_at(int(ref["slot"]), anchor)
+            d = bp.due_at(int(ref["slot"]), anchor, actual=_actual_sends(run, int(ref["slot"])))
         except Exception:  # noqa: BLE001 - unknown slot: fall back to the saved offset
             d = None
         if d is not None:
@@ -736,6 +736,39 @@ def _family_due(run: FollowUpRun, step: FollowUpStep, seq: FollowUpSequence) -> 
             return cand.astimezone(timezone.utc)
         cand = (cand + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
     return cand.astimezone(timezone.utc)  # pragma: no cover
+
+
+def _actual_sends(run: FollowUpRun, n: int) -> Optional[dict]:
+    """{earlier slot: when it actually went out} for a slot timed from an
+    earlier slot's real send (#5 = 3 hours after #4 really went out, owner
+    2026-12-10). None when the earlier slot hasn't gone out: its planned time."""
+    from services import sequence_b_blueprint as bp
+    try:
+        prev_n = bp.slot(n).after_slot
+    except Exception:  # noqa: BLE001
+        return None
+    if prev_n is None:
+        return None
+    from sqlalchemy.orm import object_session
+    db = object_session(run)
+    if db is None:
+        return None
+    prev = None
+    for st in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == run.sequence_id).all():
+        r = _blueprint_ref(st)
+        if r is not None and int(r.get("slot") or 0) == prev_n:
+            prev = st
+            break
+    if prev is None:
+        return None
+    keys = [f"{run.id}:{prev.position}", f"{run.id}:{prev.position}:backup"]
+    evs = db.query(FollowUpEvent).filter(FollowUpEvent.idempotency_key.in_(keys),
+                                         FollowUpEvent.outcome.in_(("sent", "shadow"))).all()
+    times = [t for t in (_parse_iso(e.created_at) for e in evs) if t is not None]
+    if not times:
+        return None
+    last = max(t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in times)
+    return {prev_n: last}
 
 
 def family_schedule(run: FollowUpRun, steps: list[FollowUpStep], seq: FollowUpSequence) -> list[dict]:
@@ -848,8 +881,8 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     backup text one after another."""
     if not _blueprint_current(ref):
         return "blueprint_changed", None
-    if kind == "mms":
-        return "picture_text_not_wired", None
+    if kind == "mms" and int(ref.get("slot") or 0) != 5:
+        return "picture_text_not_wired", None     # #5 is the first picture step wired (2026-12-10)
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
     try:
@@ -873,6 +906,14 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         if not photos:
             return "blueprint:matched_project_without_picture", None
         return "", (first.variant.subject, first.rendered.text, photos, {})
+    if first.send_kind == "mms" and first.variant.key == "testimonial":
+        # #5: Majdi's review graphic, served by the public site.
+        from services import project_examples
+        base = project_examples._public_base()
+        path = bp.ASSETS["testimonial_graphic"].get("path") or ""
+        if not (base and path):
+            return "blueprint:testimonial_not_hosted", None
+        return "", (first.variant.subject, first.rendered.text, [base + path], {})
     if first.variant.key == "email" and int(ref.get("slot") or 0) == 4:
         # #4: the owner's letter, portrait above the signature, address footer.
         from database import SystemConfig
@@ -943,8 +984,11 @@ def current_offer(now: Optional[datetime] = None) -> str:
 
 
 def _with_footer(kind: str, body: str) -> str:
-    if kind == "sms":
-        return f"{body}\n{SMS_OPT_OUT_FOOTER}"
+    # Texts go out as written, no "Reply STOP" line (Alan, 2026-12-10).
+    # STOP replies are still honored: the carrier/GHL opt-out and the
+    # engine's own stop-word check both still work.
+    if kind in ("sms", "mms"):
+        return body
     if kind == "email":
         return f"{body}\n\n{EMAIL_OPT_OUT_FOOTER}"
     return body
