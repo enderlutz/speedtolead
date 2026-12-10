@@ -294,20 +294,42 @@ def photo_is_public(db, photo_id: str) -> bool:
 AGE_LABEL = {"brand_new": "Brand new", "1_6yr": "1 to 6 years", "6_15yr": "6 to 15 years", "15plus": "15 years or older"}
 
 
+# Towns follow-up 3 may name: big areas most Houston people know (Alan,
+# 2026-12-10: "not like a really small city. Spring is perfect").
+BIG_AREAS = ("Houston", "Cypress", "Katy", "Spring", "Tomball", "The Woodlands", "Conroe", "Magnolia",
+             "Humble", "Kingwood", "Atascocita", "Sugar Land", "Missouri City", "Pearland", "League City",
+             "Friendswood", "Richmond", "Fulshear", "Baytown")
+# A small town is named as the big area next to it.
+NEAR_BIG = {"montgomery": "Conroe", "willis": "Conroe", "porter": "Kingwood", "new caney": "Kingwood",
+            "brookshire": "Katy", "hockley": "Cypress", "waller": "Cypress", "hempstead": "Cypress",
+            "pinehurst": "Tomball", "rosharon": "Pearland", "manvel": "Pearland", "stafford": "Sugar Land",
+            "rosenberg": "Richmond", "wharton": "Richmond", "crosby": "Baytown", "channelview": "Houston",
+            "bellaire": "Houston", "west university place": "Houston", "jersey village": "Houston"}
+
+
+def broad_area(name: str) -> str:
+    """'HOUSTON' -> 'Houston', 'Willis' -> 'Conroe'; "" for anything else."""
+    n = " ".join(str(name or "").split()).lower()
+    for big in BIG_AREAS:
+        if n == big.lower():
+            return big
+    return NEAR_BIG.get(n, "")
+
+
 def job_city(lead) -> str:
-    """The town to name in the text: the city on the address, else the town
-    for the zip (the list Alan approved for say_it, 2026-11-11). "" when
-    neither is known; never guessed."""
+    """The area to name in the text: the town on the address, else the town
+    for the zip (the list Alan approved for say_it, 2026-11-11), always as a
+    big area (BIG_AREAS). "" when neither is known; never guessed."""
     from services.say_it import area_for
     from services.sequence_b_live import city_from_address
     import re
     from types import SimpleNamespace
     address = getattr(lead, "address", "") or ""
-    city = city_from_address(address) or area_for(lead)
+    city = broad_area(city_from_address(address)) or broad_area(area_for(lead))
     if not city:                     # a wrong zip field: try the zip written in the address
         m = re.findall(r"\b(\d{5})\b", address)
         if m and not address.strip().startswith(m[-1]):
-            city = area_for(SimpleNamespace(zip_code=m[-1], address=""))
+            city = broad_area(area_for(SimpleNamespace(zip_code=m[-1], address="")))
     return city
 
 

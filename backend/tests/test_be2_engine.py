@@ -1091,3 +1091,6 @@ def test_piggy_bank_city_falls_back_to_the_zip():
     assert job_city(N(address="3505 mirror court", zip_code="77388")) == "Spring"       # no city written: the zip's town
     assert job_city(N(address="9 spruce drive kingwood texas 77339", zip_code="33202")) == "Kingwood"  # wrong zip field
     assert job_city(N(address="1 Main St", zip_code="25611")) == ""                     # unknown zip: never guessed
+    assert job_city(N(address="4 Elm St, HOUSTON, TX 77084", zip_code="77084")) == "Houston"
+    assert job_city(N(address="4 Elm St, Willis, TX 77378", zip_code="77378")) == "Conroe"   # small town: the big area next to it
+    assert job_city(N(address="4 Elm St, Park Row, TX 77493", zip_code="77493")) == "Katy"   # a road written as the town: the zip's area
