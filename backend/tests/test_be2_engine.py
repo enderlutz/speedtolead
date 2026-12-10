@@ -742,3 +742,129 @@ def test_city_from_address():
     from services.sequence_b_live import city_from_address
     assert city_from_address("123 Oak St, Cypress, TX 77429") == "Cypress"
     assert city_from_address("123 Oak St") == ""
+
+
+# ── Follow-up 2: who gets the call, and the backup text (Alan, 2026-12-09) ──
+
+def _call(db, lead, at, text, by="G-AMY", voicemail=False):
+    from database import CallRecording, CallTranscript
+    rid = str(uuid.uuid4())
+    db.add(CallRecording(id=rid, lead_id=lead.id, created_at=at.isoformat(), recorded_by=by, is_voicemail=voicemail))
+    db.add(CallTranscript(id=str(uuid.uuid4()), recording_id=rid, lead_id=lead.id, full_text=text))
+    db.commit()
+
+
+def _staff(db):
+    from database import User
+    for name, ghl_id, fu in (("olga", "G-AMY", False), ("Geoconda", "G-LILLY", True)):
+        db.add(User(id=str(uuid.uuid4()), username=name, display_name=name, role="va", password_hash="x",
+                    ghl_user_id=ghl_id, followup_specialist=fu))
+    db.commit()
+
+
+WALK = "So we have three options. The Essential is the clear coat, the Signature is our most popular, and the Legacy is solid."
+
+
+def test_walkthrough_means_two_package_names_on_a_real_call(db):
+    from services import walkthrough
+    _staff(db)
+    lead = _lead(db)
+    assert walkthrough.find(db, lead.id, T0) is None
+    _call(db, lead, T0 - timedelta(minutes=20), "Hi, just checking you got my text about the Signature option.")
+    assert walkthrough.find(db, lead.id, T0) is None                     # one package name is not a walkthrough
+    _call(db, lead, T0 - timedelta(minutes=10), WALK, voicemail=True)
+    assert walkthrough.find(db, lead.id, T0) is None                     # a voicemail never counts
+    _call(db, lead, T0 - timedelta(days=3), WALK)
+    assert walkthrough.find(db, lead.id, T0) is None                     # days before the estimate
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)
+    assert walkthrough.find(db, lead.id, T0)["by"] == "olga"            # the Go High Level user on the call
+    other = _lead(db)
+    _call(db, other, T0 - timedelta(minutes=5), WALK, by="someone-unknown")
+    assert walkthrough.find(db, other.id, T0)["by"] == ""
+
+
+def _run_to_call(db, clock, lead):
+    """Enroll, tick #1 (text) and #2 (call task). Returns (run, when the call window opened)."""
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    clock.now = _due(db, run, 0) + timedelta(minutes=1)
+    _tick(db, run)
+    opens = _due(db, run, 1)
+    clock.now = opens + timedelta(minutes=1)
+    _tick(db, run)
+    return run, opens
+
+
+def _task(db, lead):
+    from database import TaskFollowUp
+    db.expire_all()
+    return db.query(TaskFollowUp).filter(TaskFollowUp.lead_id == lead.id, TaskFollowUp.kind == "followup_touch").one()
+
+
+def test_help_call_goes_to_whoever_did_the_walkthrough_else_lilly(db, clock, sends):
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _staff(db)
+    walked, cold = _lead(db), _lead(db)
+    _call(db, walked, T0 - timedelta(minutes=5), WALK)
+    _run_to_call(db, clock, walked)
+    _run_to_call(db, clock, cold)
+    t = _task(db, walked)
+    assert t.assigned_to == "olga" and "when we went over your estimate earlier" in t.note
+    assert "It was great speaking with you today" in sends[0][2]                 # #1 used the walkthrough words
+    t = _task(db, cold)
+    assert t.assigned_to == "Geoconda" and "make sure you received your personalized estimate" in t.note
+
+
+def test_backup_text_sends_itself_when_the_two_hours_run_out(db, clock, sends):
+    from services import sequence_b_blueprint as bp
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _staff(db)
+    lead = _lead(db)
+    run, opens = _run_to_call(db, clock, lead)
+    assert opens == T0 + timedelta(hours=1) and bp.backup_text_at(2, opens) == T0 + timedelta(hours=3)
+    n = len(sends)
+    clock.now = opens + timedelta(hours=1, minutes=59)
+    assert fe._tick_call_backups(db) == 0 and len(sends) == n                    # still inside the 2 hours
+    clock.now = opens + timedelta(hours=2, minutes=1)
+    assert fe._tick_call_backups(db) == 1
+    assert "make sure your personalized estimate came through properly" in sends[-1][2]
+    assert sends[-1][3] == f"{run.id}:1:backup" or sends[-1][0] == "provider"
+    t = _task(db, lead)
+    assert t.status == "done" and t.outcome == "missed_backup_text_sent"
+    assert fe._tick_call_backups(db) == 0 and len(sends) == n + 1                # never twice
+
+
+def test_no_backup_text_when_somebody_called(db, clock, sends):
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _staff(db)
+    lead = _lead(db)
+    run, opens = _run_to_call(db, clock, lead)
+    _call(db, lead, opens + timedelta(minutes=30), "Hi, it's Lilly with Sterling, left a voicemail.", voicemail=True)
+    n = len(sends)
+    clock.now = opens + timedelta(hours=3)
+    assert fe._tick_call_backups(db) == 0 and len(sends) == n
+    assert _task(db, lead).status == "pending"                                   # the person closes it
+
+
+def test_backup_text_clock_pauses_overnight(db, clock, sends):
+    """Estimate 6:00 PM Tuesday: the call opens 7:00 PM, 30 minutes run tonight,
+    the other 1.5 hours tomorrow, so the text is due 9:30 AM Wednesday."""
+    _seed_blueprint(db, approve=(0, 1))
+    _live(db)
+    _staff(db)
+    lead = _lead(db)
+    six_pm = T0 + timedelta(hours=8)                                             # Tue 6:00 PM Houston
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=six_pm.isoformat(), mode="live")
+    clock.now = _due(db, run, 0) + timedelta(minutes=1)
+    _tick(db, run)
+    opens = _due(db, run, 1)
+    assert opens == six_pm + timedelta(hours=1)
+    clock.now = opens + timedelta(minutes=1)
+    _tick(db, run)
+    n = len(sends)
+    clock.now = six_pm + timedelta(hours=15)                                     # Wed 9:00 AM: 1 open hour left... not yet
+    assert fe._tick_call_backups(db) == 0 and len(sends) == n
+    clock.now = six_pm + timedelta(hours=15, minutes=31)                         # Wed 9:31 AM
+    assert fe._tick_call_backups(db) == 1 and len(sends) == n + 1

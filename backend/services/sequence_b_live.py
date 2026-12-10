@@ -51,12 +51,23 @@ def city_from_address(address: str) -> str:
     return ""
 
 
-def lead_facts(db, lead, *, assets: Optional[dict] = None) -> "bp.LeadFacts":
+def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: str = "") -> "bp.LeadFacts":
+    """`anchor` = when the estimate went out. With it, the walkthrough wording
+    is used when somebody explained the packages on a call around that time
+    (services.walkthrough); without it, the safe no-walkthrough wording."""
     email = (getattr(lead, "contact_email", "") or "").strip()
+    walked = False
+    if anchor is not None:
+        try:
+            from services import walkthrough
+            walked = walkthrough.find(db, getattr(lead, "id", ""), anchor) is not None
+        except Exception:  # noqa: BLE001 - a failed lookup falls back to the safe wording
+            walked = False
     return bp.LeadFacts(
+        walkthrough=walked,
         name=getattr(lead, "contact_name", "") or "",
         city=city_from_address(getattr(lead, "address", "") or ""),
-        agent="",                     # the caller is set on the call task, never invented
+        agent=agent,                  # the caller who owns the call task, never invented
         email_usable=bool(email and "@" in email),
         assets_ready=assets if assets is not None else assets_ready(db),
         video_url=video_url(db),
