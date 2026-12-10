@@ -894,8 +894,8 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     backup text one after another."""
     if not _blueprint_current(ref):
         return "blueprint_changed", None
-    if kind == "mms" and int(ref.get("slot") or 0) != 5:
-        return "picture_text_not_wired", None     # #5 is the first picture step wired (2026-12-10)
+    if kind == "mms" and int(ref.get("slot") or 0) not in (5, 8):
+        return "picture_text_not_wired", None     # #5 and #8 are the picture steps wired (2026-12-10)
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
     try:
@@ -919,13 +919,14 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         if not photos:
             return "blueprint:matched_project_without_picture", None
         return "", (first.variant.subject, first.rendered.text, photos, {})
-    if first.send_kind == "mms" and first.variant.key == "testimonial":
-        # #5: Majdi's review graphic, served by the public site.
+    if first.send_kind == "mms" and first.variant.key in ("testimonial", "inspector"):
+        # #5: Majdi's review graphic. #8: Alan's fence-inspector photo. Both served by the public site.
         from services import project_examples
+        asset = first.variant.asset
         base = project_examples._public_base()
-        path = bp.ASSETS["testimonial_graphic"].get("path") or ""
+        path = bp.ASSETS[asset].get("path") or ""
         if not (base and path):
-            return "blueprint:testimonial_not_hosted", None
+            return f"blueprint:{asset}_not_hosted", None
         return "", (first.variant.subject, first.rendered.text, [base + path], {})
     if first.variant.key == "email" and int(ref.get("slot") or 0) == 4:
         # #4: the owner's letter, portrait above the signature, address footer.

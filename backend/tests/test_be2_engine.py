@@ -725,13 +725,13 @@ def test_stale_blueprint_step_is_blocked_never_sent(db, clock, sends):
 
 
 def test_picture_text_steps_wait(db, clock, sends):
-    _seed_blueprint(db, approve=(7,))         # #8 "thinking of you" picture text: not wired yet
+    _seed_blueprint(db, approve=(12,))        # #13 day-40 picture text: not wired yet
     _live(db)
     lead = _lead(db)
     run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
-    run.current_step = 7
+    run.current_step = 12
     db.commit()
-    clock.now = _due(db, run, 7) + timedelta(minutes=1)
+    clock.now = _due(db, run, 12) + timedelta(minutes=1)
     _tick(db, run)
     assert sends == []
     ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
@@ -1382,3 +1382,40 @@ def test_seven_says_yesterday_only_when_true():
     assert not fe._was_yesterday(datetime(2026, 12, 11, 7, 59, tzinfo=hou), fri8)    # same morning -> no
     assert not fe._was_yesterday(datetime(2026, 12, 9, 15, 0, tzinfo=hou), fri8)     # two days ago -> no
     assert fe._was_yesterday(datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc), fri8)  # Thu 10 PM Houston
+
+
+
+# ── #8: the four-legged inspector (option C, 2026-12-10) ────────────────
+
+def _to_eight(db, clock, monkeypatch, *, hosted: bool):
+    from services import ghl, project_examples
+    from services import sequence_b_blueprint as bp
+    monkeypatch.setattr(project_examples, "_public_base", lambda: "https://estimate.example.com")
+    monkeypatch.setitem(bp.ASSETS, "fence_inspector_photo", {
+        **bp.ASSETS["fence_inspector_photo"],
+        "path": "/followups/test_inspector.jpg" if hosted else "", "sha256": "x" if hosted else ""})
+    texts = []
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        texts.append((message, kw.get("attachments"))) or True)
+    _seed_blueprint(db, approve=(7,))
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 7
+    db.commit()
+    clock.now = _due(db, run, 7) + timedelta(minutes=1)
+    _tick(db, run)
+    return run, texts
+
+
+def test_eight_sends_the_inspector_photo(db, clock, sends, monkeypatch):
+    run, texts = _to_eight(db, clock, monkeypatch, hosted=True)
+    assert texts == [("Hey Test! Apparently there's a new fence inspector in town. He takes his job pretty "
+                      "seriously \U0001F602", ["https://estimate.example.com/followups/test_inspector.jpg"])]
+
+
+def test_eight_is_skipped_without_the_photo(db, clock, sends, monkeypatch):
+    run, texts = _to_eight(db, clock, monkeypatch, hosted=False)
+    assert texts == [] and sends == []
+    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
+    assert ev and "fence_inspector_photo" in ev[-1]["reason"]

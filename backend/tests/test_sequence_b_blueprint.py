@@ -31,7 +31,7 @@ def local(dt):
 
 def facts(**kw):
     base = dict(name="Michael", city="Cypress", agent="Amy", walkthrough=True, color_explained="yes",
-                assets_ready={"owner_portrait": True, "testimonial_graphic": True, "backyard_photo": True})
+                assets_ready={"owner_portrait": True, "testimonial_graphic": True, "fence_inspector_photo": True})
     base.update(kw)
     return bp.LeadFacts(**base)
 
@@ -124,10 +124,14 @@ def test_6_waits_without_a_verified_video_link():
     assert not ok.blocked and ok.rendered.text.endswith("https://sterlingfencetx.com/process")
 
 
-def test_8_city_is_the_customers_and_dropped_when_unknown():
-    assert "backyard in Cypress." in text(8, facts(city="Cypress"))[0]
-    t = text(8, facts(city=""))[0]
-    assert "for your backyard. It's amazing" in t and "[city]" not in t
+def test_8_is_the_fence_inspector_with_no_text_only_version():
+    assert text(8, facts())[0] == ("Hey Michael! Apparently there's a new fence inspector in town. "
+                                   "He takes his job pretty seriously \U0001F602")
+    assert [v.key for v in bp.slot(8).variants] == ["inspector"]          # no photo = #8 skipped
+    no_photo = facts(); no_photo.assets_ready = {**no_photo.assets_ready, "fence_inspector_photo": False}
+    assert bp.preview(8, no_photo, None)[0].blocked == "asset not ready: fence_inspector_photo"
+    for word in ("estimate", "price", "$", "book", "http"):
+        assert word not in bp.variant(8, "inspector").body
 
 
 # ── rendering ────────────────────────────────────────────────────────────
@@ -651,3 +655,12 @@ def test_endpoint_overview_and_engine_match(db):
     seed_sterling_sequences(db)
     eng = followups.sequence_b_blueprint(user={"sub": "alan", "role": "admin"})["engine"]
     assert eng["saved"] and eng["matches"] and eng["steps"] == 27 and eng["enabled"] == 0
+
+
+def test_8_photo_file_matches_the_blueprint():
+    import hashlib, pathlib
+    a = bp.ASSETS["fence_inspector_photo"]
+    f = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "public" / a["path"].lstrip("/")
+    data = f.read_bytes()
+    assert len(data) == a["bytes"] and len(data) < 600_000                     # small enough for a picture text
+    assert hashlib.sha256(data).hexdigest() == a["sha256"]

@@ -43,7 +43,8 @@ from services.followup_copy import Rendered, first_name, render
 # v7 (2026-12-10): #6 says what the link is: "Here's a quick 30-second video:" (the video is 33 s).
 # v8 (2026-12-10): #7 only asks whether they watched the video "we sent you yesterday" (no timing
 #     question, no offer). The engine drops "yesterday" when #6 didn't really go out the day before.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v8"
+# v9 (2026-12-10): #8 is option C, "the four-legged inspector" (Alan's own photo, no text-only version).
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v9"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -182,8 +183,17 @@ ASSETS: dict[str, dict] = {
                       "needs": "page built 2026-12-05; goes live when pushed and checked on an iPhone and an "
                                "Android, then sequence_b_video_url is set. Crew in the clips and the voice "
                                "file's rights to be confirmed by Alan"},
-    "backyard_photo": {"file": "Screenshot 2026-12-05 at 2.13.43 PM.png", "for": "#8",
-                       "needs": "permission confirmed, compressed for MMS"},
+    # Follow-up #8, option C "the four-legged inspector" (Alan 2026-12-10): Alan's own
+    # photo of a dog at a fence, no words on the picture, same photo for everyone.
+    # Ready only once the file is hosted (path + sha256) and Alan confirmed it's
+    # his to use. No stock photo, no made-up picture.
+    "fence_inspector_photo": {"file": "sterling_fence_inspector_2026-12-10.jpg", "for": "#8",
+                              "path": "/followups/sterling_fence_inspector_2026-12-10.jpg",
+                              "version": "2026-12-10.v1", "bytes": 446_358, "format": "image/jpeg 1000x1306",
+                              "sha256": "4a2eaf13edef958877dccbeb4e542a85899fd7f8ff27d0470fbba9e4b56f8d6c",
+                              "owner_picked": "Alan 2026-12-10 (pug in a fence window)",
+                              "permission": "Sterling took it: confirmed by Alan 2026-12-10",
+                              "needs": "live on the site once pushed"},
     "project_photos": {"file": "Content Piggy Bank (approved before/after jobs)", "for": "#3",
                        "needs": "approved jobs with age bracket; until then #3 uses its text versions"},
 }
@@ -361,18 +371,15 @@ SLOTS: tuple[Slot, ...] = (
                      "Hey [first_name]! Did you get a chance to watch the quick video we sent you yesterday?",
                      "Backup text, if never reached that day"),
          )),
-    Slot(8, "Day 5 +120h", "Thinking of you", "mms", "approved", offset=120 * H,
-         notes="Same photo for everyone. [city] is the customer's city, never the pictured job's. "
-               "Days 6-9: no scheduled touches.",
+    Slot(8, "Day 5 +120h", "Thinking of you: the four-legged inspector", "mms", "approved", offset=120 * H,
+         notes="Owner 2026-12-10 picked option C: Alan's own photo of a dog at a fence, no headline on the "
+               "picture, same photo for everyone. No question, no offer, no link, no mention of the estimate. "
+               "No text-only version: without the photo #8 is skipped. Days 6-9: no scheduled touches.",
          variants=(
-             Variant("photo", "mms",
-                     "Hey [first_name]! Thought I'd share a little inspiration for your backyard in [city]. It's amazing "
-                     "how much of a difference a freshly stained fence can make to the entire property!",
-                     "Backyard photo ready (\"in [city]\" left out when the city is unknown)", asset="backyard_photo"),
-             Variant("text_only", "sms",
-                     "Hey [first_name]! Thought I'd share a little inspiration for your backyard in [city]. It's amazing "
-                     "how much of a difference a freshly stained fence can make to the entire property!",
-                     "Photo unavailable: same words, needs owner review before use", approved=False),
+             Variant("inspector", "mms",
+                     "Hey [first_name]! Apparently there's a new fence inspector in town. He takes his job pretty "
+                     "seriously \U0001F602",
+                     "Alan's photo hosted", asset="fence_inspector_photo"),
          )),
     Slot(9, "Day 10, 10 AM", "Seasonal invitation", "sms", "approved", offset=10 * D, at_local=(10, 0),
          notes="10:00 AM Houston on the 10th calendar day (Sunday: 11:00 AM). Invitation to a real offer, "
@@ -792,7 +799,7 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         bk = variant(12, "backup_offer") if has("s12_backup") else variant(12, "backup_no_offer")
         return [call, vm, bk]
     if n == 8:
-        return [variant(8, "photo" if facts.assets_ready.get("backyard_photo") else "text_only")]
+        return [variant(8, "inspector")]
     if n == 9:
         return [variant(9, "offer" if has("s9_sms") else "no_offer")]
     return list(s.variants)
@@ -1013,6 +1020,8 @@ def _media(asset: str) -> list[dict]:
         return [{"type": "image", "url": "/team/sterling_owner_email_portrait.jpg", "label": "Alan's photo"}]
     if asset == "testimonial_graphic":
         return [{"type": "image", "url": a.get("path", ""), "label": "Majdi Radaideh's review"}]
+    if asset == "fence_inspector_photo" and a.get("path"):
+        return [{"type": "image", "url": a["path"], "label": "The fence inspector"}]
     if asset in ("process_video", "owner_video"):
         return [{"type": "video", "url": a.get("path", ""), "poster": a.get("thumbnail", ""),
                  "page": a.get("page", ""), "label": a.get("file", "")}]
@@ -1079,8 +1088,7 @@ def engine_steps() -> list[dict]:
 OPEN_ITEMS: tuple[str, ...] = (
     "#4: sender display name 'Alan | Sterling Fence Staining', blank Reply-To, multipart and "
     "unsubscribe to verify in GHL (Chrome audit)",
-    "#8: backyard photo permission + MMS-size copy",
-    "#8: text-only version stays off (owner: a missing photo means #8 waits)",
+    "#8: check the inspector photo text on Alan's phone once the site is pushed",
     "#3: no approved project photos yet, so #3 uses its text versions",
     "Christmas offer: owner to confirm exact terms and approve it in the Promotion Manager",
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
