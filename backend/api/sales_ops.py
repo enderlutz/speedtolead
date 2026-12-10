@@ -293,6 +293,29 @@ def piggy_job_color(body: JobColorIn, user: dict = Depends(require_staff)):
         db.close()
 
 
+class JobAgeIn(BaseModel):
+    lead_id: str
+    fence_age: str
+
+
+@router.post("/project-examples/job-age")
+def piggy_job_age(body: JobAgeIn, user: dict = Depends(require_staff)):
+    """Fix a customer's fence age from the piggy bank: their form answer,
+    every estimate's fence age and their piggy bank entry. Owner or admin."""
+    from services import project_examples as pe
+    from services import sale_lifecycle as sl
+    db = get_db()
+    try:
+        if not ((user or {}).get("role") == "admin" or sl.can_override(db, _sub(user))):
+            raise HTTPException(403, "Only the owner or an admin can change a fence age.")
+        try:
+            return pe.set_job_age(db, body.lead_id, body.fence_age, actor=_sub(user))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+    finally:
+        db.close()
+
+
 class FromJobIn(BaseModel):
     lead_id: str
     photos: list[str]

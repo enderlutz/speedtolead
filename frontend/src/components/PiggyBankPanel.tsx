@@ -49,6 +49,8 @@ function PhotoRow({ title, ids, picked, onPick }: { title: string; ids: string[]
   );
 }
 
+const FENCE_AGES = ["Brand new (less than 6 months)", "1-6 years", "6-15 years", "Older than 15 years"];
+
 function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
   const saved = job.example?.photos ?? [];
   const [open, setOpen] = useState(false);
@@ -59,6 +61,8 @@ function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
   const approved = !!job.example?.approved;
   const [color, setColor] = useState(job.color || "");
   useEffect(() => { setColor(job.color || ""); }, [job.color]);
+  const [age, setAge] = useState(job.fence_age || "");
+  useEffect(() => { setAge(job.fence_age || ""); }, [job.fence_age]);
   const picks = [before, after].filter(Boolean);
   const dirty = picks.join() !== saved.join();
 
@@ -95,6 +99,19 @@ function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
                 className="min-h-11 rounded-xl border bg-white px-4 text-[15px] font-semibold disabled:opacity-40">Save color</button>
             ) : null}
           </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-[14px] font-semibold" htmlFor={`age-${job.lead_id}`}>Fence age</label>
+            <select id={`age-${job.lead_id}`} value={FENCE_AGES.includes(age) ? age : ""} onChange={(e) => setAge(e.target.value)}
+              className="min-h-11 min-w-[260px] flex-1 rounded-xl border bg-white px-3 text-[15px]">
+              <option value="" disabled>{job.fence_age ? `On file: ${job.fence_age}` : "Not known yet"}</option>
+              {FENCE_AGES.map((a) => <option key={a} value={a}>{a}</option>)}
+            </select>
+            {age && age !== (job.fence_age || "") && FENCE_AGES.includes(age) ? (
+              <button type="button" disabled={busy} onClick={() => run(() => salesApi.piggyJobAge(job.lead_id, age))}
+                className="min-h-11 rounded-xl border bg-white px-4 text-[15px] font-semibold disabled:opacity-40">Save age</button>
+            ) : null}
+          </div>
+          <p className="text-[13px] text-muted-foreground">Saving the age changes it everywhere for this customer: their profile, their estimates (prices stay the same), the piggy bank and GHL.</p>
           <PhotoRow title="1. Pick the AFTER photo (needed)" ids={job.after} picked={after} onPick={setAfter} />
           <PhotoRow title="2. Pick a BEFORE photo (optional)" ids={job.before} picked={before} onPick={setBefore} />
           {!job.city ? <p className="text-[14px] font-semibold text-red-700">This job has no city or known zip on its address. The text names the city, so it can&apos;t be used.</p> : null}

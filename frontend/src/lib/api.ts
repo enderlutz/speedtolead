@@ -7359,6 +7359,8 @@ export const salesApi = {
     request<{ id: string }>("/api/project-examples/from-job", { method: "POST", body: JSON.stringify({ lead_id, photos }) }),
   piggyJobColor: (lead_id: string, color: string) =>
     request<{ color: string }>("/api/project-examples/job-color", { method: "POST", body: JSON.stringify({ lead_id, color }) }),
+  piggyJobAge: (lead_id: string, fence_age: string) =>
+    request<{ fence_age: string; estimates: number; examples: number }>("/api/project-examples/job-age", { method: "POST", body: JSON.stringify({ lead_id, fence_age }) }),
   piggyApprove: (id: string, approved: boolean) =>
     request<{ id: string }>(`/api/project-examples/${id}/approve`, { method: "POST", body: JSON.stringify({ approved }) }),
   piggyThumb: async (photoId: string) => {

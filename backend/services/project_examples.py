@@ -481,3 +481,56 @@ def set_job_color(db, lead_id: str, color: str, *, actor: str) -> str:
     import logging
     logging.getLogger(__name__).info(f"piggy bank: job color for {lead_id} set to {name!r} by {actor}")
     return name
+
+
+FENCE_AGES = ("Brand new (less than 6 months)", "1-6 years", "6-15 years", "Older than 15 years")
+
+
+def set_job_age(db, lead_id: str, age: str, *, actor: str) -> dict:
+    """Fix a customer's fence age everywhere (Alan, 2026-12-10: Delores Brown
+    "put her wrong fence age ... when i make that change it changes
+    everything related to her"). Written to the customer's own answer
+    (lead form), the fence age on every estimate of theirs, and their
+    piggy bank entry, so follow-ups and the piggy bank read the same age.
+    Prices already sent are NOT changed. Also copied to the GHL contact's
+    fence-age field (best effort)."""
+    from database import Estimate, Lead, ProjectExample
+    if age not in FENCE_AGES:
+        raise ValueError("Pick one of: " + ", ".join(FENCE_AGES))
+    lead = db.query(Lead).filter(Lead.id == lead_id).first()
+    if lead is None:
+        raise ValueError("No customer found")
+    try:
+        fd = json.loads(lead.form_data or "{}") if isinstance(lead.form_data, str) else dict(lead.form_data or {})
+    except (ValueError, TypeError):
+        fd = {}
+    if not isinstance(fd, dict):
+        fd = {}
+    was = str(fd.get("fence_age") or "")
+    fd["fence_age"] = age
+    lead.form_data = json.dumps(fd)
+    estimates = 0
+    for est in db.query(Estimate).filter(Estimate.lead_id == lead_id).all():
+        try:
+            inp = json.loads(est.inputs or "{}") or {}
+        except (ValueError, TypeError):
+            inp = {}
+        if isinstance(inp, dict) and inp.get("fence_age") != age:
+            inp["fence_age"] = age
+            est.inputs = json.dumps(inp)
+            estimates += 1
+    examples = 0
+    for ex in db.query(ProjectExample).filter(ProjectExample.lead_id == lead_id).all():
+        if ex.fence_age != age:
+            ex.fence_age = age
+            examples += 1
+    db.commit()
+    import logging
+    logging.getLogger(__name__).info(f"piggy bank: fence age for {lead_id} {was!r} -> {age!r} by {actor} "
+                                     f"({estimates} estimates, {examples} examples)")
+    try:
+        from api.leads import _push_estimate_inputs_to_ghl
+        _push_estimate_inputs_to_ghl(db, lead, {"fence_age": age})
+    except Exception as e:  # noqa: BLE001 - GHL copy never fails the save
+        logging.getLogger(__name__).warning(f"piggy bank: GHL fence age copy for {lead_id} failed: {e}")
+    return {"fence_age": age, "bracket": age_bracket(age), "estimates": estimates, "examples": examples}

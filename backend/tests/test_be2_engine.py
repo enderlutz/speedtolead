@@ -1110,3 +1110,31 @@ def test_piggy_bank_fixes_a_jobs_color_name(db):
     assert job.color.startswith("Redwood + Cedar")                   # the booking note (mix, gallons) is kept
     with pytest.raises(ValueError):
         pe.set_job_color(db, lead.id, "  ", actor="alan")
+
+
+def test_piggy_bank_fixes_a_fence_age_everywhere(db, monkeypatch):
+    import json as _json
+    from database import Estimate, ProjectExample
+    from services import company_cam, project_examples as pe
+    import api.leads as leads_api
+    pushed = []
+    monkeypatch.setattr(leads_api, "_push_estimate_inputs_to_ghl", lambda _db, _lead, fd: pushed.append(fd))
+    lead = _lead(db)
+    lead.form_data = _json.dumps({"fence_age": "Brand new (less than 6 months)", "fence_height": "6ft"})
+    est = Estimate(id=str(uuid.uuid4()), lead_id=lead.id, status="sent", sent_at="2026-06-15T00:00:00+00:00",
+                   inputs=_json.dumps({"fence_age": "6-15 years", "linear_feet": 120}), estimate_low=900, estimate_high=900)
+    ex = ProjectExample(id=str(uuid.uuid4()), lead_id=lead.id, fence_age="6-15 years", city="Katy")
+    db.add_all([est, ex])
+    db.commit()
+    assert company_cam.fence_age(db, lead) == "6-15 years"
+    out = pe.set_job_age(db, lead.id, "1-6 years", actor="alan")
+    assert out["bracket"] == "1_6yr" and out["estimates"] == 1 and out["examples"] == 1
+    db.refresh(lead); db.refresh(est); db.refresh(ex)
+    assert _json.loads(lead.form_data) == {"fence_age": "1-6 years", "fence_height": "6ft"}
+    assert _json.loads(est.inputs) == {"fence_age": "1-6 years", "linear_feet": 120}
+    assert est.estimate_low == 900                                    # prices already sent stay the same
+    assert ex.fence_age == "1-6 years"
+    assert company_cam.fence_age(db, lead) == "1-6 years"
+    assert pushed == [{"fence_age": "1-6 years"}]
+    with pytest.raises(ValueError):
+        pe.set_job_age(db, lead.id, "about 10", actor="alan")
