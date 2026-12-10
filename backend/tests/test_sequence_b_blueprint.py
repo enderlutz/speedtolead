@@ -597,12 +597,15 @@ def test_11_simple_email_exact_and_day_21_at_10am():
     s = bp.slot(11)
     assert s.kind == "email" and [v.key for v in s.variants] == ["personal_email", "video_email"]
     t = bp.preview(11, bp.LeadFacts(name="Michael Jones"), {"clauses": promotions.CHRISTMAS_2026["clauses"]})[0]
-    assert t.variant.subject == "Anything we can do to help?" and t.blocked == ""
+    assert t.variant.subject == "Just wanted to say thank you" and t.blocked == ""
     assert t.rendered.text == (
-        "Hey Michael,\n\nI wanted to personally reach out and see if there's anything we can do to help you move "
-        "forward with your fence project.\n\nWe'd love the opportunity to earn your business, and if there's "
-        "anything holding you back, I'd be happy to help.\n\nAlan\nOwner | Sterling Fence Staining")
+        "Hey Michael,\n\nI just wanted to personally thank you for taking the time to consider Sterling. I know your "
+        "time is valuable, and I genuinely appreciate the opportunity to connect with you.\n\n"
+        "Hope you and your family are doing well!\n\nAlan\nOwner | Sterling Fence Staining")
     assert "Christmas" not in t.rendered.text                                  # never an offer
+    low = t.rendered.text.lower()
+    for banned in ("earn your business", "holding you back", "estimate", "book", "reply", "video", "?"):
+        assert banned not in low, banned                                       # thanks, nothing else
     assert bp.preview(11, bp.LeadFacts(), None)[0].rendered.text.startswith("Hey there,")
     assert local(bp.due_at(11, ct(2026, 12, 7, 15, 30))) == "Mon 10:00"       # Dec 7 -> Mon Dec 28
     assert local(bp.due_at(11, ct(2026, 12, 13, 18, 0))) == "Sun 11:00"       # Day 21 is a Sunday
@@ -612,7 +615,8 @@ def test_11_no_email_is_skipped_never_texted_and_video_stays_off():
     t = bp.preview(11, bp.LeadFacts(name="Ana", email_usable=False), None)
     assert len(t) == 1 and t[0].send_kind == "email" and "skipped" in t[0].blocked
     assert bp.ASSETS["owner_video"]["version"] == "sterling-owner-message-v3"
-    assert bp.variant(11, "video_email").approved is False                    # waits on Alan
+    assert bp.variant(11, "video_email").approved is True                     # wording approved 2026-12-10
+    assert "What's holding you back" in bp.ASSETS["owner_video"]["needs"]     # the video itself waits on Alan
     assert [x.variant.key for x in bp.preview(11, bp.LeadFacts(name="Ana"), None)] == ["personal_email"]
 
 

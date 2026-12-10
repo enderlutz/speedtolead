@@ -67,9 +67,7 @@ def test_page_is_plain_no_autoplay_and_route_exists():
 
 
 def test_plain_email_is_the_default_until_everything_is_ready(monkeypatch):
-    # Today: video wording not approved -> plain email, even with all else set.
-    assert [t.variant.key for t in bp.preview(11, _ready(), None)] == ["personal_email"]
-    monkeypatch.setitem(bp.BY_NUMBER, 11, _approved_video())
+    # Wording approved 2026-12-10: the video version goes only when everything below is ready.
     assert [t.variant.key for t in bp.preview(11, _ready(), None)] == ["video_email"]
     # Any one missing piece -> plain email (never a broken or missing link).
     for missing in (dict(owner_video_on=False), dict(owner_video_url=""),
@@ -83,10 +81,13 @@ def test_plain_email_is_the_default_until_everything_is_ready(monkeypatch):
 def test_video_email_words_and_no_email_is_skipped(monkeypatch):
     monkeypatch.setitem(bp.BY_NUMBER, 11, _approved_video())
     t = bp.preview(11, _ready(), {"clauses": {"s9_sms": "Christmas offer"}})[0]
-    assert t.blocked == "" and t.variant.subject == "Anything we can do to help?"
-    assert t.rendered.text == ("Hey Michael,\n\nI wanted to share a quick message with you.\n\n" + VIDEO_URL +
-                               "\n\nWe'd genuinely love the opportunity to earn your business!\n\n"
+    assert t.blocked == "" and t.variant.subject == "Just wanted to say thank you"
+    assert t.rendered.text == ("Hey Michael,\n\nI just wanted to personally thank you for taking the time to "
+                               "consider Sterling. I know your time is valuable, and I genuinely appreciate the "
+                               "opportunity to connect with you.\n\nI put together a quick video message for you "
+                               "below.\n\n" + VIDEO_URL + "\n\nHope you and your family are doing well!\n\n"
                                "Alan\nOwner | Sterling Fence Staining")
+    assert "earn your business" not in t.rendered.text
     assert "Christmas" not in t.rendered.text and "[" not in t.rendered.text
     assert bp.preview(11, _ready(name=""), None)[0].rendered.text.startswith("Hey there,")
     t = bp.preview(11, _ready(email_usable=False), None)
@@ -101,11 +102,13 @@ def test_video_letter_html_text_and_blocks(monkeypatch):
     assert not ltr.blocked
     h = ltr.html
     assert h.count(f'href="{VIDEO_URL}"') == 2                              # picture + text link
-    assert f'src="{THUMB}"' in h and 'alt="Watch a message from Alan"' in h
+    assert f'src="{THUMB}"' in h and 'alt="Play a quick video message from Alan"' in h
+    assert ">Watch my quick video message.</a>" in h
     assert "<video" not in h and "autoplay" not in h and ".mp4" not in h      # never attached/embedded
-    assert h.index("quick message") < h.index(THUMB) < h.index("genuinely love") < h.index("Owner | Sterling")
+    assert h.index("quick video message for you below") < h.index(THUMB) < h.index("Watch my quick") \
+        < h.index("Hope you and your family") < h.index("Owner | Sterling")
     assert "123 Example St" in h and "UNSUBSCRIBE" in h
-    assert f"Watch Alan's message (20 seconds): {VIDEO_URL}" in ltr.text and "UNSUBSCRIBE" in ltr.text
+    assert f"below.\n\n{VIDEO_URL}\n\nHope you" in ltr.text and "UNSUBSCRIBE" in ltr.text   # plain-text version
     assert owner_letter.build_video(body, "x", video_url="", thumbnail_url=THUMB, postal_address="a").blocked
     assert owner_letter.build_video(body, "x", video_url="http://x.com/a", thumbnail_url=THUMB,
                                     postal_address="a").blocked == "owner video link not verified"

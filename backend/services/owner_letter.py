@@ -89,8 +89,8 @@ def build(rendered_body: str, subject: str, *, portrait_url: str, postal_address
 # that block pictures. No attachment, no embedded/autoplay video, no offer,
 # no estimate or booking link.
 VIDEO_THUMB_PATH = "/owner-message/email-thumbnail.jpg"
-VIDEO_THUMB_ALT = "Watch a message from Alan"
-VIDEO_LINK_TEXT = "Watch Alan's message (20 seconds)"
+VIDEO_THUMB_ALT = "Play a quick video message from Alan"
+VIDEO_LINK_TEXT = "Watch my quick video message."   # Alan, 2026-12-10
 
 
 def video_thumbnail_url() -> str:
@@ -129,7 +129,7 @@ def build_video(rendered_body: str, subject: str, *, video_url: str, thumbnail_u
     for x in paras:
         if x == video_url.strip():
             html_parts.append(video_html)
-            text_parts.append(f"{VIDEO_LINK_TEXT}: {video_url}")
+            text_parts.append(video_url)            # plain-text version: the link on its own line
         else:
             html_parts.append(p(x))
             text_parts.append(x)

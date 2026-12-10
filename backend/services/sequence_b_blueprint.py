@@ -48,7 +48,9 @@ from services.followup_copy import Rendered, first_name, render
 #     knew about it!"), no question; skipped when no offer runs. Christmas -> New Year's on Dec 22.
 # v11 (2026-12-10): #10 is wording A, "Here's a good article from This Old House about protecting outdoor
 #     wood from the elements." (no repairs/replacements money angle).
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v11"
+# v12 (2026-12-10): #11 is the gratitude email (Option B), "Just wanted to say thank you"; the video
+#     version's wording approved, the video held (its words ask what's holding them back).
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v12"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -144,7 +146,10 @@ ASSETS: dict[str, dict] = {
                     "thumbnail": "/owner-message/email-thumbnail.jpg", "poster": "/owner-message/poster.jpg",
                     "provenance": "real footage of Alan on a Sterling job; voice = Alan's authorized clone; "
                                   "AI-assisted lip-sync; owner: Sterling Fence Staining",
-                    "needs": "Alan: full listen with sound (lip-sync, the word 'help' at ~17 s), rights to the "
+                    "needs": "Alan, 2026-12-10: the video's words don't match the thank-you email (it says "
+                             "'we genuinely want to earn your business... What's holding you back? Is it pricing, "
+                             "timing... Just reply to this email'): a new thank-you video, or Alan OKs the mismatch. "
+                             "Also: full listen with sound (lip-sync, the word 'help' at ~17 s), rights to the "
                              "footage + voice clone, crew member in the background OK, disclosure line decided; "
                              "then the page pushed and checked on an iPhone + Android, and the video email approved"},
     # Follow-up #13: one picture = a before and an after of the SAME job,
@@ -412,31 +417,37 @@ SLOTS: tuple[Slot, ...] = (
                      "\n\n[verified_article_url]",
                      "Approved article link checked", asset="article_protect_investment"),
          )),
-    Slot(11, "Day 21, 10 AM", "Owner email (video version waits on Alan)", "email", "approved",
+    Slot(11, "Day 21, 10 AM", "Owner thank-you email (video version waits on Alan)", "email", "approved",
          offset=21 * D, at_local=(10, 0),
-         notes="Owner 2026-12-05 + brief 2026-12-08: one email from Alan, no offer, no estimate or booking link, "
-               "no SMS backup (no usable email = skipped and recorded). The plain email stays the default. "
-               "The video version (V3, /owner-message) is used only when Alan has approved its wording, the "
-               "video is marked ready, the switch is on and this send's tracked link is verified; otherwise "
-               "the plain email goes. One #11 per enrollment: switching never re-sends it, and nothing "
-               "follows up because the video wasn't watched.",
+         notes="Owner 2026-12-05 + brief 2026-12-08, wording Option B (gratitude) 2026-12-10: one email from "
+               "Alan that thanks them for their time, nothing else. No ask to book, reply or decide, no offer, "
+               "no estimate or booking link, no urgency, no 'holding you back', no SMS backup (no usable email "
+               "= skipped and recorded). The text-only thank-you is the default. The video version (V3, "
+               "/owner-message: clickable thumbnail of Alan + 'Watch my quick video message.' link) is used "
+               "only when the video is marked ready, the switch is on and this send's link is verified; "
+               "otherwise the text-only thank-you goes, never a mention of a missing video. HELD 2026-12-10: "
+               "the V3 video asks 'What's holding you back?' and 'Just reply to this email', which this "
+               "email must not do. One #11 per enrollment.",
          variants=(
              Variant("personal_email", "email",
                      "Hey [first_name],\n\n"
-                     "I wanted to personally reach out and see if there's anything we can do to help you move forward "
-                     "with your fence project.\n\n"
-                     "We'd love the opportunity to earn your business, and if there's anything holding you back, I'd be "
-                     "happy to help.\n\n"
+                     "I just wanted to personally thank you for taking the time to consider Sterling. I know your "
+                     "time is valuable, and I genuinely appreciate the opportunity to connect with you.\n\n"
+                     "Hope you and your family are doing well!\n\n"
                      "Alan\nOwner | Sterling Fence Staining",
-                     "Usable, permitted email", subject="Anything we can do to help?"),
+                     "Text-only thank-you (no video, or the video isn't ready)",
+                     subject="Just wanted to say thank you"),
              Variant("video_email", "email",
                      "Hey [first_name],\n\n"
-                     "I wanted to share a quick message with you.\n\n"
+                     "I just wanted to personally thank you for taking the time to consider Sterling. I know your "
+                     "time is valuable, and I genuinely appreciate the opportunity to connect with you.\n\n"
+                     "I put together a quick video message for you below.\n\n"
                      "[owner_video_url]\n\n"
-                     "We'd genuinely love the opportunity to earn your business!\n\n"
+                     "Hope you and your family are doing well!\n\n"
                      "Alan\nOwner | Sterling Fence Staining",
-                     "Video version: clickable picture of Alan + text link (proposed 2026-12-08, for Alan's review)",
-                     subject="Anything we can do to help?", asset="owner_video", approved=False),
+                     "Video version: clickable picture of Alan + 'Watch my quick video message.' link "
+                     "(wording approved 2026-12-10; the video itself waits on Alan)",
+                     subject="Just wanted to say thank you", asset="owner_video"),
          )),
     Slot(12, "Day 30, whole day", "Promotional closing call", "call_task", "approved", offset=30 * D,
          call_day=True,

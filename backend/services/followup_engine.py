@@ -938,6 +938,18 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         if letter.blocked:
             return f"blueprint:owner_letter:{letter.blocked}", None
         return "", (letter.subject, letter.text, [], {"html": letter.html})
+    if first.variant.key == "video_email" and int(ref.get("slot") or 0) == 11:
+        # #11 video version: clickable thumbnail of Alan + "Watch my quick video message." link,
+        # both to this send's verified /owner-message link. Only chosen once the video is ready and on.
+        from database import SystemConfig
+        from services import owner_letter
+        letter = owner_letter.build_video(first.rendered.text, first.variant.subject,
+                                          video_url=facts.owner_video_url,
+                                          thumbnail_url=owner_letter.video_thumbnail_url(),
+                                          postal_address=(SystemConfig.get(db, "business_postal_address", "") or "").strip())
+        if letter.blocked:
+            return f"blueprint:owner_video:{letter.blocked}", None
+        return "", (letter.subject, letter.text, [], {"html": letter.html})
     if first.variant.key == "text_backup":
         # #4 as a text: no usable email, or the email CONFIRMED failed.
         if first.send_kind == "mms":
