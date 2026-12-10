@@ -85,7 +85,7 @@ function JobCard({ job, onChanged }: { job: PiggyJob; onChanged: () => void }) {
         <div className="mt-3 space-y-3">
           <PhotoRow title="1. Pick the AFTER photo (needed)" ids={job.after} picked={after} onPick={setAfter} />
           <PhotoRow title="2. Pick a BEFORE photo (optional)" ids={job.before} picked={before} onPick={setBefore} />
-          {!job.city ? <p className="text-[14px] font-semibold text-red-700">This job has no city on its address. The text names the city, so it can't be used.</p> : null}
+          {!job.city ? <p className="text-[14px] font-semibold text-red-700">This job has no city or known zip on its address. The text names the city, so it can&apos;t be used.</p> : null}
           {err ? <p className="text-[14px] font-semibold text-red-700">{err}</p> : null}
           <div className="flex flex-wrap items-center gap-2">
             {!approved || dirty ? (

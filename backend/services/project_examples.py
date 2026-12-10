@@ -294,13 +294,29 @@ def photo_is_public(db, photo_id: str) -> bool:
 AGE_LABEL = {"brand_new": "Brand new", "1_6yr": "1 to 6 years", "6_15yr": "6 to 15 years", "15plus": "15 years or older"}
 
 
+def job_city(lead) -> str:
+    """The town to name in the text: the city on the address, else the town
+    for the zip (the list Alan approved for say_it, 2026-11-11). "" when
+    neither is known; never guessed."""
+    from services.say_it import area_for
+    from services.sequence_b_live import city_from_address
+    import re
+    from types import SimpleNamespace
+    address = getattr(lead, "address", "") or ""
+    city = city_from_address(address) or area_for(lead)
+    if not city:                     # a wrong zip field: try the zip written in the address
+        m = re.findall(r"\b(\d{5})\b", address)
+        if m and not address.strip().startswith(m[-1]):
+            city = area_for(SimpleNamespace(zip_code=m[-1], address=""))
+    return city
+
+
 def candidates(db) -> dict:
     """Finished jobs that could go in the piggy bank: every job with after
     photos, with its fence age, city and the example made from it (if any).
     Staff screen only (names included)."""
     from database import CompanyCamJob, CompanyCamPhoto, Lead, ProjectExample
     from services import company_cam
-    from services.sequence_b_live import city_from_address
     photos: dict[str, dict] = {}
     for pid, lead_id, section, at in (db.query(CompanyCamPhoto.id, CompanyCamPhoto.lead_id, CompanyCamPhoto.section,
                                                CompanyCamPhoto.uploaded_at)
@@ -325,7 +341,7 @@ def candidates(db) -> dict:
         age = company_cam.fence_age(db, lead)
         ex = by_lead.get(lead_id)
         out.append({
-            "lead_id": lead_id, "name": lead.contact_name or "", "city": city_from_address(lead.address or ""),
+            "lead_id": lead_id, "name": lead.contact_name or "", "city": job_city(lead),
             "fence_age": age, "bracket": age_bracket(age),
             "color": (getattr(job, "final_color", "") or getattr(job, "color", "") or "") if job else "",
             "package": (getattr(job, "package", "") or "") if job else "",
@@ -350,7 +366,6 @@ def add_from_job(db, lead_id: str, photos: list[str], *, actor: str):
     photos. Never approved here; changing an approved one un-approves it."""
     from database import CompanyCamJob, CompanyCamPhoto, Lead, ProjectExample
     from services import company_cam
-    from services.sequence_b_live import city_from_address
     lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if lead is None:
         raise ValueError("Customer not found")
@@ -366,9 +381,9 @@ def add_from_job(db, lead_id: str, photos: list[str], *, actor: str):
     if len(picked) > 2:
         raise ValueError("Two photos at most (a before and an after)")
     picked.sort(key=lambda p: 0 if (p.section or "").endswith("_before") else 1)     # before first, then after
-    city = city_from_address(lead.address or "")
+    city = job_city(lead)
     if not city:
-        raise ValueError("This job has no city on its address, and the text names the city")
+        raise ValueError("This job has no city or known zip on its address, and the text names the city")
     job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
     done = max((p.uploaded_at or "") for p in picked if (p.section or "") == "stain_after")[:10]
     pkg = ((getattr(job, "package", "") or "") if job else "").lower()

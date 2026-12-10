@@ -1082,3 +1082,12 @@ def test_piggy_bank_job_is_only_public_once_approved(db, monkeypatch):
     assert [b["approved"] for b in pe.candidates(db)["brackets"] if b["key"] == "6_15yr"] == [1]
     pe.add_from_job(db, done.id, [after], actor="lilly")                    # changing it un-approves it
     assert not pe.photo_is_public(db, after)
+
+
+def test_piggy_bank_city_falls_back_to_the_zip():
+    from types import SimpleNamespace as N
+    from services.project_examples import job_city
+    assert job_city(N(address="12 Oak St, Cypress, TX 77429", zip_code="77429")) == "Cypress"
+    assert job_city(N(address="3505 mirror court", zip_code="77388")) == "Spring"       # no city written: the zip's town
+    assert job_city(N(address="9 spruce drive kingwood texas 77339", zip_code="33202")) == "Kingwood"  # wrong zip field
+    assert job_city(N(address="1 Main St", zip_code="25611")) == ""                     # unknown zip: never guessed
