@@ -55,12 +55,15 @@ from services.followup_copy import Rendered, first_name, render
 # v14 (2026-12-10): Alan OK'd #12's voicemail and backup text.
 # v15 (2026-12-10): #2 asks for their email at the end of the call, the voicemail and the backup text
 #     when we have none on file ("could I get your email so we have it on file?"), Alan's words.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v15"
+# v16 (2026-12-10): #9 is "Saving You Time & Guesswork": a picture text (Alan with the stain samples),
+#     year-round, no offer, no ask. Same words as a plain text when the photo isn't on the site.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v16"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
 # #12 speaks an offer only in the call (owner 2026-12-10): no voicemail or text offer sentences.
-OFFER_CLAUSE_KEYS = ("vm_initial", "s9_sms", "s12_call")
+# #9 no longer speaks an offer (owner 2026-12-10: "Saving You Time & Guesswork", year-round).
+OFFER_CLAUSE_KEYS = ("vm_initial", "s12_call")
 
 
 @dataclass(frozen=True)
@@ -209,6 +212,16 @@ ASSETS: dict[str, dict] = {
                               "owner_picked": "Alan 2026-12-10 (pug in a fence window)",
                               "permission": "Sterling took it: confirmed by Alan 2026-12-10",
                               "needs": "live on the site once pushed"},
+    # Follow-up #9 "Saving You Time & Guesswork" (Alan 2026-12-10): Alan smiling with a fan of
+    # stain samples in front of a fence, no words on the picture, same photo for everyone.
+    # Only resized (1458x1450 PNG -> 1000x995 JPEG); nothing cropped, nothing added.
+    "stain_samples_photo": {"file": "sterling_stain_samples_2026-12-10.jpg", "for": "#9",
+                            "path": "/followups/sterling_stain_samples_2026-12-10.jpg",
+                            "version": "2026-12-10.v1", "bytes": 189_961, "format": "image/jpeg 1000x995",
+                            "sha256": "7203c2c7f7c8e55a7f99f4772dcc191742029b8edc8b25d3616b516fdcd80465",
+                            "owner_picked": "Alan 2026-12-10 (Alan with the stain samples)",
+                            "permission": "Alan's own photo: supplied by Alan 2026-12-10",
+                            "needs": "live on the site once pushed"},
     "project_photos": {"file": "Content Piggy Bank (approved before/after jobs)", "for": "#3",
                        "needs": "approved jobs with age bracket; until then #3 uses its text versions"},
 }
@@ -503,18 +516,20 @@ SLOTS: tuple[Slot, ...] = (
                      "seriously \U0001F602",
                      "Alan's photo hosted", asset="fence_inspector_photo"),
          )),
-    Slot(9, "Day 10, 10 AM", "Heads-up: the current offer", "sms", "approved", offset=10 * D, at_local=(10, 0),
-         notes="10:00 AM Houston on the 10th calendar day (Sunday: 11:00 AM). A friendly heads-up about the "
-               "offer running that day, never a pitch (Alan, 2026-12-10): no question, no ask, no mention of "
-               "their estimate, no countdown. The offer sentence comes from the approved promotion in force "
-               "on the send day (Christmas through Dec 21, New Year's Dec 22-31). No offer running = "
-               "follow-up 9 is skipped, nothing is sent. Replies go to Amy / Lilly.",
+    Slot(9, "Day 10, 10 AM", "Saving You Time & Guesswork", "mms", "approved", offset=10 * D, at_local=(10, 0),
+         notes="Owner 2026-12-10: replaces the offer heads-up. 10:00 AM Houston on the 10th calendar day "
+               "(Sunday: 11:00 AM). Goes out year-round, whatever offer is or isn't running: no offer, no "
+               "discount, no countdown, no ask to book. Value only: why phone colors look different, and the "
+               "samples come to the cleaning appointment they book (never a separate trip). Picture text "
+               "with Alan's stain-samples photo; if the photo isn't on the site, the same words go as a plain "
+               "text. Replies go to Amy / Lilly.",
          variants=(
-             Variant("offer", "sms",
-                     "Hey [first_name]! Just a little heads-up, [offer:s9_sms] Wanted to make sure you knew about it!",
-                     "An approved offer is running on the send day", uses_offer=True),
-             Variant("no_offer", "sms", "(nothing is sent)",
-                     "No offer running: follow-up 9 is skipped"),
+             Variant("samples", "mms",
+                     "Hey [first_name]! Choosing a stain color from a small phone screen can be tricky, especially since lighting and screen settings can change how colors appear. To save you some time and guesswork, we can bring complimentary wood stain samples to your fence cleaning appointment, so you can compare colors in your own backyard before making your final selection!",
+                     "Alan's stain-samples photo hosted", asset="stain_samples_photo"),
+             Variant("text_only", "sms",
+                     "Hey [first_name]! Choosing a stain color from a small phone screen can be tricky, especially since lighting and screen settings can change how colors appear. To save you some time and guesswork, we can bring complimentary wood stain samples to your fence cleaning appointment, so you can compare colors in your own backyard before making your final selection!",
+                     "Photo not on the site: the same words, no picture"),
          )),
     Slot(10, "Day 14, 10 AM", "Informational link: protect your investment", "sms", "approved",
          offset=14 * D, at_local=(10, 0),
@@ -925,7 +940,7 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
     if n == 8:
         return [variant(8, "inspector")]
     if n == 9:
-        return [variant(9, "offer" if has("s9_sms") else "no_offer")]
+        return [variant(9, "samples" if facts.assets_ready.get("stain_samples_photo") else "text_only")]
     return list(s.variants)
 
 
@@ -967,8 +982,6 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
             body = body.replace("[owner_portrait]\n\n", "").replace("[owner_portrait]", "")
         if v.key in ("personal_email", "video_email") and not facts.email_usable:
             blocked = "no usable email (no text version approved): skipped"
-        if n == 9 and v.key == "no_offer":
-            blocked = "no offer running today: skipped"
         if v.key == "text_backup" and not facts.assets_ready.get("owner_portrait"):
             send_kind = "sms"
         rendered = render(body, values, clauses, channel=send_kind)
@@ -1151,6 +1164,8 @@ def _media(asset: str) -> list[dict]:
         return [{"type": "image", "url": a.get("path", ""), "label": "Majdi Radaideh's review"}]
     if asset == "fence_inspector_photo" and a.get("path"):
         return [{"type": "image", "url": a["path"], "label": "The fence inspector"}]
+    if asset == "stain_samples_photo" and a.get("path"):
+        return [{"type": "image", "url": a["path"], "label": "Alan with the stain samples"}]
     if asset in ("process_video", "owner_video"):
         return [{"type": "video", "url": a.get("path", ""), "poster": a.get("thumbnail", ""),
                  "page": a.get("page", ""), "label": a.get("file", "")}]
@@ -1227,7 +1242,9 @@ OPEN_ITEMS: tuple[str, ...] = (
     "#8: check the inspector photo text on Alan's phone once the site is pushed",
     "#3: no approved project photos yet, so #3 uses its text versions",
     "Christmas offer (through Dec 21) and New Year's offer (Dec 22-31): owner to confirm exact terms and "
-    "approve both in the Promotion Manager; until then #9 is skipped",
+    "approve both in the Promotion Manager (#9 no longer uses them)",
+    "#9: cleaning crews carry the physical stain samples to every cleaning; check the picture text on "
+    "Alan's phone once the site is pushed",
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
     "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
     "15 min before closing if never called): reminder times to confirm",

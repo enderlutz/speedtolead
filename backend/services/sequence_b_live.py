@@ -21,6 +21,8 @@ def assets_ready(db) -> dict:
            "testimonial_graphic": bool(tg.get("review_verified") and tg.get("permission"))}
     fi = bp.ASSETS["fence_inspector_photo"]
     out["fence_inspector_photo"] = bool(fi.get("path") and fi.get("sha256") and fi.get("permission"))
+    ss = bp.ASSETS["stain_samples_photo"]
+    out["stain_samples_photo"] = bool(ss.get("path") and ss.get("sha256") and ss.get("permission"))
     try:
         from services import inventory_upgrade as iu
         out["inventory_colors"] = all(

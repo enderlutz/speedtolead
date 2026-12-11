@@ -43,8 +43,6 @@ CHRISTMAS_2026 = {
     "ends_at": _houston_midnight(2026, 12, 22),
     "clauses": {
         "vm_initial": "We also have a Christmas special going on right now, which I've included in your estimate.",
-        # #9, a friendly heads-up, never a pitch (Alan, 2026-12-10).
-        "s9_sms": "we're doing a free second coat of stain for anyone who books by Christmas.",
     },
 }
 
@@ -61,7 +59,6 @@ NEW_YEARS_2026 = {
     "ends_at": _houston_midnight(2027, 1, 1),       # through Dec 31, Houston
     "clauses": {
         "vm_initial": "We also have a New Year's special going on right now, which I've included in your estimate.",
-        "s9_sms": "we're doing a free second coat of stain for anyone who books by New Year's.",
     },
 }
 

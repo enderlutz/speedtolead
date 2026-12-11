@@ -1474,3 +1474,48 @@ def test_follow_up_3_sends_the_color_they_liked_in_their_own_area(db, monkeypatc
     out = bp.preview(3, facts, None)
     assert out[0].variant.key == "matched_any_age" and "finished in Cypress." in out[0].rendered.text
     assert "same age" not in out[0].rendered.text and out[0].rendered.text.count("Katy") == 0
+
+
+# ── #9: Saving You Time & Guesswork (Alan 2026-12-10) ───────────────────
+
+NINE_TEST = ("Hey Test! Choosing a stain color from a small phone screen can be tricky, especially since lighting "
+             "and screen settings can change how colors appear. To save you some time and guesswork, we can bring "
+             "complimentary wood stain samples to your fence cleaning appointment, so you can compare colors in "
+             "your own backyard before making your final selection!")
+
+
+def _to_nine(db, clock, monkeypatch, *, hosted: bool):
+    from services import ghl, project_examples
+    from services import sequence_b_blueprint as bp
+    monkeypatch.setattr(project_examples, "_public_base", lambda: "https://estimate.example.com")
+    monkeypatch.setitem(bp.ASSETS, "stain_samples_photo", {
+        **bp.ASSETS["stain_samples_photo"],
+        "path": "/followups/test_samples.jpg" if hosted else "", "sha256": "x" if hosted else ""})
+    texts = []
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        texts.append((message, kw.get("attachments"))) or True)
+    _seed_blueprint(db, approve=(8,))     # no promotion saved or approved: #9 needs none
+    _live(db)
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 8
+    db.commit()
+    due = _due(db, run, 8)
+    clock.now = due + timedelta(minutes=1)
+    _tick(db, run)
+    return run, texts, due
+
+
+def test_nine_sends_the_samples_photo_with_no_offer_running(db, clock, sends, monkeypatch):
+    run, texts, due = _to_nine(db, clock, monkeypatch, hosted=True)
+    assert texts == [(NINE_TEST, ["https://estimate.example.com/followups/test_samples.jpg"])]
+    from zoneinfo import ZoneInfo
+    hou = due.astimezone(ZoneInfo("America/Chicago"))
+    assert (hou.hour, hou.minute) in ((10, 0), (11, 0))                       # 10 AM, Sunday 11 AM: unchanged
+
+
+def test_nine_without_the_photo_sends_the_same_words_once(db, clock, sends, monkeypatch):
+    run, texts, _ = _to_nine(db, clock, monkeypatch, hosted=False)
+    assert texts == [(NINE_TEST, None)]
+    _tick(db, run)                                                             # a second tick sends nothing more
+    assert len(texts) == 1

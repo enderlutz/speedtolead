@@ -66,8 +66,7 @@ def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
     assert vm == ("Hey Michael, it's Amy with Sterling Fence Staining! Just wanted to see if you got a chance to "
                   "watch the quick video we sent you yesterday. Feel free to call or text us anytime. Have a great day!")
     assert backup == "Hey Michael! Did you get a chance to watch the quick video we sent you yesterday?"
-    assert text(9, f) == ["Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone "
-                          "who books by Christmas. Wanted to make sure you knew about it!"]
+    assert "second coat" not in text(9, f)[0] and "Christmas" not in text(9, f)[0]    # #9 never speaks an offer
 
 
 def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
@@ -75,7 +74,7 @@ def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
     assert "December" not in call + vm + backup and "second coat" not in call + vm + backup
     assert "timeframe" not in call + vm + backup and "further down the road" not in call + vm + backup
     p9 = bp.preview(9, facts(), None)[0]
-    assert p9.variant.key == "no_offer" and p9.blocked == "no offer running today: skipped"   # Alan 2026-12-10
+    assert not p9.blocked                                    # #9 goes out with no offer running (Alan 2026-12-10)
 
 
 # ── choosing the wording ─────────────────────────────────────────────────
@@ -377,9 +376,9 @@ def test_12_offer_is_only_a_call_talking_point():
     assert vm.rendered.text == vm0.rendered.text and bk.rendered.text == bk0.rendered.text
     for t in (vm, bk):
         assert "special" not in t.rendered.text and "second coat" not in t.rendered.text
-    assert bp.OFFER_CLAUSE_KEYS == ("vm_initial", "s9_sms", "s12_call")
+    assert bp.OFFER_CLAUSE_KEYS == ("vm_initial", "s12_call")
     # an offer missing its #12 sentence = the no-offer call, never a raw token
-    assert _s12({"clauses": {"s9_sms": "x"}})[0].variant.key == "call"
+    assert _s12({"clauses": {"vm_initial": "x"}})[0].variant.key == "call"
     assert _s12({"clauses": {"s12_call": ""}})[0].variant.key == "call"
 
 
@@ -515,7 +514,7 @@ def test_promotion_speaks_only_when_approved_and_in_dates(db):
     promotions.approve(db, row, actor="alan", owner=True)
     db.commit()
     snap = promotions.active(db, mid)
-    assert snap and snap["clauses"]["s9_sms"].endswith("books by Christmas.")
+    assert snap and snap["clauses"]["vm_initial"].startswith("We also have a Christmas special")
     # Christmas ends when New Year's takes over: Dec 21 11 PM Houston counts, Dec 22 12:30 AM doesn't
     assert promotions.active(db, ct(2026, 12, 21, 23, 0)) is not None
     assert promotions.active(db, ct(2026, 12, 22, 0, 30)) is None
@@ -566,8 +565,9 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     assert "watch the quick video" in vs["call"]["text"] and "Michael" in vs["call"]["text"]
     s9 = next(s for s in out["slots"] if s["number"] == 9)
     v9 = {v["key"]: v for v in s9["versions"]}
-    assert "books by Christmas" in v9["offer"]["text"] and v9["offer"]["offer_bits"]
-    assert "December" not in v9["no_offer"]["text"]
+    assert set(v9) == {"samples", "text_only"} and v9["samples"]["text"] == NINE      # preview = what goes out
+    assert v9["samples"]["media"][0]["url"] == "/followups/sterling_stain_samples_2026-12-10.jpg"
+    assert not v9["samples"]["offer_bits"] and s9["kind"] == "mms"
     s14 = next(s for s in out["slots"] if s["number"] == 14)
     assert [m["type"] for m in s14["versions"][0]["media"]] == ["image"] * 3
     s22 = next(s for s in out["slots"] if s["number"] == 22)
@@ -607,27 +607,52 @@ def test_9_is_10am_on_day_10_whatever_time_the_estimate_went_out():
     assert bp.slot(8).at_local is None and local(bp.due_at(8, ct(2026, 12, 7, 10, 0))) == "Sat 10:00"
 
 
-def test_9_wording_offer_and_no_offer():
+NINE = ("Hey Michael! Choosing a stain color from a small phone screen can be tricky, especially since lighting "
+        "and screen settings can change how colors appear. To save you some time and guesswork, we can bring "
+        "complimentary wood stain samples to your fence cleaning appointment, so you can compare colors in your "
+        "own backyard before making your final selection!")
+
+
+def test_9_saving_you_time_and_guesswork():
+    """Alan 2026-12-10: #9 is the stain-samples picture text, year-round, no offer."""
+    s9 = bp.slot(9)
+    assert s9.purpose == "Saving You Time & Guesswork" and s9.kind == "mms" and s9.status == "approved"
+    assert s9.offset == 10 * bp.D and s9.at_local == (10, 0)                 # Day 10, 10 AM (Sunday 11) kept
+    samples, text_only = s9.variants
+    assert samples.asset == "stain_samples_photo" and samples.channel == "mms"
+    assert text_only.channel == "sms" and not text_only.asset and text_only.body == samples.body
+    for v in s9.variants:
+        assert v.approved and not v.uses_offer and "[offer:" not in v.body
+        assert fc.render(v.body, {"first_name": "Michael"}, {}).text == NINE
+    # no offer, no ask, no urgency; plain characters only
+    low = NINE.lower()
+    for word in ("christmas", "new year", "second coat", "discount", "$", "book", "today", "?", "http", "estimate"):
+        assert word not in low, word
+    assert all(ord(c) < 128 for c in NINE)
+    # the same with any offer, no offer or an offer with no sentences
     cl = promotions.CHRISTMAS_2026["clauses"]
-    offer, no_offer = bp.slot(9).variants
-    assert fc.render(offer.body, {"first_name": "Michael"}, cl).text == (
-        "Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone who books by "
-        "Christmas. Wanted to make sure you knew about it!")
-    ny = promotions.NEW_YEARS_2026["clauses"]
-    t = fc.render(offer.body, {"first_name": "Michael"}, ny).text
-    assert t == ("Hey Michael! Just a little heads-up, we're doing a free second coat of stain for anyone who books "
-                 "by New Year's. Wanted to make sure you knew about it!")
-    # a heads-up, never a pitch: no question, no estimate, plain characters, one text
-    for body in (t, fc.render(offer.body, {"first_name": "Michael"}, cl).text):
-        assert "?" not in body and "estimate" not in body.lower() and len(body) < 160
-        assert all(ord(c) < 128 for c in body)
-    # no offer running = nothing is sent
-    p9 = bp.preview(9, bp.LeadFacts(name="Michael"), None)[0]
-    assert p9.blocked == "no offer running today: skipped"
-    assert fc.render(offer.body, {"first_name": "Michael"}, {}).blocked == "missing_offer_clause"
-    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), None)] == ["no_offer"]
-    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), {"clauses": {}})] == ["no_offer"]
-    assert [v.key for v in bp.choose(9, bp.LeadFacts(name="Michael"), {"clauses": cl})] == ["offer"]
+    ready = bp.LeadFacts(name="Michael", assets_ready={"stain_samples_photo": True})
+    for offer in (None, {"clauses": {}}, {"clauses": cl}):
+        p = bp.preview(9, ready, offer)[0]
+        assert p.variant.key == "samples" and p.send_kind == "mms" and not p.blocked and p.rendered.text == NINE
+    # photo not on the site = the same words as a plain text, never nothing
+    p = bp.preview(9, bp.LeadFacts(name="Michael"), None)[0]
+    assert p.variant.key == "text_only" and p.send_kind == "sms" and not p.blocked and p.rendered.text == NINE
+    # the preview shows the real photo
+    assert bp.example_versions(9)[0]["media"] == [{"type": "image", "url": "/followups/sterling_stain_samples_2026-12-10.jpg",
+                                                  "label": "Alan with the stain samples"}]
+
+
+def test_9_photo_file_matches_the_blueprint():
+    import hashlib, pathlib
+    a = bp.ASSETS["stain_samples_photo"]
+    f = pathlib.Path(__file__).resolve().parents[2] / "frontend" / "public" / a["path"].lstrip("/")
+    data = f.read_bytes()
+    assert len(data) == a["bytes"] and len(data) < 600_000                     # small enough for a picture text
+    assert hashlib.sha256(data).hexdigest() == a["sha256"]
+    from PIL import Image
+    with Image.open(f) as im:
+        assert im.size == (1000, 995)                                          # 1458x1450 shrunk, not cropped
 
 
 # ── #10: This Old House article (owner decision 2026-12-05) ──────────────

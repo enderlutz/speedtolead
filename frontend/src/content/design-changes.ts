@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-10", title: "Follow-up 9 (day 10): Saving You Time & Guesswork",
+    what: "The day-10 text is no longer the offer heads-up. It's a picture text with Alan holding a fan of stain samples in front of a fence: \"Choosing a stain color from a small phone screen can be tricky, especially since lighting and screen settings can change how colors appear. To save you some time and guesswork, we can bring complimentary wood stain samples to your fence cleaning appointment, so you can compare colors in your own backyard before making your final selection!\" It goes out all year, with or without an offer running: no offer, no discount, no ask to book. Same time as before (10 AM, Sunday 11 AM). If the photo isn't on the site, the same words go without it." },
   { date: "2026-12-10", title: "The behind-the-scenes video: the uniform edit",
     what: "The video on the /difference page (follow-up 6, the \"behind-the-scenes look\" text) is now V2: every crew member is in the white coveralls and respirator. Same 33 seconds, same words and music, same opening picture. The link in the text is the same; only the video it plays changed.",
     open: { label: "See it", to: "/difference" } },

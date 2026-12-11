@@ -59,11 +59,11 @@ GUIDE: dict[int, dict] = {
     8: {"what": "A fun photo text: the \"fence inspector\" dog, on day 5.",
         "how": ["Sent automatically. Same photo for everyone.",
                 "No question, no offer. Days 6 to 9 have nothing."]},
-    9: {"what": "A heads-up about the offer running that day, day 10 at 10 AM.",
-        "how": ["Sent automatically. It's a friendly heads-up, not a pitch.",
-                "The offer line is whatever offer is running that day (Christmas through Dec 21, New Year's "
-                "Dec 22 to 31).",
-                "No offer running that day: nothing is sent.",
+    9: {"what": "Saving you time and guesswork: a picture of Alan with stain samples, day 10 at 10 AM.",
+        "how": ["Sent automatically, all year, offer or no offer. Not a pitch: no ask, no discount.",
+                "We bring the samples to the cleaning appointment they book. Never a separate trip just for "
+                "samples; they pick the color at or after the cleaning, before staining.",
+                "If the photo isn't on the site, the same words go without the picture.",
                 "If they reply, Amy or Lilly answers."]},
     10: {"what": "A helpful article about protecting outdoor wood, day 14 at 10 AM.",
          "how": ["Sent automatically: a This Old House article, not our page.",
@@ -101,7 +101,6 @@ _FILL = (
     ("[video_url]", f"{bp.SITE}/difference"),
     ("[verified_article_url]", (bp.ASSETS.get("article_protect_investment") or {}).get("url", "(article link)")),
     ("[owner_portrait]", "(Alan's photo)"),
-    ("[offer:s9_sms]", "[the offer running that day]"),
 )
 
 # Which case each wording is for, in a VA's words. Empty = the only case,
@@ -128,6 +127,8 @@ _CASE = {
     (4, "text_backup"): "No email on file, or the email failed",
     (5, "testimonial"): "We have the review picture",
     (5, "review_text"): "No picture, so the review goes as text",
+    (9, "samples"): "We have the stain-samples photo",
+    (9, "text_only"): "No photo, so the same words go as text",
 }
 
 
@@ -141,8 +142,6 @@ def _fill(text: str) -> str:
 def _shown(slot, v) -> bool:
     if not v.approved or v.asset == "owner_video":
         return False                         # proposed wording, or the held video email
-    if slot.number == 9 and v.key == "no_offer":
-        return False                         # covered by the "how" lines
     if slot.number == 12 and v.uses_offer:
         return False                         # no running offer has #12 call words yet
     return True

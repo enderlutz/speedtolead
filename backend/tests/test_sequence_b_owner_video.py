@@ -80,7 +80,7 @@ def test_plain_email_is_the_default_until_everything_is_ready(monkeypatch):
 
 def test_video_email_words_and_no_email_is_skipped(monkeypatch):
     monkeypatch.setitem(bp.BY_NUMBER, 11, _approved_video())
-    t = bp.preview(11, _ready(), {"clauses": {"s9_sms": "Christmas offer"}})[0]
+    t = bp.preview(11, _ready(), {"clauses": {"vm_initial": "Christmas offer"}})[0]
     assert t.blocked == "" and t.variant.subject == "Just wanted to say thank you"
     assert t.rendered.text == ("Hey Michael,\n\nI just wanted to personally thank you for taking the time to "
                                "consider Sterling. I know your time is valuable, and I genuinely appreciate the "
