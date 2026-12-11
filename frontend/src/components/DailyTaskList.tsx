@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import ScheduleJobModal from "@/components/ScheduleJobModal";
+import CallCountsBoard from "@/components/CallCountsBoard";
+import CallbacksToday from "@/components/CallbacksToday";
 import { playSuccessSound } from "@/hooks/useNotificationSound";
 import { fireConfetti } from "@/lib/confetti";
 import {
@@ -890,22 +892,28 @@ export default function DailyTaskList({ leadId }: { leadId?: string } = {}) {
     <div className="space-y-3">
       {celebration !== null && <WinOverlay name={celebration} onClose={() => setCelebration(null)} />}
       {!leadId && (
-      <div className="flex items-center justify-between flex-wrap gap-2">
-        <p className="text-sm text-muted-foreground">
-          Work every lead until you hear a <span className="font-medium text-emerald-600">yes</span> (schedule) or a{" "}
-          <span className="font-medium text-red-500">no</span> (decline). Anything left unworked{" "}
-          {carriedCount > 0 ? (
-            <span className="font-medium text-red-600">rolls into today's queue ({carriedCount} carried over)</span>
-          ) : (
-            <span>rolls into the next day's queue</span>
-          )}{" "}
-          with a red flag.
-        </p>
-        <Button size="sm" variant="outline" onClick={load} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 mr-1 ${loading ? "animate-spin" : ""}`} /> Refresh
-        </Button>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="order-2 min-w-0 flex-1 space-y-2 sm:order-1">
+          <p className="text-sm text-muted-foreground">
+            Work every lead until you hear a <span className="font-medium text-emerald-600">yes</span> (schedule) or a{" "}
+            <span className="font-medium text-red-500">no</span> (decline). Anything left unworked{" "}
+            {carriedCount > 0 ? (
+              <span className="font-medium text-red-600">rolls into today's queue ({carriedCount} carried over)</span>
+            ) : (
+              <span>rolls into the next day's queue</span>
+            )}{" "}
+            with a red flag.
+          </p>
+          <Button size="sm" variant="outline" onClick={load} disabled={loading}>
+            <RefreshCw className={`h-3.5 w-3.5 mr-1 ${loading ? "animate-spin" : ""}`} /> Refresh
+          </Button>
+        </div>
+        {/* Calls per person, top right, the same board as On call (Alan, 2026-12-10). */}
+        <div className="order-1 sm:order-2"><CallCountsBoard /></div>
       </div>
       )}
+
+      {!leadId && <CallbacksToday />}
 
       {!leadId && <CallTally reloadKey={scoreTick} />}
 

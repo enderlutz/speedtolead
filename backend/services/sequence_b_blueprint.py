@@ -53,7 +53,9 @@ from services.followup_copy import Rendered, first_name, render
 # v13 (2026-12-10): #12 is the One-Month Anniversary Check-In: thank-you-first call with talking points,
 #     offer only as an optional call talking point, one voicemail + one text for everyone.
 # v14 (2026-12-10): Alan OK'd #12's voicemail and backup text.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v14"
+# v15 (2026-12-10): #2 asks for their email at the end of the call, the voicemail and the backup text
+#     when we have none on file ("could I get your email so we have it on file?"), Alan's words.
+BLUEPRINT_VERSION = "sterling-b-2026-12-10.v15"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -336,7 +338,9 @@ SLOTS: tuple[Slot, ...] = (
                "estimate the call window opens and the caller gets a text (whoever explained the packages, "
                "otherwise Lilly). 30 minutes in with no call, everyone who makes calls gets a text: anyone can "
                "make it. 2 hours in with no call, the backup text goes to the customer. A customer who said "
-               "not to call (at work, away, call me later) gets only the text, at the hour mark.",
+               "not to call (at work, away, call me later) gets only the text, at the hour mark. "
+               "Owner 2026-12-10: no email on file = the call, the voicemail and the backup text also ask "
+               "for their email at the end (the _email wordings); nothing said about it when we have one.",
          variants=(
              Variant("walkthrough_call", "call_script",
                      "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
@@ -362,26 +366,60 @@ SLOTS: tuple[Slot, ...] = (
                      "Hey [first_name]! Just wanted to make sure your personalized estimate came through properly. "
                      "If you have any questions about the three packages, we're happy to help!",
                      "No walkthrough: backup text"),
+             # No email on file (Alan, 2026-12-10): the same words, plus the ask for their email at the end.
+             Variant("walkthrough_call_email", "call_script",
+                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
+                     "when we went over your estimate earlier. Was there anything else I could have explained better? "
+                     "Also, could I get your email so we have it on file?",
+                     "Full walkthrough, no email on file: call"),
+             Variant("walkthrough_vm_email", "voicemail",
+                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure I covered everything for "
+                     "you earlier today. If you have any questions, I'm happy to help. Could you also send us your "
+                     "email so we have it on file? Have a great day!",
+                     "Full walkthrough, no email on file: voicemail"),
+             Variant("walkthrough_backup_email", "backup_sms",
+                     "Hey [first_name]! Just wanted to make sure we covered everything when we went over your estimate "
+                     "earlier. Was there anything we missed or anything I could clarify for you? Also, could you send "
+                     "us your email so we have it on file?",
+                     "Full walkthrough, no email on file: backup text"),
+             Variant("no_walkthrough_call_email", "call_script",
+                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure you received your "
+                     "personalized estimate and see if you had any questions about the three packages we included. "
+                     "Also, could I get your email so we have it on file?",
+                     "No walkthrough, no email on file: call"),
+             Variant("no_walkthrough_vm_email", "voicemail",
+                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure your estimate came through "
+                     "properly. If you have any questions, I'm happy to help. Could you also send us your email so we "
+                     "have it on file? Have a great day!",
+                     "No walkthrough, no email on file: voicemail"),
+             Variant("no_walkthrough_backup_email", "backup_sms",
+                     "Hey [first_name]! Just wanted to make sure your personalized estimate came through properly. "
+                     "If you have any questions about the three packages, we're happy to help! Also, could you send "
+                     "us your email so we have it on file?",
+                     "No walkthrough, no email on file: backup text"),
          )),
     Slot(3, "Day 1 +24h", "Great idea", "sms", "approved", offset=24 * H,
          notes="Owner 2026-12-10: everyone gets the picture of a finished fence plus the color samples line. "
-               "Picture from approved piggy bank jobs: same fence age first, then the customer's own area, the "
-               "town next door, the newest. 'Around the same age as yours' only when it is; 'recently' only "
-               "within 90 days. Plain color text only when the piggy bank has no approved picture at all.",
+               "Picture from approved piggy bank jobs: the color the customer said they liked first (booking "
+               "color, else the call: 'I like the darker one' -> Chocolate Chip), then same fence age, then the "
+               "customer's own area, the town next door, the newest. The words name the CUSTOMER's area, not "
+               "the job's ('just say his area'); the job's area only when we don't know theirs. The after photo "
+               "only, never the before. 'Around the same age as yours' only when it is; 'recently' only within "
+               "90 days. Plain color text only when the piggy bank has no approved picture at all.",
          variants=(
              Variant("matched_project", "mms",
                      "Hey [first_name]! I have a great idea for your fence. Here's one around the same age as yours "
                      "that we recently finished in [verified_project_city]. Hopefully it gives you some inspiration "
                      "for your backyard! And when we come out to clean, we bring our color samples so you can see "
                      "them right on your fence before you pick.",
-                     "An approved job with the same fence age (always, once the piggy bank has one)",
+                     "An approved job with the same fence age, in the color they liked when they named one",
                      asset="project_photos"),
              Variant("matched_any_age", "mms",
                      "Hey [first_name]! I have a great idea for your fence. Here's one that we recently finished in "
                      "[verified_project_city]. Hopefully it gives you some inspiration for your backyard! And when we "
                      "come out to clean, we bring our color samples so you can see them right on your fence before "
                      "you pick.",
-                     "Fence age unknown, or no approved job of that age: the closest approved job",
+                     "The color they liked but a different fence age, or age unknown: the closest approved job",
                      asset="project_photos"),
              Variant("color_education", "sms",
                      "Hey [first_name]! I have a great idea that could make choosing your fence stain a lot easier. "
@@ -815,7 +853,8 @@ class LeadFacts:
     agent: str = ""
     walkthrough: bool = False
     color_explained: str = "unknown"        # yes | no | unknown
-    project_match: Optional[dict] = None    # {"city", "recent", "same_age", "photos"} of an approved job
+    project_match: Optional[dict] = None    # {"city", "say_city", "recent", "same_age", "color", "photos"} of an approved job
+    color_liked: str = ""                   # #3: the stain color the customer said they liked (booking or call)
     email_usable: bool = True               # valid, permitted, not restricted
     email_failed: bool = False              # CONFIRMED terminal failure only
     assets_ready: dict = field(default_factory=dict)   # asset key -> bool
@@ -845,7 +884,9 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         return [variant(1, "walkthrough" if facts.walkthrough else "no_walkthrough")]
     if n == 2:
         p = "walkthrough" if facts.walkthrough else "no_walkthrough"
-        return [variant(2, f"{p}_call"), variant(2, f"{p}_vm"), variant(2, f"{p}_backup")]
+        # No email on file (Alan 2026-12-10): the same three, each asking for their email at the end.
+        e = "" if facts.email_usable else "_email"
+        return [variant(2, f"{p}_call{e}"), variant(2, f"{p}_vm{e}"), variant(2, f"{p}_backup{e}")]
     if n == 3:
         m = facts.project_match
         if m and facts.assets_ready.get("project_photos"):
@@ -906,7 +947,9 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
         return out
     for v in choose(n, facts, offer):
         values = {"first_name": facts.name, "city": facts.city, "agent": facts.agent,
-                  "verified_project_city": (facts.project_match or {}).get("city", ""),
+                  # #3 names the customer's own area (Alan 2026-12-10), the job's when we don't know theirs.
+                  "verified_project_city": ((facts.project_match or {}).get("say_city")
+                                            or (facts.project_match or {}).get("city", "")),
                   "video_url": facts.video_url, "owner_video_url": facts.owner_video_url,
                   "verified_article_url": facts.article_url,
                   "upgrade_savings": facts.upgrade_savings,

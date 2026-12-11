@@ -10,6 +10,13 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-10", title: "Legacy colors page: the title and the photos, nothing else",
+    what: "The one-package colors pages we text a customer (/colors/legacy and /colors/signature) now show the Sterling logo and phone, the title (\"Legacy colors\" or \"Signature colors\") and the photos. The lines about what the finish is, the free second coat and \"Text us the name of the one you like\" are gone. Tap a photo to see it big, same as before. The full /colors page (every color, for contractors) is unchanged.",
+    open: { label: "See it", to: "/colors/legacy" } },
+  { date: "2026-12-10", title: "Follow-up 2 asks for their email when we have none",
+    what: "On the 1-hour help call, when the customer has no email on file, the call ends with \"Also, could I get your email so we have it on file?\" The voicemail (\"Could you also send us your email so we have it on file?\") and the backup text ask the same. A customer whose email we have hears nothing about it. Nothing else in the call changed." },
+  { date: "2026-12-10", title: "Follow-up 3 shows the color they liked, finished in their area",
+    what: "The day-after \"great idea\" text now carries one picture: the finished (after) photo of a fence in the color the customer said they liked on the call or on their booking (Chocolate Chip if they liked Chocolate Chip), same fence age when the piggy bank has one. The words say it was finished in the customer's own area; only when we don't have their town or zip do they name the job's real area. No before picture any more." },
   { date: "2026-12-10", title: "Free second coat moves to New Year's on Dec 22",
     what: "From Tuesday, December 22 (Houston) the gold box on every estimate reads \"Second coat FREE until New Year's\" and \"Book by Thursday, December 31\", and the days-left pill counts down to the 31st. The colors page says \"through New Year's\". Until the 21st nothing changes. After December 31 the box goes away and the colors page just says we back-brush every board. On every proposal, sent ones too." },
   { date: "2026-12-08", title: "No more lifespans on the packages",

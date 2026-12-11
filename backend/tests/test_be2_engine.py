@@ -1079,8 +1079,8 @@ def test_piggy_bank_job_is_only_public_once_approved(db, monkeypatch):
     pe.approve(db, row.id, actor="alan")
     m = pe.match_for_age(db, "6-15 years", today=T0.date())
     assert m["city"] == "Spring" and m["recent"] is True
-    assert m["photos"] == [f"https://estimate.example.com/api/public/example-photo/{before}.jpg",
-                           f"https://estimate.example.com/api/public/example-photo/{after}.jpg"]
+    assert m["photos"] == [f"https://estimate.example.com/api/public/example-photo/{after}.jpg"]   # the after photo only
+    assert pe.after_photo_refs(db, row) == [pe.JOB_PHOTO + after]
     assert pe.photo_is_public(db, after) and not pe.photo_is_public(db, "some-other-photo")
     assert [b["approved"] for b in pe.candidates(db)["brackets"] if b["key"] == "6_15yr"] == [1]
     pe.add_from_job(db, done.id, [after], actor="lilly")                    # changing it un-approves it
@@ -1419,3 +1419,58 @@ def test_eight_is_skipped_without_the_photo(db, clock, sends, monkeypatch):
     assert texts == [] and sends == []
     ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
     assert ev and "fence_inspector_photo" in ev[-1]["reason"]
+
+
+def test_follow_up_3_sends_the_color_they_liked_in_their_own_area(db, monkeypatch):
+    """Alan 2026-12-10: the color the customer liked first (Kenneth: Chocolate
+    Chip), the words name the customer's area, and only the after photo."""
+    from database import ProjectExample
+    from services import project_examples as pe, sequence_b_blueprint as bp, sequence_b_live as live, walkthrough
+    monkeypatch.setattr(pe, "_public_base", lambda: "https://estimate.example.com")
+
+    def ex(city, age, done, color):
+        db.add(ProjectExample(id=str(uuid.uuid4()), lead_id="", city=city, fence_age=age, completed_on=done,
+                              stain_color=color, approved_for_public=True,
+                              assets_json=json.dumps([{"kind": "photo", "ref": f"https://cdn.example.com/{city}-before.jpg"},
+                                                      {"kind": "photo", "ref": f"https://cdn.example.com/{city}-after.jpg"}])))
+    ex("Spring", "Brand new (less than 6 months)", "2026-12-07", "Cedar naturaltone · Valspar · Solid")
+    ex("Houston", "1-6 years", "2026-11-17", "Chocolate Chip · Valspar · Semi-transparent")
+    ex("Katy", "6-15 years", "2026-10-30", "Chocolate Chips · Valspar · Solid")
+    db.commit()
+    today = datetime(2026, 12, 10).date()
+    # The color beats the same age; the words name the customer's area; one picture, the after one.
+    m = pe.match_for(db, "Brand new (less than 6 months)", "Spring", color="chocolate chip", today=today)
+    assert (m["city"], m["say_city"], m["same_age"], m["color"]) == ("Houston", "Spring", False, "Chocolate Chip")
+    assert m["photos"] == ["https://cdn.example.com/Houston-after.jpg"]
+    m = pe.match_for(db, "Brand new (less than 6 months)", "Cypress", color="chocolate chip", today=today)
+    assert (m["city"], m["say_city"], m["how"]) == ("Katy", "Cypress", "next door")      # Katy is next to Cypress
+    m = pe.match_for(db, "", "", color="Chocolate Chip", package="signature", today=today)  # same package first
+    assert (m["city"], m["same_age"]) == ("Houston", False)
+    m = pe.match_for(db, "6-15 years", "", color="Chocolate Chip", today=today)        # same color AND same age
+    assert (m["city"], m["say_city"], m["same_age"]) == ("Katy", "Katy", True)
+    m = pe.match_for(db, "Brand new (less than 6 months)", "Spring", color="Pecan", today=today)   # no job in that color
+    assert (m["city"], m["same_age"], m["color"]) == ("Spring", True, "")
+    assert pe.color_key("Shown in person") == "" and pe.color_key("Cedar Natural Tone") == "cedarnaturaltone"
+    assert pe.color_key("Chocolate Chips") == pe.color_key("Chocolate Chip · Valspar · Solid")
+
+    # The color they liked comes from the call; a color the rep only listed never counts.
+    lead = _lead(db, address="12 Oak St, Cypress, TX 77429",
+                 form_data=json.dumps({"fence_age": "Brand new (less than 6 months)"}))
+    _call(db, lead, T0 - timedelta(minutes=5),
+          "Do you like any of the colors there on the signature? The one on the left is the cedar natural tone and "
+          "the one on the right is the chocolate chip. Do you like the darker one or the lighter one? I like the "
+          "darker one. Okay, yeah, that'll be the chocolate chip. Let me see what color she like. Okay.")
+    assert walkthrough.color_liked(db, lead.id, T0) == "Chocolate Chip"
+    listed = _lead(db, form_data="{}")
+    _call(db, listed, T0 - timedelta(minutes=5),
+          "We have cedar natural tone, chocolate chip and pine bark. Okay, I'll think about it.")
+    assert walkthrough.color_liked(db, listed.id, T0) == ""
+    booked = _lead(db, form_data=json.dumps({"booking_draft": {"color": "Pine Bark"}}))
+    shown = _lead(db, form_data=json.dumps({"booking_draft": {"color": "Shown in person"}}))
+    assert live.booking_color(booked) == "Pine Bark" and live.booking_color(shown) == "" and live.booking_color(lead) == ""
+    facts = live.lead_facts(db, lead, anchor=T0, now=T0)
+    assert facts.color_liked == "Chocolate Chip"
+    assert (facts.project_match["city"], facts.project_match["say_city"]) == ("Katy", "Cypress")
+    out = bp.preview(3, facts, None)
+    assert out[0].variant.key == "matched_any_age" and "finished in Cypress." in out[0].rendered.text
+    assert "same age" not in out[0].rendered.text and out[0].rendered.text.count("Katy") == 0

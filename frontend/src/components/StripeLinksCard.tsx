@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Copy, Ban, Pencil, CreditCard, Zap, Eye, ExternalLink, UserPlus, CheckCircle2, Loader2, MessageSquare, Plus, ReceiptText, RefreshCw, Star, Stethoscope, Trash2, X } from "lucide-react";
-import { api, type CompanyCamPhoto, type InvoiceLine, type PayLinkEntry, type PayLinkKind, type PayLinksResponse, type PayLinkContact, type SuggestedInvoice, type StripeHealth, type StripeSettings } from "@/lib/api";
+import { api, type CompanyCamPhoto, type InvoiceLine, type PackageLine, type PayLinkEntry, type PayLinkKind, type PayLinksResponse, type PayLinkContact, type SuggestedInvoice, type StripeHealth, type StripeSettings } from "@/lib/api";
 import { cn, formatCurrency } from "@/lib/utils";
 import { InvoiceSheet } from "@/components/InvoiceSheet";
 import { dueText } from "@/lib/due";
@@ -184,7 +184,7 @@ export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: stri
         </span>
         <ReviewPicture on={askReview} />
       </label>
-      <InvoiceBuilder leadId={leadId} billTo={data?.bill_to} askReview={askReview} editing={editing} siteExtras={data?.site_extras} bookedServices={data?.booked_services} suggested={data?.suggested_invoice} startOpen={startInvoice} onStopEditing={() => setEditing(null)}
+      <InvoiceBuilder leadId={leadId} billTo={data?.bill_to} askReview={askReview} editing={editing} siteExtras={data?.site_extras} bookedServices={data?.booked_services} suggested={data?.suggested_invoice} packageLines={data?.package_lines} startOpen={startInvoice} onStopEditing={() => setEditing(null)}
         onMade={async (l) => { if (editing) { toast.success("Invoice updated. Same link, so a text already sent shows the new lines."); setEditing(null); } else await copy(l); load(); setOther(null); setComposing(l.token); }} />
       {data && data.links.length ? (
         <ul className="mt-2 space-y-1">
@@ -707,7 +707,7 @@ function BigPhotos({ list, at, thumbs, onAt, picked, onToggle, onCrop }: {
   );
 }
 
-function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = null, onStopEditing, siteExtras = [], bookedServices = [], suggested, startOpen = false }: {
+function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = null, onStopEditing, siteExtras = [], bookedServices = [], suggested, packageLines = [], startOpen = false }: {
   leadId: string; billTo?: { name: string; address: string; invoice_number: string }; onMade: (l: PayLinkEntry) => void | Promise<void>; askReview?: boolean;
   /** An unpaid invoice to load back in and change (Alan, 2026-10-15). */
   editing?: PayLinkEntry | null; onStopEditing?: () => void;
@@ -716,6 +716,8 @@ function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = nu
   bookedServices?: { name: string; qty: number; unit_price: number; description?: string }[];
   /** The lines as they should read, from what was sold, counted and paid. */
   suggested?: SuggestedInvoice;
+  /** The three packages at the sent estimate's prices, to swap one for another (Alan, 2026-12-10). */
+  packageLines?: PackageLine[];
   startOpen?: boolean;
 }) {
   const [open, setOpen] = useState(startOpen);
@@ -789,9 +791,39 @@ function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = nu
   const forget = async (name: string) => {
     try { setSaved(await api.deleteSavedLine(name)); } catch { toast.error("Couldn't remove it"); }
   };
-  // A saved chip fills the first empty line, or adds a new one.
+  // The three packages at the sent estimate's prices (Alan, 2026-12-10: "delete
+  // the item of Signature and put the item of Essential, and it should populate
+  // his price"). A row is the package line when its name says a package or
+  // "Fence Staining": a chip swaps that row to the tapped package and its price
+  // in one tap (the note and any discount stay), and typing a package's name
+  // into a line with no price, or with another package's price, fills the price.
+  const tierOf = (name: string): PackageLine["tier"] | null => {
+    const n = name.toLowerCase();
+    return (["essential", "signature", "legacy"] as const).find((t) => n.includes(t)) ?? null;
+  };
+  const packagePrice = (name: string): number | undefined => {
+    const t = tierOf(name);
+    return t ? packageLines.find((p) => p.tier === t)?.unit_price : undefined;
+  };
+  const isPackageRow = (r: Row) => tierOf(r.name) !== null || /fence staining/i.test(r.name);
+  const packageOnInvoice = packageLines.find((p) => rows.some((r) => tierOf(r.name) === p.tier))?.tier ?? null;
+  const pickPackage = (p: PackageLine) => setRows((rs) => {
+    const i = rs.findIndex(isPackageRow);
+    if (i >= 0) return rs.map((r, j) => (j === i ? { ...r, name: p.name, amount: String(p.unit_price), description: r.description.trim() ? r.description : p.description } : r));
+    const fresh = { ...blankRow(), name: p.name, description: p.description, amount: String(p.unit_price) };
+    const blank = rs.findIndex((r) => !r.name.trim() && !num(r.amount));
+    return blank >= 0 ? rs.map((r, j) => (j === blank ? fresh : r)) : [fresh, ...rs];
+  });
+  const rename = (r: Row, name: string) => {
+    const price = packagePrice(name);
+    const otherPackage = packageLines.some((p) => Math.abs(num(r.amount) - p.unit_price) < 0.005);
+    set(r.key, price !== undefined && (!num(r.amount) || otherPackage) ? { name, amount: String(price) } : { name });
+  };
+  // A saved chip fills the first empty line, or adds a new one. A saved
+  // package line gets its price from the estimate.
   const addSaved = (s: InvoiceLine) => setRows((rs) => {
-    const fresh = { ...blankRow(), name: s.name, description: s.description, amount: "" };
+    const price = packagePrice(s.name);
+    const fresh = { ...blankRow(), name: s.name, description: s.description, amount: price !== undefined ? String(price) : "" };
     const i = rs.findIndex((r) => !r.name.trim() && !num(r.amount));
     return i >= 0 ? rs.map((r, j) => (j === i ? fresh : r)) : [...rs, fresh];
   });
@@ -867,6 +899,25 @@ function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = nu
         </div>
       )}
 
+      {packageLines.length ? (
+        <div className="border-b border-border px-3 py-2">
+          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Package · prices from the estimate we sent</p>
+          <div className="flex flex-wrap gap-1.5">
+            {packageLines.map((p) => {
+              const on = packageOnInvoice === p.tier;
+              return (
+                <button key={p.tier} type="button" onClick={() => pickPackage(p)}
+                  title={on ? `${p.name} is on the invoice` : `Swap the package line to ${p.name} at ${formatCurrency(p.unit_price)}`}
+                  className={cn("inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold",
+                    on ? "border-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200" : "border-border bg-muted/50 hover:bg-muted")}>
+                  {on ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <Plus className="h-3.5 w-3.5" />}
+                  {p.tier[0].toUpperCase() + p.tier.slice(1)} <span className="tabular-nums text-muted-foreground">{formatCurrency(p.unit_price)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       <div className="flex justify-between bg-muted/60 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
         <span>Item</span><span>Qty × price = total</span>
       </div>
@@ -874,7 +925,7 @@ function InvoiceBuilder({ leadId, billTo, onMade, askReview = true, editing = nu
         {rows.map((r) => (
           <li key={r.key} className="px-3 py-2">
             <div className="grid grid-cols-[1fr_3.5rem] items-center gap-1">
-              <input value={r.name} onChange={(e) => set(r.key, { name: e.target.value })} placeholder="Item name" className={cn(field, "h-8 text-sm font-semibold")} />
+              <input value={r.name} onChange={(e) => rename(r, e.target.value)} placeholder="Item name" className={cn(field, "h-8 text-sm font-semibold")} />
               <span className="flex justify-end">
                 <button type="button" onClick={() => saveLine(r)} className="rounded-md p-1 hover:bg-muted" aria-label="Save this line for next time" title="Save this line for next time">
                   <Star className={cn("h-3.5 w-3.5", isSaved(r) ? "fill-amber-400 text-amber-500" : "text-muted-foreground")} />

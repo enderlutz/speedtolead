@@ -87,6 +87,20 @@ def test_walkthrough_branches_for_1_and_2():
         "no_walkthrough_call", "no_walkthrough_vm", "no_walkthrough_backup"]
 
 
+def test_2_asks_for_their_email_only_when_we_have_none():
+    # Alan 2026-12-10: no email on file = the call, the voicemail and the backup text
+    # end with the ask for it; a customer whose email we have hears nothing about it.
+    assert [v.key for v in bp.choose(2, facts(walkthrough=True, email_usable=False), None)] == [
+        "walkthrough_call_email", "walkthrough_vm_email", "walkthrough_backup_email"]
+    for walkthrough in (True, False):
+        asked = bp.preview(2, facts(walkthrough=walkthrough, email_usable=False), None)
+        assert [t.variant.channel for t in asked] == ["call_script", "voicemail", "backup_sms"]
+        for t in asked:
+            assert "your email so we have it on file?" in t.rendered.text and not t.blocked
+        quiet = bp.preview(2, facts(walkthrough=walkthrough, email_usable=True), None)
+        assert all("email" not in t.rendered.text and not t.blocked for t in quiet)
+
+
 def test_3_everyone_gets_the_picture_text():
     # Owner 2026-12-10: everyone gets the picture + the color samples line;
     # what the call said no longer changes it.

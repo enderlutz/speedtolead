@@ -28,11 +28,19 @@ GUIDE: dict[int, dict] = {
                 "This is help, not a close. Just make sure they got it and ask if they have questions.",
                 "No answer: leave the voicemail. Nobody called within the 2 hours: the backup text goes out "
                 "on its own.",
-                "If they told us not to call (at work, away), only the text goes."]},
-    3: {"what": "A \"great idea\" text, the next day.",
+                "If they told us not to call (at work, away), only the text goes.",
+                "No email on file: ask for it at the end of the call (\"could I get your email so we have it on "
+                "file?\"). The voicemail and the backup text ask for it too. We have their email: say nothing "
+                "about it."]},
+    3: {"what": "A \"great idea\" text with a finished fence photo, the next day.",
         "how": ["Sent automatically.",
-                "When we have a finished job photo, they get a picture of a fence like theirs plus the line "
-                "about color samples. If not, they get the plain color samples text."]},
+                "The photo is the AFTER picture of a finished fence from the approved piggy bank: the color they "
+                "said they liked first (Chocolate Chip if they said Chocolate Chip), then the same fence age, then "
+                "the newest. One picture, not the before and after.",
+                "The words say the fence was finished in the customer's own area. When we don't have their town "
+                "or zip, they say the job's real area instead. Add the zip to the lead and it names theirs.",
+                "\"Around the same age as yours\" only goes when the fence really is. No approved photo at all: "
+                "they get the plain color samples text."]},
     4: {"what": "A personal email from Alan, on day 2.",
         "how": ["Sent automatically, from Alan, with his photo.",
                 "No email on file, or the email fails: they get a short text from Alan instead.",
@@ -107,8 +115,14 @@ _CASE = {
     (2, "no_walkthrough_call"): "Nobody went over the packages with them",
     (2, "no_walkthrough_vm"): "Nobody went over the packages with them",
     (2, "no_walkthrough_backup"): "Nobody went over the packages with them",
-    (3, "matched_project"): "We have a photo of a fence like theirs",
-    (3, "matched_any_age"): "We have a photo of a recent fence",
+    (2, "walkthrough_call_email"): "We went over the packages with them on a call, and we have no email for them",
+    (2, "walkthrough_vm_email"): "We went over the packages with them on a call, and we have no email for them",
+    (2, "walkthrough_backup_email"): "We went over the packages with them on a call, and we have no email for them",
+    (2, "no_walkthrough_call_email"): "Nobody went over the packages with them, and we have no email for them",
+    (2, "no_walkthrough_vm_email"): "Nobody went over the packages with them, and we have no email for them",
+    (2, "no_walkthrough_backup_email"): "Nobody went over the packages with them, and we have no email for them",
+    (3, "matched_project"): "We have a finished fence photo, same age as theirs (their color first)",
+    (3, "matched_any_age"): "We have a finished fence photo, a different age (their color first)",
     (3, "color_education"): "We have no photo yet",
     (4, "email"): "They have an email on file",
     (4, "text_backup"): "No email on file, or the email failed",
@@ -145,17 +159,21 @@ def _media(asset: str, db) -> list[dict]:
         if db is None:
             return []
         try:
+            from database import ProjectExample
             from services import project_examples as pe
             out = []
-            for ex in pe.find_examples(db, limit=2):
-                city = ex.get("neighbourhood") or ex.get("city") or ""
-                for ref in [str((a or {}).get("ref") or "") for a in (ex.get("assets") or []) if isinstance(a, dict)
-                            and (a or {}).get("kind") == "photo"][:1]:
+            rows = (db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True))
+                    .order_by(ProjectExample.completed_on.desc()).limit(2).all())
+            for ex in rows:
+                city = pe.broad_area(ex.city or "") or pe.broad_area(ex.neighbourhood or "") or (ex.city or "")
+                color = (ex.stain_color or "").split("·")[0].strip()
+                for ref in pe.after_photo_refs(db, ex)[:1]:            # the after photo only (Alan 2026-12-10)
                     url = ref if ref.startswith("https://") else (
                         f"/api/public/example-photo/{ref[len(pe.JOB_PHOTO):]}.jpg" if ref.startswith(pe.JOB_PHOTO) else "")
                     if url:
+                        bits = [b for b in (color, city) if b]
                         out.append({"type": "image", "url": url,
-                                    "label": f"Example: a finished fence in {city}" if city else "Example: a finished fence"})
+                                    "label": "Example: a finished fence" + (f" ({', '.join(bits)})" if bits else "")})
             return out or [{"type": "missing", "label": "finished fence photo",
                             "note": "No approved job photo in the piggy bank yet, so the plain text version goes."}]
         except Exception:  # noqa: BLE001  (the guide never breaks the track)

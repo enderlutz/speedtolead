@@ -256,11 +256,24 @@ def send_link(db, link: PayLink, lead: Lead | None, message: str | None = None) 
 
 # ── After a payment ───────────────────────────────────────────────────────
 
+# How the money came, for Alan's text and the lead note: Stripe's method
+# names on a paid link, the office's words on a payment marked by hand.
+# "card" from Stripe is the customer typing their card on the pay page, so
+# never "in person" (Alan, 2026-12-10: Sylvia Arnold paid her balance on the
+# link and the text said "paid by card in person").
+STRIPE_HOW = {"card": " by card", "link": " by card", "apple_pay": " by Apple Pay", "google_pay": " by Google Pay",
+              "us_bank_account": " by bank transfer", "cashapp": " by Cash App", "amazon_pay": " through Amazon Pay",
+              "klarna": " through Klarna", "affirm": " through Affirm", "afterpay_clearpay": " through Afterpay"}
+OFFLINE_HOW = {"check": " by check", "cash": " in cash", "zelle": " by Zelle", "quickbooks": " through QuickBooks",
+               "card": " by card in person", "other": ""}
+
+
 def paid_text(name: str, kind: str, amount: float, how: str, *, left: float | None = None,
-              tip: float = 0, tip_offered: bool = False) -> str:
+              tip: float = 0, tip_offered: bool = False, stripe: bool = True) -> str:
     """Alan's text when a customer pays (2026-11-21: what they paid, what's
-    left on the balance, and whether they tipped and how much)."""
-    lines = [f"✅ Stripe: {name} paid {money(amount)}{how} ({kind})."]
+    left on the balance, and whether they tipped and how much). `stripe`
+    False = the office marked it paid by hand (check, cash, Zelle...)."""
+    lines = [f"✅ {'Stripe' if stripe else 'Marked paid'}: {name} paid {money(amount)}{how} ({kind})."]
     if left is not None:
         lines.append("Balance left: $0, paid in full." if left < 0.01 else f"Balance left: {money(left)}.")
     if tip > 0:
@@ -271,18 +284,20 @@ def paid_text(name: str, kind: str, amount: float, how: str, *, left: float | No
 
 
 def on_paid(lead_id: str, kind: str, amount: float, method: str, *, tip: float = 0,
-            left: float | None = None, tip_offered: bool = False) -> None:
+            left: float | None = None, tip_offered: bool = False, stripe: bool = True) -> None:
+    """`stripe` True = Stripe's webhook (method is Stripe's payment method
+    type); False = marked paid by hand (method is one of OFFLINE_METHODS)."""
     db = get_db()
     try:
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         tag = PAID_TAGS.get(kind)
         if tag:
             _tag(lead, tag)
-        how = {"klarna": " through Klarna", "affirm": " through Affirm", "check": " by check", "cash": " in cash",
-               "zelle": " by Zelle", "quickbooks": " through QuickBooks", "card": " by card in person"}.get(method or "", "")
-        _note(lead, f"Paid {money(amount)}{how} on Stripe ({kind}).")
+        how = (STRIPE_HOW if stripe else OFFLINE_HOW).get(method or "", "")
+        _note(lead, f"Paid {money(amount)}{how} on Stripe ({kind})." if stripe
+              else f"Paid {money(amount)}{how} ({kind}), marked by hand.")
         name = (lead.contact_name if lead else "") or "A customer"
-        alert_alan(paid_text(name, kind, amount, how, left=left, tip=tip, tip_offered=tip_offered))
+        alert_alan(paid_text(name, kind, amount, how, left=left, tip=tip, tip_offered=tip_offered, stripe=stripe))
         # Paid means no more sales call-backs: pull any 📞 reminder still
         # waiting in GHL for this lead (Alan, 2026-11-07).
         if lead is not None and kind in ("deposit", "full", "balance"):

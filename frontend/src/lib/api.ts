@@ -2924,6 +2924,10 @@ export const api = {
   onCallCallCounts: () => request<OnCallCallCounts>("/api/on-call/call-counts"),
   /** Each VA's call-backs due today (Alan, 2026-11-12). A VA gets only hers. */
   onCallVaCallbacks: () => request<{ people: VaCallbackPerson[] }>("/api/on-call/callbacks"),
+  /** Call-backs due today for the whole phone team (Hit List, Alan 2026-12-10). */
+  getCallbacksToday: () => request<{ items: CallbackToday[] }>("/api/daily-tasks/callbacks-today"),
+  callbackTodayDone: (leadId: string) =>
+    request<{ ok: boolean; done: number }>(`/api/daily-tasks/callbacks/${leadId}/done`, { method: "POST" }),
   onCallVaCallbackDone: (leadId: string) =>
     request<{ ok: boolean }>(`/api/on-call/callbacks/${leadId}/done`, { method: "POST" }),
   /** Every priced lead in a bucket (Alan, 2026-11-01). */
@@ -6521,7 +6525,11 @@ export interface PayLinksResponse {
   booked_services?: { name: string; qty: number; unit_price: number; description?: string }[];
   /** The itemized invoice filled in from what was sold, counted and paid. */
   suggested_invoice?: SuggestedInvoice;
+  /** The three packages at the latest estimate's prices, named like the
+   *  invoice's fence line, to swap one package for another (Alan, 2026-12-10). */
+  package_lines?: PackageLine[];
 }
+export interface PackageLine { tier: "essential" | "signature" | "legacy"; name: string; description: string; qty: number; unit_price: number }
 export interface SuggestedInvoice {
   items: { name: string; description: string; qty: number; unit_price: number; discount?: number; discount_label?: string }[];
   credit: number;
@@ -6929,6 +6937,10 @@ export interface VaCallback {
   when: string; why: string; overdue: boolean;
 }
 export interface VaCallbackPerson { username: string; name: string; callbacks: VaCallback[] }
+/** One call-back due today on the Hit List: a customer who asked for a call at this time (or we promised one). */
+export interface CallbackToday extends VaCallback {
+  to: string; to_name: string; source: "stella" | "va";
+}
 export interface OnCallScore { username: string; name: string; leads: number; called: number; within_5_pct: number; avg_minutes: number | null; missed: number; won: number; close_pct: number }
 
 export interface BookedMonth {

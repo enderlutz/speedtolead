@@ -841,3 +841,39 @@ def get_call_tally(date: str = "", user: dict = Depends(require_staff),
         }
     finally:
         db.close()
+
+
+# ── Call-backs today (Alan, 2026-12-10) ──────────────────────────────────
+# Only customers who asked for a call on a certain day or time (or we
+# promised one) get a call-back now; the follow-ups cover everyone else.
+# Those call-backs sit on the Hit List for the whole phone team and leave it
+# the moment the call is made. See services/callbacks_today.py.
+
+@router.get("/daily-tasks/callbacks-today")
+def callbacks_today(user: dict = Depends(require_staff)):
+    """Every call-back due by the end of today (Houston) nobody has made yet."""
+    del user
+    db = get_db()
+    try:
+        from services import callbacks_today as ct
+        return {"items": ct.due_today(db)}
+    finally:
+        db.close()
+
+
+@router.post("/daily-tasks/callbacks/{lead_id}/done")
+def callback_today_done(lead_id: str, user: dict = Depends(require_staff)):
+    """"Called" pressed on the board: takes the customer's call-back off it."""
+    from fastapi import HTTPException
+    db = get_db()
+    try:
+        from services import callbacks_today as ct
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if lead is None:
+            raise HTTPException(404, "Customer not found")
+        n = ct.mark_done(db, lead, user.get("sub") or "")
+        if not n:
+            raise HTTPException(404, "No open call-back on this customer")
+        return {"ok": True, "done": n}
+    finally:
+        db.close()

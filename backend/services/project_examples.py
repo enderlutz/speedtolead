@@ -262,10 +262,11 @@ def photo_ids(row) -> list[str]:
             if isinstance(a, dict) and a.get("kind") == "photo" and str(a.get("ref") or "").startswith(JOB_PHOTO)]
 
 
-def _photos(row) -> list[str]:
-    """Public picture addresses for an example: its own job photos through
-    /api/public/example-photo (approved examples only), or an https link
-    typed in by hand."""
+def _photo_refs(row) -> list[tuple[str, str]]:
+    """(asset ref, public picture address) for each photo of an example, in
+    order: its own job photos through /api/public/example-photo (approved
+    examples only), or an https link typed in by hand. A job photo has no
+    address in local dev (no https site), so it is left out there."""
     try:
         assets = json.loads(row.assets_json or "[]")
     except ValueError:
@@ -276,10 +277,53 @@ def _photos(row) -> list[str]:
         if not isinstance(a, dict) or a.get("kind") != "photo":
             continue
         if ref.startswith("https://"):
-            out.append(ref)
+            out.append((ref, ref))
         elif ref.startswith(JOB_PHOTO) and base:
-            out.append(f"{base}/api/public/example-photo/{ref[len(JOB_PHOTO):]}.jpg")
+            out.append((ref, f"{base}/api/public/example-photo/{ref[len(JOB_PHOTO):]}.jpg"))
     return out
+
+
+def _photos(row) -> list[str]:
+    """Public picture addresses for an example (see _photo_refs)."""
+    return [url for _, url in _photo_refs(row)]
+
+
+def after_photo_refs(db, row) -> list[str]:
+    """The refs of an example's AFTER photos only (Alan 2026-12-10: the text
+    carries the finished fence, not the before-and-after). A job photo is an
+    after photo when its section is stain_after; a hand-typed link can't be
+    told apart. When none can be told apart, the last photo (add_from_job
+    keeps the after photo last)."""
+    refs = [ref for ref, _ in _photo_refs(row)] or photo_refs_all(row)
+    if not refs:
+        return []
+    ids = [r[len(JOB_PHOTO):] for r in refs if r.startswith(JOB_PHOTO)]
+    done: set[str] = set()
+    if ids and db is not None:
+        try:
+            from database import CompanyCamPhoto
+            done = {pid for (pid,) in db.query(CompanyCamPhoto.id).filter(
+                CompanyCamPhoto.id.in_(ids), CompanyCamPhoto.section == "stain_after").all()}
+        except Exception:  # noqa: BLE001 - can't tell: fall back to the last photo
+            done = set()
+    out = [r for r in refs if r.startswith(JOB_PHOTO) and r[len(JOB_PHOTO):] in done]
+    return out or [refs[-1]]
+
+
+def photo_refs_all(row) -> list[str]:
+    """Every photo asset ref of an example, address or not."""
+    try:
+        assets = json.loads(row.assets_json or "[]")
+    except ValueError:
+        return []
+    return [str(a.get("ref") or "") for a in assets if isinstance(a, dict) and a.get("kind") == "photo"
+            and str(a.get("ref") or "")]
+
+
+def after_photos(db, row) -> list[str]:
+    """Public picture addresses of an example's after photos (after_photo_refs)."""
+    by_ref = dict(_photo_refs(row))
+    return [by_ref[r] for r in after_photo_refs(db, row) if r in by_ref]
 
 
 def photo_is_public(db, photo_id: str) -> bool:
@@ -458,14 +502,37 @@ def has_photo_examples(db) -> bool:
     return any(_photos(r) for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all())
 
 
-def match_for(db, age: str, area: str = "", *, same_age_only: bool = False, today=None) -> dict | None:
+# A stain color name as a key that survives the ways it gets written and
+# said ("Cedar Naturaltone", "cedar natural tone", "Chocolate Chips",
+# "Chocolate Chip · Valspar · Solid"): letters only, known aliases folded.
+_COLOR_ALIASES = {"chocolatechips": "chocolatechip", "cedarnaturaltonebehrcolor": "cedarnaturaltone",
+                  "redwoodnaturaltones": "redwoodnaturaltone"}
+_NOT_A_COLOR = ("", "tbd", "showninperson", "other", "unknown", "none", "na")
+
+
+def color_key(name: str) -> str:
+    """'Chocolate Chip · Valspar · Solid' -> 'chocolatechip'; "" when it is
+    not a color name ("Shown in person", "TBD", blank)."""
+    s = re.sub(r"\(.*?\)", "", str(name or "").split("·")[0]).lower()
+    k = re.sub(r"[^a-z]", "", s)
+    k = _COLOR_ALIASES.get(k, k)
+    return "" if k in _NOT_A_COLOR else k
+
+
+def match_for(db, age: str, area: str = "", *, color: str = "", package: str = "", same_age_only: bool = False,
+              today=None) -> dict | None:
     """The approved piggy bank job follow-up 3 shows (Alan, 2026-12-10).
 
-    Same fence age first; when the age is unknown or no approved job has it,
-    any age (same_age False, so the text never says "same age"). Within
+    The color the customer said they liked comes first: any approved job in
+    that color (Kenneth liked Chocolate Chip, so he gets a Chocolate Chip
+    fence). Then the same fence age; when the age is unknown or no job has
+    it, any age (same_age False, so the text never says "same age"). Within
     that: the customer's own big area, then the areas next door, then the
     newest finished. Only approved jobs with a picture and a big area to
-    name. {"id", "city", "recent", "photos", "same_age", "how"} or None."""
+    name. The words name the CUSTOMER's area when we know it ("say_city",
+    Alan 2026-12-10: "just say his area"), else the job's. The picture is
+    the after photo only. {"id", "city", "say_city", "recent", "photos",
+    "same_age", "color", "how"} or None."""
     from database import ProjectExample
     today = today or datetime.now(timezone.utc).date()
     rows = []
@@ -475,11 +542,17 @@ def match_for(db, age: str, area: str = "", *, same_age_only: bool = False, toda
         if city and photos:
             rows.append((r, city, photos))
     rows.sort(key=lambda t: t[0].completed_on or "", reverse=True)        # newest first
+    ck = color_key(color)
+    colored = [t for t in rows if ck and color_key(t[0].stain_color) == ck]
+    pkg = str(package or "").strip().lower()
+    if colored and pkg in PACKAGES:      # the same color looks different solid vs semi-transparent: same package first
+        colored.sort(key=lambda t: 0 if (t[0].package or "").lower() == pkg else 1)
+    pool_rows = colored or rows
     want = age_bracket(age)
-    same = [t for t in rows if want and age_bracket(t[0].fence_age) == want]
+    same = [t for t in pool_rows if want and age_bracket(t[0].fence_age) == want]
     if same_age_only and not same:
         return None
-    pool = same or rows
+    pool = same or pool_rows
     if not pool:
         return None
     home = broad_area(area)
@@ -502,8 +575,9 @@ def match_for(db, age: str, area: str = "", *, same_age_only: bool = False, toda
         recent = 0 <= (today - done).days <= RECENT_DAYS
     except ValueError:
         recent = False
-    return {"id": best[0].id, "city": best[1], "recent": recent, "photos": best[2][:2],
-            "same_age": bool(same), "how": how}
+    return {"id": best[0].id, "city": best[1], "say_city": home or best[1], "recent": recent,
+            "photos": after_photos(db, best[0])[:1], "same_age": bool(same),
+            "color": (best[0].stain_color or "").split("·")[0].strip() if colored else "", "how": how}
 
 
 def match_for_age(db, age: str, *, today=None) -> dict | None:

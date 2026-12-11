@@ -11,7 +11,7 @@ Rules:
                           missing -> "there" ("Hey there!")
   [city]                  the customer's own city; missing -> " in [city]"
                           is dropped, anywhere else -> blocked
-  [verified_project_city] city of the pictured job; missing -> dropped the
+  [verified_project_city] the customer's own area (the pictured job's when theirs is unknown); missing -> dropped the
                           same way
   [agent]                 the real person; missing -> blocked (never invented)
   [video_url] / [verified_article_url]

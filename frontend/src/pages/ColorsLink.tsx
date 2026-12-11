@@ -7,7 +7,6 @@
 //
 // Old-person proof (see customer-pages rules): pictures first, 17px
 // labels, nothing under 12px, 44px taps, plain words.
-import { secondCoatDeal } from "@/lib/secondCoat";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { COLOR_BOARD, type BoardColor } from "@/content/stain-colors";
@@ -17,34 +16,13 @@ const PHONE = "(346) 589-7877";
 
 // One package's colors only (Alan, 2026-11-14): /colors/legacy for a customer
 // already on the Legacy who just needs to pick a solid color (Daninu), and
-// /colors/signature for the semi-transparent line. A few plain lines on what
-// the package is, then only its colors. Still no prices.
+// /colors/signature for the semi-transparent line. Alan, 2026-12-10 (Michelle
+// Carroll's text): the title and the photos, nothing else. No lines on what
+// the finish is, no second-coat line, no "text us the one you like". No prices.
 type Line = "legacy" | "signature";
-// The free second coat runs through Christmas (Alan, 2026-11-27), New Year's
-// from Dec 22 (lib/secondCoat.ts): we usually put on one coat, so the page says
-// so plainly. After the deal ends the line just says how we stain. No "lasts X
-// years" line here.
-const _deal = secondCoatDeal();
-const SECOND_COAT = _deal
-  ? `We usually put on one coat of stain. Right now, through ${_deal.occasion}, every package gets a second coat of stain for FREE, and we back-brush every board by hand so the stain soaks in.`
-  : "We back-brush every board by hand so the stain soaks in.";
-const LINES: Record<Line, { finish: BoardColor["finish"]; title: string; what: string[] }> = {
-  legacy: {
-    finish: "solid",
-    title: "Legacy colors",
-    what: [
-      "The Legacy is our longest-lasting finish. It's a solid stain: more color and sealer in every coat, so it covers the wood evenly and hides the small marks and knots.",
-      SECOND_COAT,
-    ],
-  },
-  signature: {
-    finish: "semi-transparent",
-    title: "Signature colors",
-    what: [
-      "The Signature is our most popular finish. It's a semi-transparent stain: it adds color and protection and still lets the wood grain show through.",
-      SECOND_COAT,
-    ],
-  },
+const LINES: Record<Line, { finish: BoardColor["finish"]; title: string }> = {
+  legacy: { finish: "solid", title: "Legacy colors" },
+  signature: { finish: "semi-transparent", title: "Signature colors" },
 };
 
 export default function ColorsLink({ embedded = false, line }: { embedded?: boolean; line?: Line }) {
@@ -89,18 +67,20 @@ export default function ColorsLink({ embedded = false, line }: { embedded?: bool
         <div className="mt-4 h-px w-full bg-[#C9972F]/60" />
 
         <h1 className="mt-7 font-heading text-[40px] font-bold leading-none sm:text-[48px]">{pick ? pick.title : "Our colors"}</h1>
-        {pick ? pick.what.map((t) => <p key={t} className="mt-3 text-[17px] leading-relaxed text-[#333]">{t}</p>) : null}
-        <p className="mt-3 text-[17px] leading-relaxed text-[#333]">
-          Every color here is on a real fence we stained. Tap one to see it bigger.
-          Text us the name of the one you like.
-        </p>
-        {/* No "we'll show you samples in person" here (Alan, 2026-11-14): the
-            point of this link is to pick without a visit. */}
+        {/* A one-package page is the title and the photos, nothing else (Alan, 2026-12-10). */}
         {pick ? null : (
-          <p className="mt-2 text-[15px] leading-relaxed text-[#555]">
-            <strong className="font-semibold text-[#1a1a1a]">Semi-transparent</strong> lets the wood grain show through.{" "}
-            <strong className="font-semibold text-[#1a1a1a]">Solid</strong> is one even color that covers everything.
-          </p>
+          <>
+            <p className="mt-3 text-[17px] leading-relaxed text-[#333]">
+              Every color here is on a real fence we stained. Tap one to see it bigger.
+              Text us the name of the one you like.
+            </p>
+            {/* No "we'll show you samples in person" here (Alan, 2026-11-14): the
+                point of this link is to pick without a visit. */}
+            <p className="mt-2 text-[15px] leading-relaxed text-[#555]">
+              <strong className="font-semibold text-[#1a1a1a]">Semi-transparent</strong> lets the wood grain show through.{" "}
+              <strong className="font-semibold text-[#1a1a1a]">Solid</strong> is one even color that covers everything.
+            </p>
+          </>
         )}
 
         <ul className="mt-7 grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3">

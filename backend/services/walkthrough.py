@@ -189,3 +189,56 @@ def callers(db) -> list:
     from database import User
     return [u for u in db.query(User).filter(User.ghl_user_id != "").order_by(User.username).all()
             if not u.disabled and (u.role or "") in ("admin", "va")]
+
+
+# The color the customer said they LIKED on a real call around the estimate
+# (follow-up 3 sends a finished fence in that color, Alan 2026-12-10). A
+# liking phrase by the customer ("I like", "we want", "she'd go with")
+# followed within 160 characters by a stain color name; the last one said
+# wins (Kenneth Johnson 2026-12-10: "I like the darker one. Okay, that'll be
+# the chocolate chip"). A color only listed by the rep is never taken.
+_LIKES = re.compile(
+    r"\b(?:i|we|she|he|they|my wife|my husband)\s*(?:'d|'ll|would|will|really|probably|think i|think we|"
+    r"definitely|both)?\s*(?:like|love|want|prefer|pick|choose|go with|going with|leaning (?:to|toward|towards))\b",
+    re.I)
+_LIKE_WINDOW = 160
+
+
+def _color_patterns() -> list[tuple[str, "re.Pattern"]]:
+    from services.company_cam import STAIN_COLORS
+    out = []
+    for name in STAIN_COLORS:
+        toks: list[str] = []
+        for t in re.findall(r"[a-z]+", name.lower()):
+            toks += ["natural", "tone"] if t == "naturaltone" else [t]
+        out.append((name, re.compile(r"\b" + r"\s*".join(toks) + r"s?\b", re.I)))
+    return out
+
+
+def color_liked(db, lead_id: str, anchor: datetime, until: Optional[datetime] = None) -> str:
+    """The stain color the customer said they liked on a real call from a day
+    before the estimate up to now, as the crew's list spells it ("Chocolate
+    Chip"), or "" when no call says so."""
+    from database import CallRecording, CallTranscript
+    if not lead_id or anchor is None:
+        return ""
+    if anchor.tzinfo is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    lo, hi = anchor - BEFORE, until or datetime.now(timezone.utc)
+    calls = []
+    for created, text in (db.query(CallRecording.created_at, CallTranscript.full_text)
+                          .join(CallTranscript, CallTranscript.recording_id == CallRecording.id)
+                          .filter(CallRecording.lead_id == lead_id, CallRecording.is_voicemail.isnot(True)).all()):
+        at = _parse(created)
+        if at is None or not (lo <= at <= hi) or not (text or "").strip():
+            continue
+        calls.append((at, text))
+    pats = _color_patterns()
+    best = ""
+    for _, text in sorted(calls, key=lambda c: c[0]):           # later call wins, later words win
+        for m in _LIKES.finditer(text):
+            window = text[m.end(): m.end() + _LIKE_WINDOW]
+            hits = [(p.search(window).start(), name) for name, p in pats if p.search(window)]
+            if hits:
+                best = min(hits)[1]                             # the first color named after the liking
+    return best

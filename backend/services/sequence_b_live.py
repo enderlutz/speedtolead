@@ -45,6 +45,31 @@ def video_url(db) -> str:
     return (SystemConfig.get(db, "sequence_b_video_url", "") or "").strip()
 
 
+def _booking_draft(lead) -> dict:
+    import json
+    try:
+        raw = getattr(lead, "form_data", None)
+        fd = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+    except (ValueError, TypeError):
+        return {}
+    draft = (fd or {}).get("booking_draft") if isinstance(fd, dict) else None
+    return draft if isinstance(draft, dict) else {}
+
+
+def booking_color(lead) -> str:
+    """The stain color written on the lead's booking, when it is a real color
+    name ("Shown in person", "TBD" and blanks are not). What was written
+    down beats what a call reader heard."""
+    from services.project_examples import color_key
+    name = str(_booking_draft(lead).get("color") or "").strip()
+    return name if color_key(name) else ""
+
+
+def booking_tier(lead) -> str:
+    """The package on the lead's booking ("signature"), "" when none."""
+    return str(_booking_draft(lead).get("tier") or "").strip().lower()
+
+
 _STATE_ZIP = re.compile(r"^(tx|texas)\b", re.I)
 
 
@@ -73,14 +98,21 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
             color = walkthrough.color_explained(db, getattr(lead, "id", ""), anchor)
         except Exception:  # noqa: BLE001 - a failed lookup falls back to the safe wording
             walked, color = False, "unknown"
-    try:                               # #3: a finished fence, same age and closest area first
+    liked = ""
+    try:                               # #3: the color they liked first, then same age, then closest area
         from services import company_cam, project_examples
-        match = project_examples.match_for(db, company_cam.fence_age(db, lead), project_examples.job_city(lead))
+        liked = booking_color(lead)
+        if not liked and anchor is not None:
+            from services import walkthrough
+            liked = walkthrough.color_liked(db, getattr(lead, "id", ""), anchor)
+        match = project_examples.match_for(db, company_cam.fence_age(db, lead), project_examples.job_city(lead),
+                                           color=liked, package=booking_tier(lead))
     except Exception:  # noqa: BLE001 - no match = the plain color text
         match = None
     return bp.LeadFacts(
         walkthrough=walked,
         color_explained=color,
+        color_liked=liked,
         project_match=match,
         name=getattr(lead, "contact_name", "") or "",
         city=city_from_address(getattr(lead, "address", "") or ""),

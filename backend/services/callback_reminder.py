@@ -175,9 +175,9 @@ PROMPT = """You work for Alan, the owner of Sterling Fence Staining in Houston. 
 
 Short calls count too: a customer who says "call me back Monday" and hangs up in 40 seconds still gets the call-back on the day they named (late morning if they gave no time). A call that is only a voicemail greeting is not a conversation.
 
-Decide whether Alan owes this customer a call back. Callbacks are Alan's to close. A call back is owed when the customer has not paid and the deal is still alive: they want to think, are getting another quote, want to talk to a spouse, asked for a call on a certain day, didn't pick a day, or the call ended without the $250. NOT owed: they said a clear no, it was spam or a sales call, it was a wrong number, or they already paid / booked and paid.
+Decide whether a call back is owed (Alan, 2026-12-10). The follow-up texts, emails and calls now run on their own after every estimate (5 minutes later, an hour later, the next day, and on), so a customer who just needs time gets those, not a booked call. A call back is owed ONLY when someone on the call committed to a specific day or time: the CUSTOMER asked for a call on a certain day or time ("call me back Friday", "call me after 5", "try me Monday morning"), or OUR side promised one ("I'll call you Monday afternoon"). NOT owed: they want to think, are talking to a spouse, are getting another quote, said THEY will call us, didn't pick a day, or the call simply ended without the $250 (the follow-ups cover all of that); they said a clear no; spam, a sales call or a wrong number; already paid / booked and paid. If the customer said not to contact them AT ALL until a certain day ("don't call or text me until after the 15th"), put that day in "hold_until" so the automatic follow-ups wait too; a plain "call me Friday" does NOT hold them, the follow-ups keep going until Friday.
 
-Pick when. Work out "today", "tomorrow", "tonight", "this evening" from the TODAY line in the file and the call's date: on a Monday call, "tomorrow evening" is Tuesday 5 PM, never Monday. If a day or time was agreed on the call, use it. If ALAN names the day he will reach out ("I'll reach back out Wednesday", "I'll call you Monday afternoon"), that day is the call-back, never earlier, even if the customer said "I'll get back to you" first. Days mentioned for cleaning or staining are NOT call-back days. If a day is held for them, call before that day. If they are getting another quote, give them a day or two. Otherwise the next business day. If a time or window was named ("around five, six PM", "after work", "evenings", "in the morning"), use the START of that window (5:00 PM, 8:00 AM). Someone who works and is only free evenings is never scheduled before 5 PM. Give a time of day; it will be moved into Alan's phone hours (8-10 AM, 12-2:30 PM, 5-8 PM) for you.
+Pick when. Work out "today", "tomorrow", "tonight", "this evening" from the TODAY line in the file and the call's date: on a Monday call, "tomorrow evening" is Tuesday 5 PM, never Monday. If a day or time was agreed on the call, use it. If ALAN names the day he will reach out ("I'll reach back out Wednesday", "I'll call you Monday afternoon"), that day is the call-back, never earlier, even if the customer said "I'll get back to you" first. Days mentioned for cleaning or staining are NOT call-back days. If a day is held for them and the day they named falls after it, call before the held day. If a time or window was named ("around five, six PM", "after work", "evenings", "in the morning"), use the START of that window (5:00 PM, 8:00 AM). Someone who works and is only free evenings is never scheduled before 5 PM. Give a time of day; it will be moved into Alan's phone hours (8-10 AM, 12-2:30 PM, 5-8 PM) for you.
 
 Write the reminder text Alan will get on his phone. Plain words, short lines, no markdown, exactly these sections:
 📞 CALL NOW ❗❗❗
@@ -225,7 +225,7 @@ LEGACY (Alan, 2026-11-08): set "legacy" true when the CUSTOMER showed real inter
 and build SAY 2️⃣ around it. The reason to give: the solid goes on faster for us and lasts longer for them. Never an inventory story, never "20% off". The offer is for a VALSPAR solid only. If they want a Sherwin-Williams solid (WoodScapes, SuperDeck, a custom SW color), lead with the closest Valspar solid match instead; a Sherwin-Williams solid gets a smaller discount that Alan names, never down to the Signature price. If the customer insisted on another brand's solid or an outside color (Behr, Sherwin-Williams, "our own stain"), put that brand in "legacy_own_brand" and leave the LEGACY OFFER section out; write "⚠️ Wants <brand> solid: smaller discount only, you name it" in WHAT IT'S ABOUT instead.
 
 Reply with JSON only:
-{"owed": true|false, "why": "<one short line>", "when": "YYYY-MM-DDTHH:MM" (Houston time, or "" if not owed), "reminder": "<the text, or empty>", "review": "<the review, or empty if Alan made the call>", "legacy": true|false, "legacy_quote": "<customer's words, or empty>", "legacy_own_brand": "<brand they insisted on, or empty>", "older": true|false, "close_now": true|false, "close_now_why": "<one line, or empty>", "oil": true|false, "oil_quote": "<customer's words, or empty>", "tech_issue": true|false, "tech_issue_why": "<one line, or empty>"}"""
+{"owed": true|false, "why": "<one short line>", "when": "YYYY-MM-DDTHH:MM" (Houston time, or "" if not owed), "reminder": "<the text, or empty>", "review": "<the review, or empty if Alan made the call>", "legacy": true|false, "legacy_quote": "<customer's words, or empty>", "legacy_own_brand": "<brand they insisted on, or empty>", "older": true|false, "close_now": true|false, "close_now_why": "<one line, or empty>", "oil": true|false, "oil_quote": "<customer's words, or empty>", "tech_issue": true|false, "tech_issue_why": "<one line, or empty>", "hold_until": "YYYY-MM-DD only when the customer said not to contact them at all until then, else empty"}"""
 
 
 # ── No answer: Stella books the next try (Alan, 2026-11-08) ──────────────
@@ -240,7 +240,7 @@ VM_MIN_SECONDS = 10
 
 VM_PROMPT = """You work for Alan, the owner of Sterling Fence Staining in Houston. We just called a customer and got their VOICEMAIL. The deal is still open. You get the WHOLE file: this voicemail (what we left), earlier calls, the texts, the estimate, any held day. Read all of it.
 
-Schedule the next try. If the customer gave times that work for them, use them. If they have another quote coming, a held day, or something we promised them by a certain time, call before that. Otherwise the next business day in the morning. Never the same evening unless they said evenings. Give a time of day; it will be moved into Alan's phone hours (8-10 AM, 12-2:30 PM, 5-8 PM) for you.
+Decide whether a next try is owed (Alan, 2026-12-10). The follow-up texts, emails and calls run on their own after every estimate, so a no-answer alone books nothing. A next try is owed ONLY when the customer earlier asked for a call on a specific day or time, or our side promised one, and that time is still ahead or was just missed; then schedule it at the time they named (the START of a window: 5:00 PM, 8:00 AM), never the same evening unless they said evenings. If they said not to contact them at all until a certain day, put that day in "hold_until". Otherwise "owed" is false. Give a time of day; it will be moved into Alan's phone hours (8-10 AM, 12-2:30 PM, 5-8 PM) for you.
 
 Write the reminder Alan gets on his phone, in exactly this format (plain words, short lines, no markdown, no phone number in the body except in VOICEMAIL, no links):
 📞 CALL NOW ❗❗❗
@@ -267,8 +267,8 @@ Write the reminder Alan gets on his phone, in exactly this format (plain words, 
 Keep it under 1,000 characters. Same word rules as always: sound like Alan, never "20% off", never mention the missed call or the voicemail in SAY.
 
 Reply with JSON only:
-{"owed": true|false, "why": "<one short line>", "when": "YYYY-MM-DDTHH:MM" (Houston time, or ""), "reminder": "<the text, or empty>"}
-"owed" is false only if the file shows the deal is over (paid, said no, hired someone)."""
+{"owed": true|false, "why": "<one short line>", "when": "YYYY-MM-DDTHH:MM" (Houston time, or ""), "reminder": "<the text, or empty>", "hold_until": "YYYY-MM-DD or empty"}
+"owed" is true only when a specific day or time was asked for or promised; the deal being open is not enough, the follow-ups cover that."""
 
 
 def had_a_real_talk(db, lead_id: str, before_iso: str) -> bool:
@@ -555,6 +555,20 @@ def _run_for_recording(db, recording, transcript_text: str) -> dict:
 
     record = {"recording_id": recording.id, "at": datetime.now(timezone.utc).isoformat(),
               "owed": bool(out.get("owed")), "why": (out.get("why") or "")[:300]}
+    # "Don't contact me at all until the 15th" (Alan, 2026-12-10): the automatic
+    # follow-ups wait for that day too. A plain "call me Friday" never holds them.
+    hold = str(out.get("hold_until") or "").strip()[:10]
+    if hold:
+        try:
+            from services import followup_engine
+            until = datetime.strptime(hold, "%Y-%m-%d").replace(hour=8, tzinfo=now_ct().tzinfo)
+            if until > now_ct():
+                n_held = followup_engine.defer(db, lead, until.isoformat(),
+                                               f"customer asked for no contact until {hold} (call {recording.id[:8]})")
+                record["hold_until"] = hold
+                record["held_runs"] = n_held
+        except Exception as e:  # noqa: BLE001 - a bad date never stops the reminder
+            logger.warning("Hold-until %r failed for %s: %s", hold, lead.id, e)
     if out.get("legacy"):
         # On Alan's Legacy list until they pay (services/legacy_interest.py).
         try:

@@ -385,6 +385,28 @@ def _suggested(db, lead_id: str) -> dict:
         return {"items": [], "credit": 0, "whole_discount": None}
 
 
+def _package_lines(db, lead_id: str) -> list[dict]:
+    """The three packages at the latest estimate's prices, named like the
+    invoice's fence line, so the invoice builder can swap one package for
+    another and the price fills itself (Alan, 2026-12-10: "delete the item
+    of Signature and put the item of Essential, and it should populate his
+    price"). Empty when no estimate was made."""
+    try:
+        from api.booking import _active
+        from api.invoice_queue import TIER_NAMES, _fence_line
+        b = _active(db, lead_id)
+        color = (b.color or "") if b else ""
+        out = []
+        for tier in TIER_NAMES:
+            price = hooks.tier_price(db, lead_id, tier)
+            if price:
+                out.append({"tier": tier, **_fence_line(tier, color, float(price))})
+        return out
+    except Exception as e:  # noqa: BLE001 — the builder still works without the chips
+        logger.warning("package lines failed for %s: %s", lead_id, e)
+        return []
+
+
 @router.get("/leads/{lead_id}/pay-links")
 def list_pay_links(lead_id: str, user: dict = Depends(require_staff)):
     del user
@@ -409,6 +431,9 @@ def list_pay_links(lead_id: str, user: dict = Depends(require_staff)):
             # The itemized invoice filled in from what was sold, counted and
             # paid (Alan, 2026-10-23).
             "suggested_invoice": _suggested(db, lead_id),
+            # The three packages at the sent estimate's prices, to swap one
+            # for another on the invoice (Alan, 2026-12-10).
+            "package_lines": _package_lines(db, lead_id),
         }
     finally:
         db.close()
@@ -1452,7 +1477,7 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
             logger.info("balance-left lookup failed for %s: %s", link.token, e)
             left = None
         hooks.on_paid(link.lead_id, link.kind, amount_cents / 100, method,
-                      tip=tip_cents / 100, left=left, tip_offered=link.kind in tips.TIP_KINDS)
+                      tip=tip_cents / 100, left=left, tip_offered=link.kind in tips.TIP_KINDS, stripe=bool(sid))
     except Exception as e:  # noqa: BLE001 - the payment is booked; the hooks are extra
         logger.warning("after-payment hooks failed for %s: %s", link.token, e)
     return row

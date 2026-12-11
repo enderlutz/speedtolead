@@ -79,3 +79,24 @@ def test_the_tip_question_gets_every_after_photo_to_swipe(db, monkeypatch):
         assert sp.after_photo(bal["token"], p.rsplit("/", 1)[1].split("?")[0]).body == b"jpg"
     dep = sp.create_pay_link(lead.id, sp.CreateLinkBody(kind="deposit", tier="legacy", job_total=1750), STAFF)
     assert sp.pay_info(dep["token"], preview=1)["tip_photos"] == []
+
+
+def test_a_card_on_the_pay_link_is_never_in_person(db, monkeypatch):
+    # Alan 2026-12-10: Sylvia Arnold paid her balance on the pay link and the text
+    # said "paid by card in person". Stripe's "card" is the pay page; only a payment
+    # the office marks by hand as card is in person.
+    sent = []
+    monkeypatch.setattr(hooks, "alert_alan", sent.append)
+    monkeypatch.setattr(hooks, "_note", lambda *a, **k: None)
+    monkeypatch.setattr(hooks, "_tag", lambda *a, **k: None)
+    lead = _lead(db)
+    hooks.on_paid(lead.id, "balance", 1632.95, "card", left=0)
+    assert sent[-1].startswith("✅ Stripe: Test Customer paid $1,632.95 by card (balance).")
+    hooks.on_paid(lead.id, "balance", 1632.95, "apple_pay", left=0)
+    assert " by Apple Pay (balance)." in sent[-1]
+    hooks.on_paid(lead.id, "balance", 1632.95, "us_bank_account", left=0)
+    assert " by bank transfer (balance)." in sent[-1]
+    hooks.on_paid(lead.id, "balance", 1632.95, "card", left=0, stripe=False)
+    assert sent[-1].startswith("✅ Marked paid: Test Customer paid $1,632.95 by card in person (balance).")
+    hooks.on_paid(lead.id, "balance", 1632.95, "check", left=0, stripe=False)
+    assert sent[-1].startswith("✅ Marked paid: Test Customer paid $1,632.95 by check (balance).")
