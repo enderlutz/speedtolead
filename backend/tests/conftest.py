@@ -58,6 +58,11 @@ def _no_real_ghl(monkeypatch):
     monkeypatch.setattr(ghl, "_send_message", lambda *a, **k: True)
     monkeypatch.setattr(ghl, "add_contact_tag", lambda *a, **k: True)
     monkeypatch.setattr(ghl, "add_contact_note", lambda *a, **k: "note-stub")
+    # Follow-ups #1/#2 read the customer's GHL calls before going (are we on
+    # the phone with them?). No test reads real GHL: no calls unless a test says so.
+    import services.call_live as call_live
+
+    monkeypatch.setattr(call_live, "_messages", lambda lead: [])
     # The new-lead name check (services/name_from_email.py) calls Claude and
     # renames the GHL contact from a background thread. Intake tests must not
     # reach either; tests/test_name_from_email.py calls check_lead directly.

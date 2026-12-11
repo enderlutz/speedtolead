@@ -636,6 +636,10 @@ def _advance_run(db, run: FollowUpRun) -> None:
 # Legacy runs (family '') never reach this code.
 
 FAMILY_MISSED_AFTER = timedelta(hours=24)
+# Blueprint slot -> how long after the customer's call ends it may go
+# (services/call_live.py). #1 thank-you: 5 minutes after the call.
+# #2 help call: only once the call is over.
+CALL_HOLD_AFTER = {1: timedelta(minutes=5), 2: timedelta(0)}
 FAMILY_OPEN_STATUSES = ("active", "deferred")
 FAMILY_STOP_REASONS = ("paid", "won", "closed", "dnc", "dnd", "completed")
 # Send-level suppressions (brief v2 §9): the touch is recorded as blocked and
@@ -1133,6 +1137,17 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         if due > now:
             run.next_due_at = due.isoformat()
             return
+
+        # 0. Never while we're on the phone with them (Alan, 2026-12-10:
+        # Patrick Cullen's thank-you came due mid-call). #1 goes 5 minutes
+        # after the call ends; #2 waits until the call is over.
+        hold_slot = int((_blueprint_ref(step) or {}).get("slot") or 0)
+        if hold_slot in CALL_HOLD_AFTER:
+            from services import call_live
+            hold = call_live.hold_until(lead, now, after_call=CALL_HOLD_AFTER[hold_slot])
+            if hold is not None and hold > now:
+                run.next_due_at = hold.isoformat()
+                return
 
         pos = step.position
         kind = _step_kind(step)

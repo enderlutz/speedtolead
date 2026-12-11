@@ -796,3 +796,25 @@ def test_second_coat_deadline_and_older_wording():
     assert "Friday, December 25" in fe.current_offer(ct(2026, 12, 15, 9, 0))
     assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 22, 9, 0))
     assert fe.current_offer(ct(2027, 1, 1, 9, 0)) == ""
+
+
+def test_follow_ups_say_mr_or_mrs_and_the_last_name_when_we_know():
+    # Alan 2026-12-10: the call told us how they sound -> "Hey Mr. Cullen!";
+    # nothing on file -> the first name, as before.
+    said = text(1, facts(name="Patrick Cullen", greeting_name="Mr. Cullen"))
+    assert said[0].startswith("Hey Mr. Cullen! It was great speaking with you today.")
+    assert text(1, facts(name="Patrick Cullen"))[0].startswith("Hey Patrick! It was great")
+    vm = [t.rendered.text for t in bp.preview(2, facts(name="Sylvia Arnold", greeting_name="Mrs. Arnold"), None)]
+    assert all("Mrs. Arnold" in t and "Sylvia" not in t for t in vm)
+
+
+def test_greeting_name_comes_only_from_a_saved_label():
+    import json as _json
+    from types import SimpleNamespace
+    from services.sequence_b_live import _greeting_name
+    lead = lambda name, fd: SimpleNamespace(contact_name=name, form_data=_json.dumps(fd))  # noqa: E731
+    assert _greeting_name(lead("Patrick Cullen", {"salutation": "Mr.", "salutation_from": "call"})) == "Mr. Cullen"
+    assert _greeting_name(lead("Sylvia Landa Arnold", {"salutation": "Mrs."})) == "Mrs. Arnold"
+    assert _greeting_name(lead("Patrick Cullen", {})) == ""                       # never guessed
+    assert _greeting_name(lead("Patrick Cullen", {"salutation": "none"})) == ""   # a person said no label
+    assert _greeting_name(lead("Patrick", {"salutation": "Mr."})) == ""           # no last name

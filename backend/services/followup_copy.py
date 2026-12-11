@@ -78,13 +78,16 @@ def sms_segments(text: str) -> tuple[int, str]:
 
 
 def render(template: str, values: dict, offer_clauses: Optional[dict] = None, *, channel: str = "sms") -> Rendered:
-    """Fill a template. `values`: first_name (raw full name OK), city, agent,
+    """Fill a template. `values`: first_name (raw full name OK), greeting_name
+    ("Mr. Cullen", wins over first_name when set), city, agent,
     verified_project_city, video_url, verified_article_url."""
     offer_clauses = offer_clauses or {}
     r = Rendered()
     text = template
 
-    fn = first_name(values.get("first_name") or "")
+    # "Mr. Cullen" when the call told us how they sound (Alan, 2026-12-10),
+    # else the first name. greeting_name is already final, never re-cut.
+    fn = (values.get("greeting_name") or "").strip() or first_name(values.get("first_name") or "")
     text = text.replace("[first_name]", fn or "there")
     if not fn:
         r.dropped.append("first_name")

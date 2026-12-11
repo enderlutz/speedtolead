@@ -83,6 +83,22 @@ def city_from_address(address: str) -> str:
     return ""
 
 
+
+def _greeting_name(lead) -> str:
+    """"Mr. Cullen" when a Mr./Mrs. is on file (the call listener heard how they
+    sound, they typed it, or staff set it) and we have a last name; else "" so
+    the follow-up says the first name. Never guessed from the name (greeting.py).
+    Alan, 2026-12-10: Mr./Mrs. plus the LAST name, like the bills."""
+    from services import greeting
+    try:
+        if not greeting.label(lead):
+            return ""
+        out = greeting.who(lead)
+        return out if " " in out else ""
+    except Exception:  # noqa: BLE001 - a bad name = the first name
+        return ""
+
+
 def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: str = "",
                now=None) -> "bp.LeadFacts":
     """`anchor` = when the estimate went out. With it, the walkthrough wording
@@ -115,6 +131,7 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
         color_liked=liked,
         project_match=match,
         name=getattr(lead, "contact_name", "") or "",
+        greeting_name=_greeting_name(lead),
         city=city_from_address(getattr(lead, "address", "") or ""),
         agent=agent,                  # the caller who owns the call task, never invented
         email_usable=bool(email and "@" in email),

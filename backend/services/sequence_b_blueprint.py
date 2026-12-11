@@ -849,6 +849,9 @@ def variant(n: int, key: str) -> Variant:
 class LeadFacts:
     """What is known about one project when a touch is due."""
     name: str = ""
+    # "Mr. Cullen" / "Mrs. Arnold" when the call listener (or staff) saved how
+    # they sound; "" = no label on file, the first name is used (Alan 2026-12-10).
+    greeting_name: str = ""
     city: str = ""
     agent: str = ""
     walkthrough: bool = False
@@ -946,7 +949,8 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
                                     blocked="not approved" if s.status == "pending" else "calendar label only"))
         return out
     for v in choose(n, facts, offer):
-        values = {"first_name": facts.name, "city": facts.city, "agent": facts.agent,
+        values = {"first_name": facts.name, "greeting_name": facts.greeting_name,
+                  "city": facts.city, "agent": facts.agent,
                   # #3 names the customer's own area (Alan 2026-12-10), the job's when we don't know theirs.
                   "verified_project_city": ((facts.project_match or {}).get("say_city")
                                             or (facts.project_match or {}).get("city", "")),

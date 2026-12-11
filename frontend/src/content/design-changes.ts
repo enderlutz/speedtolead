@@ -10,6 +10,10 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-10", title: "Follow-ups say Mr. or Mrs. and the last name when we know",
+    what: "When a call told us how the customer sounds (or they or the office set it), every follow-up text, voicemail and call script uses \"Mr. Cullen\" / \"Mrs. Arnold\" instead of the first name: \"Hey Mr. Cullen! It was great speaking with you today.\" Nothing on file, or no last name: the first name, as before. Never guessed from the name. Same label the bills already use." },
+  { date: "2026-12-10", title: "The thank-you waits until the call is over",
+    what: "Follow-up 1 (the thank-you text) no longer goes out while we're still on the phone with the customer. If they were on a call when the estimate went out, it goes 5 minutes after the call ends; follow-up 2 (the help call) waits until the call is over too. No call: on time, as before." },
   { date: "2026-12-10", title: "Legacy colors page: the title and the photos, nothing else",
     what: "The one-package colors pages we text a customer (/colors/legacy and /colors/signature) now show the Sterling logo and phone, the title (\"Legacy colors\" or \"Signature colors\") and the photos. The lines about what the finish is, the free second coat and \"Text us the name of the one you like\" are gone. Tap a photo to see it big, same as before. The full /colors page (every color, for contractors) is unchanged.",
     open: { label: "See it", to: "/colors/legacy" } },
