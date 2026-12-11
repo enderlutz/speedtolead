@@ -116,9 +116,9 @@ ASSETS: dict[str, dict] = {
                             "owner_picked": "Alan 2026-12-05",
                             "review_verified": "matches his Google review, 5 stars: confirmed by Alan 2026-12-05", "permission": "OK to feature him: confirmed by Alan 2026-12-05",
                             "needs": "ready: picked, review and his OK confirmed by Alan 2026-12-05"},
-    # Sterling-VSL-V1.mp4 unchanged (checked 2026-12-05: 32.7 s, 1080x1920,
-    # 30 fps, H.264 High + AAC 48 kHz, plays before it fully downloads;
-    # narration matches the approved script word for word). Served with the
+    # Sterling-VSL-V2.mp4 unchanged (2026-12-10: the uniform edit, every crew
+    # member in white coveralls and respirator; replaces V1. Checked: 32.7 s,
+    # 1080x1920, 30 fps, H.264 + AAC 48 kHz, plays before it fully downloads). Served with the
     # page at /difference; preview image = the 16x9 thumbnail at 1200x675.
     # Follow-up #10 (owner + sales mentor, 2026-12-05): an independent article,
     # not a Sterling page. Checked 2026-12-05: public, no paywall or login,
@@ -189,11 +189,11 @@ ASSETS: dict[str, dict] = {
                               "show), Alan's OK"},
     "anniversary_graphic": {"file": "not made yet", "for": "#27 (proposed)",
                             "needs": "anniversary cake picture, Alan's OK of #27 first"},
-    "process_video": {"file": "Sterling-VSL-V1.mp4", "for": "#6",
-                      "path": "/difference/sterling-difference-v1.mp4", "page": "/difference",
-                      "version": "sterling-vsl-v1", "bytes": 22_429_815, "duration_s": 32.7,
+    "process_video": {"file": "Sterling-VSL-V2.mp4", "for": "#6",
+                      "path": "/difference/sterling-difference-v2.mp4", "page": "/difference",
+                      "version": "sterling-vsl-v2", "bytes": 22_438_567, "duration_s": 32.7,
                       "format": "video/mp4 H.264+AAC 1080x1920 30fps",
-                      "sha256": "d36e5afaad414f125e52c88e0c48d0d4fa0392233866cc1e7bbc2dd56ba0ae9f",
+                      "sha256": "a8950ad55644d9c7067e49486a64da6b96f4e7ec3d56ce5bdf6894a9e4203359",
                       "thumbnail": "/difference/preview.jpg",
                       "needs": "page built 2026-12-05; goes live when pushed and checked on an iPhone and an "
                                "Android, then sequence_b_video_url is set. Crew in the clips and the voice "

@@ -58,7 +58,7 @@ def test_open_play_and_marks_recorded_once_each():
     _, code = _link("lead-2")
     c = _client()
     for e in ("open", "open", "play", "p25", "p50", "p75", "p100", "p100"):
-        assert c.post("/api/public/video/event", json={"v": code, "e": e, "ver": "sterling-vsl-v1"}, headers=PHONE).status_code == 200
+        assert c.post("/api/public/video/event", json={"v": code, "e": e, "ver": "sterling-vsl-v2"}, headers=PHONE).status_code == 200
     assert _events(code) == sorted((e, "") for e in ("open", "play", "p25", "p50", "p75", "p100"))
     db = get_db()
     try:
@@ -144,11 +144,11 @@ def test_11_owner_message_links_kept_apart_from_6():
         db.close()
     c = _client()
     c.post("/api/public/video/event", json={"v": code, "e": "play", "ver": "sterling-owner-message-v3"}, headers=PHONE)
-    c.post("/api/public/video/event", json={"v": code6, "e": "open", "ver": "sterling-vsl-v1"}, headers=PHONE)
+    c.post("/api/public/video/event", json={"v": code6, "e": "open", "ver": "sterling-vsl-v2"}, headers=PHONE)
     db = get_db()
     try:
         s11 = vp.lead_video_summary(db, "lead-11", "sterling-owner-message-v3")
-        s6 = vp.lead_video_summary(db, "lead-11", "sterling-vsl-v1")
+        s6 = vp.lead_video_summary(db, "lead-11", "sterling-vsl-v2")
         assert set(s11) == {"play"} and set(s6) == {"open"}          # a #6 open never counts as #11
     finally:
         db.close()

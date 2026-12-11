@@ -10,6 +10,9 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-10", title: "The behind-the-scenes video: the uniform edit",
+    what: "The video on the /difference page (follow-up 6, the \"behind-the-scenes look\" text) is now V2: every crew member is in the white coveralls and respirator. Same 33 seconds, same words and music, same opening picture. The link in the text is the same; only the video it plays changed.",
+    open: { label: "See it", to: "/difference" } },
   { date: "2026-12-10", title: "Follow-ups say Mr. or Mrs. and the last name when we know",
     what: "When a call told us how the customer sounds (or they or the office set it), every follow-up text, voicemail and call script uses \"Mr. Cullen\" / \"Mrs. Arnold\" instead of the first name: \"Hey Mr. Cullen! It was great speaking with you today.\" Nothing on file, or no last name: the first name, as before. Never guessed from the name. Same label the bills already use." },
   { date: "2026-12-10", title: "The thank-you waits until the call is over",

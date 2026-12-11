@@ -24,7 +24,7 @@ from database import VideoEvent, VideoLink, get_db
 router = APIRouter()
 
 PAGE_PATH = "/difference"
-ASSET_VERSION = "sterling-vsl-v1"
+ASSET_VERSION = "sterling-vsl-v2"
 # Follow-up #11 (Day 21): Alan's owner message, its own page and asset. The
 # Day 3 video above is unchanged; both share the same event recording.
 OWNER_PAGE_PATH = "/owner-message"

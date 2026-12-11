@@ -43,8 +43,8 @@ def test_v3_file_is_the_uploaded_original_unchanged():
 
 def test_day3_video_untouched_and_separate():
     d = bp.ASSETS["process_video"]
-    assert d["version"] == "sterling-vsl-v1" and d["page"] == "/difference"
-    f = ROOT / "frontend" / "public" / "difference" / "sterling-difference-v1.mp4"
+    assert d["version"] == "sterling-vsl-v2" and d["page"] == "/difference"
+    f = ROOT / "frontend" / "public" / "difference" / "sterling-difference-v2.mp4"
     assert hashlib.sha256(f.read_bytes()).hexdigest() == d["sha256"]
     assert bp.ASSETS["owner_video"]["page"] != d["page"]
 
