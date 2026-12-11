@@ -23,7 +23,10 @@ const KINDS: { kind: PayLinkKind; label: string; hint: string; needsAmount: bool
 /** `startInvoice`: open straight on the itemized invoice, filled in (the
  *  Invoice Queue's Make the bill). A balance always goes as an itemized
  *  invoice (Alan, 2026-10-23). */
-export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: string; startInvoice?: boolean }) {
+/** `onChanged`: tell the page around it (the Invoice Queue) the moment a link
+ *  is texted, paid or voided, so the row moves stage right away instead of
+ *  on the next minute's refresh (Alan, 2026-12-10). */
+export function StripeLinksCard({ leadId, startInvoice = false, onChanged }: { leadId: string; startInvoice?: boolean; onChanged?: () => void }) {
   const [data, setData] = useState<PayLinksResponse | null>(null);
   const [amount, setAmount] = useState("");
   // The deposit books the sale (Alan, 2026-10-11): which package, and the
@@ -46,7 +49,7 @@ export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: stri
   const [marking, setMarking] = useState<string | null>(null);
   const [reminding, setReminding] = useState<string | null>(null);
   const markPaid = async (link: PayLinkEntry, how: string) => {
-    try { await api.markPayLinkPaid(link.token, how); toast.success("Marked paid. The receipt is ready to text."); setMarking(null); load(); }
+    try { await api.markPayLinkPaid(link.token, how); toast.success("Marked paid. The receipt is ready to text."); setMarking(null); load(); onChanged?.(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't mark it paid"); }
   };
 
@@ -127,7 +130,7 @@ export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: stri
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't change that"); }
   };
   const voidLink = async (link: PayLinkEntry) => {
-    try { await api.voidPayLink(link.token); toast.success("Link voided"); load(); }
+    try { await api.voidPayLink(link.token); toast.success("Link voided"); load(); onChanged?.(); }
     catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't void it"); }
   };
 
@@ -258,7 +261,7 @@ export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: stri
               {composing === l.token ? (
                 <div className="mt-1 basis-full rounded-md bg-background p-2">
                   <Compose token={l.token} who="the customer" onCancel={() => setComposing(null)}
-                    onSend={async (message) => { await api.sendPayLink(l.token, message); toast.success("Texted to the customer"); setComposing(null); load(); }} />
+                    onSend={async (message) => { await api.sendPayLink(l.token, message); toast.success("Texted to the customer"); setComposing(null); load(); onChanged?.(); }} />
                 </div>
               ) : null}
               {reminding === l.token ? (
@@ -267,7 +270,7 @@ export function StripeLinksCard({ leadId, startInvoice = false }: { leadId: stri
                     onSend={async (message) => { await api.sendPayReminder(l.token, message); toast.success("Friendly reminder sent"); setReminding(null); load(); }} />
                 </div>
               ) : null}
-              {other === l.token ? <SendToOther token={l.token} onSent={() => { setOther(null); load(); }} onClose={() => setOther(null)} /> : null}
+              {other === l.token ? <SendToOther token={l.token} onSent={() => { setOther(null); load(); onChanged?.(); }} onClose={() => setOther(null)} /> : null}
               {marking === l.token ? (
                 <div className="mt-1 flex basis-full flex-wrap items-center gap-1.5 rounded-md bg-background p-2">
                   <span className="mr-1 text-[11px] font-semibold text-muted-foreground">They paid {formatCurrency(l.amount)} by</span>

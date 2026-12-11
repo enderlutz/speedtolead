@@ -238,7 +238,7 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
       ) : null}
       {open ? (
         <div className="border-t border-[#E4DCCB] p-3">
-          <StripeLinksCard leadId={r.lead_id} startInvoice />
+          <StripeLinksCard leadId={r.lead_id} startInvoice onChanged={onChanged} />
         </div>
       ) : null}
     </div>
