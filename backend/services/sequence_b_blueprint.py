@@ -57,7 +57,9 @@ from services.followup_copy import Rendered, first_name, render
 #     when we have none on file ("could I get your email so we have it on file?"), Alan's words.
 # v16 (2026-12-10): #9 is "Saving You Time & Guesswork": a picture text (Alan with the stain samples),
 #     year-round, no offer, no ask. Same words as a plain text when the photo isn't on the site.
-BLUEPRINT_VERSION = "sterling-b-2026-12-10.v16"
+# v17 (2026-12-11): #1's no-walkthrough thank-you is Alan's new wording ("for taking the time to reach
+#     out to us and for considering Sterling..."). The walkthrough version is unchanged.
+BLUEPRINT_VERSION = "sterling-b-2026-12-11.v17"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -341,8 +343,8 @@ SLOTS: tuple[Slot, ...] = (
                      "and for considering Sterling for your fence staining project!",
                      "Full walkthrough"),
              Variant("no_walkthrough", "sms",
-                     "Hey [first_name]! Just wanted to thank you for reaching out and considering Sterling for your "
-                     "fence staining project. We really appreciate it!",
+                     "Hey [first_name]! Just wanted to thank you for taking the time to reach out to us and for "
+                     "considering Sterling for your fence staining project. We really appreciate it!",
                      "Missed, voicemail or busy (no walkthrough)"),
          )),
     Slot(2, "Day 0 +60 min", "Customer assistance", "call_task", "approved", offset=60 * M, from_walkthrough=True,

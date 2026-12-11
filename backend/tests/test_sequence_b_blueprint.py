@@ -86,6 +86,15 @@ def test_walkthrough_branches_for_1_and_2():
         "no_walkthrough_call", "no_walkthrough_vm", "no_walkthrough_backup"]
 
 
+
+def test_1_no_walkthrough_thank_you_is_alans_wording():
+    # Alan 2026-12-11: the thank-you when we didn't get to talk.
+    v = bp.choose(1, facts(walkthrough=False), None)[0]
+    assert v.body == ("Hey [first_name]! Just wanted to thank you for taking the time to reach out to us and for "
+                      "considering Sterling for your fence staining project. We really appreciate it!")
+    assert bp.choose(1, facts(walkthrough=True), None)[0].body.startswith(
+        "Hey [first_name]! It was great speaking with you today.")
+
 def test_2_asks_for_their_email_only_when_we_have_none():
     # Alan 2026-12-10: no email on file = the call, the voicemail and the backup text
     # end with the ask for it; a customer whose email we have hears nothing about it.
