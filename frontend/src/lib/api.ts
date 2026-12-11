@@ -7280,7 +7280,11 @@ export interface FollowupTrackColumn {
 }
 export interface FollowupGuide {
   what: string; when: string; how: string[];
-  messages: { label: string; kind: string; text: string }[];
+  /** `case` = which customer this wording is for ("" when it is the only
+   *  one); `channel` = sms | mms | email | call_script | voicemail | backup_sms. */
+  messages: { case: string; channel: string; kind: string; subject: string; text: string;
+    /** The real picture, video or link that goes with the words. */
+    media: BlueprintMedia[] }[];
 }
 export interface FollowupTrack {
   columns: FollowupTrackColumn[]; total: number; calls_today: { lilly: number; alan: number };

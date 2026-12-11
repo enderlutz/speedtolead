@@ -74,41 +74,46 @@ GUIDE: dict[int, dict] = {
                  "Write down what they said. If they ask us to stop, stop."]},
 }
 
+# When each one happens, in plain words (the blueprint's "Day 3 +72h" is
+# written for the owner's screen).
+WHEN = {1: "5 minutes after the estimate goes out", 2: "1 hour after the estimate",
+        3: "Day 1: the day after the estimate", 4: "Day 2 after the estimate",
+        5: "Day 2, 3 hours after Alan's email", 6: "Day 3 after the estimate",
+        7: "Day 4, any time that day", 8: "Day 5 after the estimate",
+        9: "Day 10 at 10 AM", 10: "Day 14 at 10 AM", 11: "Day 21 at 10 AM",
+        12: "Day 30, any time that day"}
+
 CHANNEL = {"sms": "Text", "mms": "Picture text", "email": "Email", "call_script": "What to say on the call",
            "voicemail": "Voicemail", "backup_sms": "Backup text"}
 
 # Placeholders shown the way a VA reads them.
 _FILL = (
     ("[first_name]", "[their name]"), ("[agent]", "[your name]"),
-    ("[verified_project_city]", "[town]"), ("[video_url]", "(video link)"),
-    ("[verified_article_url]", "(article link)"), ("[owner_portrait]", "(Alan's photo)"),
+    ("[verified_project_city]", "[town]"),
+    ("[video_url]", f"{bp.SITE}/difference"),
+    ("[verified_article_url]", (bp.ASSETS.get("article_protect_investment") or {}).get("url", "(article link)")),
+    ("[owner_portrait]", "(Alan's photo)"),
     ("[offer:s9_sms]", "[the offer running that day]"),
 )
 
-# Short labels where the blueprint's own note is written for Alan.
-_LABEL = {
-    (1, "walkthrough"): "We went over the packages with them",
+# Which case each wording is for, in a VA's words. Empty = the only case,
+# so the screen shows just the channel. Grouped by case on the screen.
+_CASE = {
+    (1, "walkthrough"): "We went over the packages with them on a call",
     (1, "no_walkthrough"): "Nobody went over the packages with them",
-    (2, "walkthrough_call"): "We went over the packages: call",
-    (2, "walkthrough_vm"): "We went over the packages: voicemail",
-    (2, "walkthrough_backup"): "We went over the packages: backup text",
-    (2, "no_walkthrough_call"): "Nobody went over the packages: call",
-    (2, "no_walkthrough_vm"): "Nobody went over the packages: voicemail",
-    (2, "no_walkthrough_backup"): "Nobody went over the packages: backup text",
-    (3, "matched_project"): "With a photo of a fence like theirs",
-    (3, "matched_any_age"): "With a photo of a recent fence",
-    (3, "color_education"): "No photo yet",
-    (4, "email"): "Email",
-    (4, "text_backup"): "No email: text instead",
-    (5, "testimonial"): "With the review picture",
-    (5, "review_text"): "No picture: the review as text",
-    (6, "video_link"): "Text",
-    (7, "call"): "Call", (7, "voicemail"): "Voicemail", (7, "backup"): "Backup text",
-    (8, "inspector"): "Picture text",
-    (9, "offer"): "Text",
-    (10, "article"): "Text",
-    (11, "personal_email"): "Email (subject: Just wanted to say thank you)",
-    (12, "call"): "Call", (12, "voicemail"): "Voicemail", (12, "backup"): "Backup text",
+    (2, "walkthrough_call"): "We went over the packages with them on a call",
+    (2, "walkthrough_vm"): "We went over the packages with them on a call",
+    (2, "walkthrough_backup"): "We went over the packages with them on a call",
+    (2, "no_walkthrough_call"): "Nobody went over the packages with them",
+    (2, "no_walkthrough_vm"): "Nobody went over the packages with them",
+    (2, "no_walkthrough_backup"): "Nobody went over the packages with them",
+    (3, "matched_project"): "We have a photo of a fence like theirs",
+    (3, "matched_any_age"): "We have a photo of a recent fence",
+    (3, "color_education"): "We have no photo yet",
+    (4, "email"): "They have an email on file",
+    (4, "text_backup"): "No email on file, or the email failed",
+    (5, "testimonial"): "We have the review picture",
+    (5, "review_text"): "No picture, so the review goes as text",
 }
 
 
@@ -129,13 +134,45 @@ def _shown(slot, v) -> bool:
     return True
 
 
-def guide(number: int) -> dict | None:
-    """{what, how, messages: [{label, kind, text}]} for follow-ups 1-12, else None."""
+def _media(asset: str, db) -> list[dict]:
+    """The real picture, video or link that goes with the words (Alan
+    2026-12-10: "make sure the video and the picture actually shows, so the
+    VA can see what goes out"). #3's picture is picked per customer from the
+    approved piggy bank, so the guide shows up to two approved examples."""
+    if not asset:
+        return []
+    if asset == "project_photos":
+        if db is None:
+            return []
+        try:
+            from services import project_examples as pe
+            out = []
+            for ex in pe.find_examples(db, limit=2):
+                city = ex.get("neighbourhood") or ex.get("city") or ""
+                for ref in [str((a or {}).get("ref") or "") for a in (ex.get("assets") or []) if isinstance(a, dict)
+                            and (a or {}).get("kind") == "photo"][:1]:
+                    url = ref if ref.startswith("https://") else (
+                        f"/api/public/example-photo/{ref[len(pe.JOB_PHOTO):]}.jpg" if ref.startswith(pe.JOB_PHOTO) else "")
+                    if url:
+                        out.append({"type": "image", "url": url,
+                                    "label": f"Example: a finished fence in {city}" if city else "Example: a finished fence"})
+            return out or [{"type": "missing", "label": "finished fence photo",
+                            "note": "No approved job photo in the piggy bank yet, so the plain text version goes."}]
+        except Exception:  # noqa: BLE001  (the guide never breaks the track)
+            return []
+    return bp._media(asset)
+
+
+def guide(number: int, db=None) -> dict | None:
+    """{what, how, when, messages: [{case, channel, kind, subject, text, media}]}
+    for 1-12, else None. `media` = [{type: image|video|link|missing, url, poster,
+    page, label, source, note}], the real thing the customer gets."""
     if number > GUIDE_UP_TO or number not in GUIDE:
         return None
     slot = next((s for s in bp.SLOTS if s.number == number), None)
     if slot is None:
         return None
-    msgs = [{"label": _LABEL.get((number, v.key), v.when), "kind": CHANNEL.get(v.channel, v.channel),
-             "text": _fill(v.body)} for v in slot.variants if _shown(slot, v)]
-    return {**GUIDE[number], "when": slot.day, "messages": msgs}
+    msgs = [{"case": _CASE.get((number, v.key), ""), "channel": v.channel,
+             "kind": CHANNEL.get(v.channel, v.channel), "subject": _fill(v.subject or ""),
+             "text": _fill(v.body), "media": _media(v.asset, db)} for v in slot.variants if _shown(slot, v)]
+    return {**GUIDE[number], "when": WHEN.get(number, slot.day), "messages": msgs}

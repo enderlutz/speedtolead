@@ -341,7 +341,7 @@ def followup_track(user: dict = Depends(require_staff)):
                 "calls_today": sum(1 for c in rows if c["call_today"] and not c["called"]),
                 "cards": rows[:TRACK_CARD_LIMIT],
                 # What happens on this follow-up, for the VAs (1-12 for now).
-                "guide": followup_guide.guide(n),
+                "guide": followup_guide.guide(n, db),
             })
         return {
             "columns": columns,

@@ -6,9 +6,9 @@
 // GET /api/sales-board/followup-track; nothing here sends or changes anything.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Hourglass, Image as ImageIcon, Loader2, Mail, MapPin, MessageSquare, Phone, RefreshCw } from "lucide-react";
+import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Clock, ExternalLink, Hourglass, Image as ImageIcon, ImageOff, ListChecks, Loader2, Mail, MapPin, MessageSquare, Phone, PlayCircle, Quote, RefreshCw, UserRound, Users, Voicemail, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getCurrentUser, salesApi, type FollowupGuide, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
+import { getCurrentUser, salesApi, type BlueprintMedia, type FollowupGuide, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
 type Pick = number | "calls";
@@ -75,14 +75,14 @@ export default function FollowUpTrack() {
   return (
     <div className="space-y-4">
       {data.note ? (
-        <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-[14px] text-amber-950">
+        <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-[14px] text-amber-950 dark:bg-amber-950/40 dark:text-amber-100">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /><span>{data.note}</span>
         </p>
       ) : null}
 
       {/* The list a VA works from. */}
       <button type="button" onClick={() => setPick("calls")}
-        className={cn("flex min-h-16 w-full items-center gap-3 rounded-2xl border-2 bg-emerald-50 p-3 text-left text-emerald-950", current === "calls" ? "border-emerald-600" : "border-transparent")}>
+        className={cn("flex min-h-16 w-full items-center gap-3 rounded-2xl border-2 bg-emerald-50 p-3 text-left text-emerald-950 dark:bg-emerald-950/40 dark:text-emerald-50", current === "calls" ? "border-emerald-600 dark:border-emerald-500" : "border-transparent")}>
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Phone className="h-6 w-6" /></span>
         <span className="min-w-0">
           <span className="block text-[18px] font-extrabold leading-tight">{callsToday} {callsToday === 1 ? "call" : "calls"} to make today</span>
@@ -102,7 +102,7 @@ export default function FollowUpTrack() {
                 title={`${c.day} · ${c.purpose}`}
                 className={cn("relative flex min-h-[100px] w-[62px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-1 leading-tight",
                   on ? "border-ink bg-ink text-white dark:border-gold dark:bg-gold dark:text-ink"
-                    : c.hot ? "border-amber-400 bg-amber-50 text-amber-950" : "border-transparent bg-muted/60")}>
+                    : c.hot ? "border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-500/70 dark:bg-amber-950/40 dark:text-amber-100" : "border-transparent bg-muted/60")}>
                 <span className={cn("whitespace-nowrap text-[12px] font-semibold", !on && "text-muted-foreground")}>{dayOf(c.day)}</span>
                 <span className="text-[18px] font-extrabold tabular-nums">{c.number}</span>
                 <Icon className={cn("h-4 w-4", c.kind === "call_task" && !on && "text-emerald-600")} />
@@ -117,21 +117,27 @@ export default function FollowUpTrack() {
         <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-2 text-[13px] text-muted-foreground">
           <span>Day = days after the estimate</span><span>Big number = the follow-up</span><span>Bottom number = customers on it</span>
           <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5 text-emerald-600" />a call step</span>
-          <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded border-2 border-amber-400 bg-amber-50" />{data.hot.from} to {data.hot.to}, where people close</span>
+          <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded border-2 border-amber-400 bg-amber-50 dark:border-amber-500/70 dark:bg-amber-950/40" />{data.hot.from} to {data.hot.to}, where people close</span>
         </p>
       </div>
 
-      {/* Who is on the picked one. */}
+      {/* The picked one: its guide, then who is on it. */}
       <div>
-        <p className="text-[17px] font-extrabold leading-snug">{title}</p>
-        {col ? (
+        <p className="text-[20px] font-extrabold leading-snug">{title}</p>
+        {col && !col.guide ? (
           <p className="text-[14px] text-muted-foreground">
-            {col.day} · {(KIND[col.kind] || KIND.sms).label}{col.who ? ` by ${col.who}` : ""} · {col.count} {col.count === 1 ? "customer" : "customers"}
+            {col.day} · {(KIND[col.kind] || KIND.sms).label}{col.who ? ` by ${col.who}` : ""}
           </p>
         ) : null}
-        {col?.guide ? <GuidePanel key={col.number} guide={col.guide} /> : null}
+        {col?.guide ? <GuidePanel key={col.number} col={col} guide={col.guide} /> : null}
         {current === "calls" ? (
           <p className="mt-1 text-[14px] text-muted-foreground">Tap a follow-up number above to see exactly what happens on it (1 to 12).</p>
+        ) : null}
+        {col ? (
+          <p className="mt-5 flex items-center gap-2 text-[16px] font-bold">
+            <Users className="h-5 w-5 text-muted-foreground" />
+            {col.count} {col.count === 1 ? "customer" : "customers"} on follow-up {col.number} right now
+          </p>
         ) : null}
         {!shown.length ? (
           <p className="mt-2 rounded-xl border border-dashed p-6 text-center text-[15px] text-muted-foreground">
@@ -150,33 +156,183 @@ export default function FollowUpTrack() {
 
 // What happens on the picked follow-up, for the VAs (Alan 2026-12-10): the
 // plain steps and the exact words, straight from Sequence B. Open when a
-// number is picked; one tap folds it away to see the customers.
-function GuidePanel({ guide }: { guide: FollowupGuide }) {
+// number is picked; one tap folds it away to see the customers. Alan, same
+// day: "visually easy and understandable, pretty on light and dark mode",
+// so it reads as a card: when / how / who tiles, numbered steps, then one
+// coloured card per wording, grouped by which customer it is for.
+const WORDS: Record<string, { title: string; tag: string; icon: typeof Phone; chip: string; edge: string; tint: string }> = {
+  call_script: { title: "Say this on the call", tag: "You say it. Read it like you would talk.", icon: Phone,
+    chip: "bg-emerald-600", edge: "border-l-emerald-600", tint: "text-emerald-800 dark:text-emerald-300" },
+  voicemail: { title: "Voicemail", tag: "No answer? Leave this.", icon: Voicemail,
+    chip: "bg-violet-600", edge: "border-l-violet-600", tint: "text-violet-800 dark:text-violet-300" },
+  backup_sms: { title: "Backup text", tag: "Sends by itself when nobody called in time.", icon: MessageSquare,
+    chip: "bg-sky-600", edge: "border-l-sky-600", tint: "text-sky-800 dark:text-sky-300" },
+  sms: { title: "Text", tag: "Sent automatically. Nothing to do.", icon: MessageSquare,
+    chip: "bg-sky-600", edge: "border-l-sky-600", tint: "text-sky-800 dark:text-sky-300" },
+  mms: { title: "Picture text", tag: "Sent automatically, with the picture.", icon: ImageIcon,
+    chip: "bg-amber-600", edge: "border-l-amber-600", tint: "text-amber-800 dark:text-amber-300" },
+  email: { title: "Email", tag: "Sent automatically, from Alan.", icon: Mail,
+    chip: "bg-bronze", edge: "border-l-bronze", tint: "text-bronze dark:text-gold" },
+};
+const WORDS_DEFAULT = WORDS.sms;
+
+function GuidePanel({ col, guide }: { col: FollowupTrackColumn; guide: FollowupGuide }) {
   const [open, setOpen] = useState(true);
+  const kind = KIND[col.kind] || KIND.sms;
+  const KindIcon = kind.icon;
+  // Group the wordings by the case they are for, in the order they came.
+  const groups = useMemo(() => {
+    const out: { case: string; msgs: FollowupGuide["messages"] }[] = [];
+    for (const m of guide.messages) {
+      const g = out.find((x) => x.case === m.case);
+      if (g) g.msgs.push(m); else out.push({ case: m.case, msgs: [m] });
+    }
+    return out;
+  }, [guide]);
+  const tile = "flex min-w-0 items-center gap-2.5 rounded-xl bg-muted/70 px-3 py-2.5 dark:bg-white/5";
+  const tileIcon = "flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-card text-bronze shadow-sm dark:bg-white/10 dark:text-gold";
+  const label = "block text-[12px] font-bold uppercase tracking-wide text-muted-foreground";
+  const h4 = "mb-2 flex items-center gap-2 text-[13px] font-bold uppercase tracking-wide text-muted-foreground";
+
   return (
-    <div className="mt-2 rounded-xl border border-border bg-muted/30">
+    <div className="mt-3 overflow-hidden rounded-2xl border border-gold/50 bg-card shadow-sm dark:border-gold/30">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)}
-        className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left">
-        <span className="flex min-w-0 items-center gap-2 text-[15px] font-semibold">
-          <BookOpen className="h-4 w-4 shrink-0" />What happens on this follow-up
+        className="flex min-h-14 w-full items-center gap-3 bg-gradient-to-r from-gold/25 to-bronze/5 px-4 py-3 text-left dark:from-gold/20 dark:to-transparent">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-gold-light to-bronze text-white shadow-sm shadow-black/10">
+          <BookOpen className="h-5 w-5" />
         </span>
-        <ChevronDown className={cn("h-5 w-5 shrink-0 transition-transform", open && "rotate-180")} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[12px] font-bold uppercase tracking-wide text-bronze dark:text-gold">Follow-up {col.number} · what happens</span>
+          <span className="block text-[17px] font-bold leading-snug">{guide.what}</span>
+        </span>
+        <ChevronDown className={cn("h-6 w-6 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
+
       {open ? (
-        <div className="space-y-3 border-t border-border px-3 pb-3 pt-2">
-          <p className="text-[15px] font-semibold">{guide.what}</p>
-          <ul className="list-disc space-y-1 pl-5 text-[15px]">
-            {guide.how.map((h, i) => <li key={i}>{h}</li>)}
-          </ul>
-          {guide.messages.map((m, i) => (
-            <div key={i} className="rounded-lg border border-border bg-card p-3">
-              <p className="text-[14px] font-bold">{m.kind}{m.label && m.label !== m.kind ? ` · ${m.label}` : ""}</p>
-              <p className="mt-1 whitespace-pre-line text-[15px] leading-relaxed">{m.text}</p>
+        <div className="space-y-5 px-4 pb-5 pt-4">
+          {/* At a glance. */}
+          <div className="grid gap-2 sm:grid-cols-3">
+            <div className={tile}>
+              <span className={tileIcon}><Clock className="h-5 w-5" /></span>
+              <span className="min-w-0"><span className={label}>When</span><span className="block text-[15px] font-bold leading-tight">{guide.when || col.day}</span></span>
             </div>
-          ))}
+            <div className={tile}>
+              <span className={tileIcon}><KindIcon className="h-5 w-5" /></span>
+              <span className="min-w-0"><span className={label}>How</span><span className="block text-[15px] font-bold leading-tight">{kind.label}</span></span>
+            </div>
+            <div className={tile}>
+              <span className={tileIcon}>{col.who ? <UserRound className="h-5 w-5" /> : <Zap className="h-5 w-5" />}</span>
+              <span className="min-w-0">
+                <span className={label}>Who</span>
+                <span className="block text-[15px] font-bold leading-tight">{col.who ? `${col.who} makes the call` : "Automatic · nothing to do"}</span>
+              </span>
+            </div>
+          </div>
+
+          {/* The steps, numbered. */}
+          <section>
+            <h4 className={h4}><ListChecks className="h-4 w-4" />How it works</h4>
+            <ol className="space-y-2">
+              {guide.how.map((h, i) => (
+                <li key={i} className="flex items-start gap-3">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[14px] font-bold text-white dark:bg-gold dark:text-ink">{i + 1}</span>
+                  <span className="pt-0.5 text-[15px] leading-relaxed">{h}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+
+          {/* The exact words, one card each, grouped by case. */}
+          <section>
+            <h4 className={h4}><Quote className="h-4 w-4" />The exact words</h4>
+            <div className="space-y-4">
+              {groups.map((g, gi) => (
+                <div key={gi} className="space-y-2">
+                  {g.case ? (
+                    <p className="flex items-center gap-2 text-[15px] font-bold">
+                      <span className="rounded-full bg-ink px-2.5 py-0.5 text-[12px] font-bold uppercase tracking-wide text-white dark:bg-gold dark:text-ink">
+                        {groups.length > 1 ? `Case ${gi + 1} of ${groups.length}` : "When"}
+                      </span>
+                      {g.case}
+                    </p>
+                  ) : null}
+                  <div className={cn("grid gap-2", g.msgs.length > 1 && "lg:grid-cols-2", g.msgs.length > 2 && "xl:grid-cols-3")}>
+                    {g.msgs.map((m, i) => {
+                      const w = WORDS[m.channel] || WORDS_DEFAULT;
+                      const Icon = w.icon;
+                      return (
+                        <div key={i} className={cn("flex flex-col rounded-xl border border-border border-l-4 bg-card p-3 shadow-sm dark:bg-white/[0.03]", w.edge)}>
+                          <div className="flex items-center gap-2.5">
+                            <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white", w.chip)}><Icon className="h-4 w-4" /></span>
+                            <span className="min-w-0">
+                              <span className={cn("block text-[15px] font-bold leading-tight", w.tint)}>{w.title}</span>
+                              <span className="block text-[13px] leading-tight text-muted-foreground">{w.tag}</span>
+                            </span>
+                          </div>
+                          {m.subject ? <p className="mt-2 text-[14px] text-muted-foreground">Subject: <span className="font-semibold text-foreground">{m.subject}</span></p> : null}
+                          <p className="mt-2 whitespace-pre-line rounded-lg bg-muted/60 p-3 text-[15px] leading-relaxed dark:bg-white/5">{m.text}</p>
+                          {m.media?.length ? (
+                            <div className="mt-2 space-y-2">
+                              {m.media.map((x, j) => <GuideMedia key={j} m={x} />)}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       ) : null}
     </div>
+  );
+}
+
+// The real thing the customer gets with the words (Alan 2026-12-10: "make
+// sure the video and the picture actually shows, so the VA can see what goes
+// out"): the picture at phone size, the video with its play button, the
+// article as a link card with its address.
+function GuideMedia({ m }: { m: BlueprintMedia }) {
+  const cap = "flex items-center gap-1.5 text-[13px] font-semibold text-muted-foreground";
+  if (m.type === "image") {
+    return (
+      <figure>
+        <img src={m.url} alt={m.label || ""} loading="lazy" className="max-h-72 w-auto max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/15" />
+        <figcaption className={cn(cap, "mt-1")}><ImageIcon className="h-4 w-4 shrink-0" />This picture goes with it{m.label ? `: ${m.label}` : ""}</figcaption>
+      </figure>
+    );
+  }
+  if (m.type === "video") {
+    return (
+      <figure>
+        <div className="max-w-md overflow-hidden rounded-lg bg-black ring-1 ring-black/10 dark:ring-white/15">
+          <video controls playsInline preload="none" poster={m.poster} className="mx-auto max-h-80 w-full">
+            <source src={m.url} type="video/mp4" />
+          </video>
+        </div>
+        <figcaption className={cn(cap, "mt-1")}><PlayCircle className="h-4 w-4 shrink-0" />This is the video they get{m.page ? ` (the link opens ${m.page})` : ""}. Press play to watch it.</figcaption>
+      </figure>
+    );
+  }
+  if (m.type === "link") {
+    return (
+      <a href={m.url} target="_blank" rel="noreferrer"
+        className="flex min-h-11 items-start gap-2.5 rounded-lg border border-border bg-muted/40 p-3 hover:border-gold dark:bg-white/5">
+        <ExternalLink className="mt-0.5 h-4 w-4 shrink-0 text-bronze dark:text-gold" />
+        <span className="min-w-0">
+          <span className="block text-[12px] font-bold uppercase tracking-wide text-muted-foreground">The link they get{m.source ? ` · ${m.source}` : ""}</span>
+          <span className="block text-[15px] font-bold">{m.label}</span>
+          <span className="block break-all text-[13px] text-muted-foreground underline">{m.url}</span>
+        </span>
+      </a>
+    );
+  }
+  return (
+    <p className="flex items-start gap-2 rounded-lg border-2 border-dashed border-amber-300 bg-amber-50/60 p-3 text-[14px] text-amber-950 dark:border-amber-500/60 dark:bg-amber-950/30 dark:text-amber-100">
+      <ImageOff className="mt-0.5 h-4 w-4 shrink-0" /><span><span className="font-bold">No picture yet.</span> {m.note}</span>
+    </p>
   );
 }
 
@@ -197,10 +353,10 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {l.call_state === "text_only" ? (
           // The customer said not to call: no call task, only the text.
-          <span className={cn(chip, "bg-sky-100 text-sky-900")}><MessageSquare className="h-4 w-4" />Text only · customer asked for no call · text goes {l.call_opens_label}</span>
+          <span className={cn(chip, "bg-sky-100 text-sky-900 dark:bg-sky-900/50 dark:text-sky-100")}><MessageSquare className="h-4 w-4" />Text only · customer asked for no call · text goes {l.call_opens_label}</span>
         ) : l.call_state === "waiting" ? (
           // The hour after the estimate: nobody calls yet.
-          <span className={cn(chip, "bg-slate-200 text-slate-900")}>
+          <span className={cn(chip, "bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-slate-100")}>
             <Hourglass className="h-4 w-4" />
             {clock.open && left > 0 ? `Waiting on call · opens in ${span(left)}` : `Waiting on call · opens ${l.call_opens_label}`}
           </span>
@@ -211,13 +367,13 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
             {clock.open ? `Call now · ${span(left)} left before the text sends` : `Call when we open · ${span(left)} left, text sends ${l.text_at_label}`}
           </span>
         ) : l.call_state === "open" || l.call_state === "text_due" ? (
-          <span className={cn(chip, "bg-amber-100 text-amber-900")}><Phone className="h-4 w-4" />Time is up, no call made · the backup text goes instead</span>
+          <span className={cn(chip, "bg-amber-100 text-amber-900 dark:bg-amber-900/50 dark:text-amber-100")}><Phone className="h-4 w-4" />Time is up, no call made · the backup text goes instead</span>
         ) : l.called ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[13px] font-bold text-emerald-900"><CheckCircle2 className="h-4 w-4" />Called</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[13px] font-bold text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-100"><CheckCircle2 className="h-4 w-4" />Called</span>
         ) : l.call_today ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[13px] font-bold text-white"><Phone className="h-4 w-4" />{col.who} calls today</span>
         ) : l.call_overdue ? (
-          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-bold text-amber-900"><Phone className="h-4 w-4" />Call not made yet</span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-bold text-amber-900 dark:bg-amber-900/50 dark:text-amber-100"><Phone className="h-4 w-4" />Call not made yet</span>
         ) : null}
         {l.next ? <span className="text-[13px] text-muted-foreground">Next: #{l.next} on {l.next_due}</span> : null}
       </div>
