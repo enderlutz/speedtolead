@@ -541,9 +541,10 @@ async def ghl_activity_webhook(request: Request):
 
 @router.post("/webhook/ghl/form-fill")
 async def ghl_form_fill_webhook(request: Request):
-    """A form was filled (Alan, 2026-12-10). GHL's only job: post the
-    contact here from a workflow with P01's triggers. The dashboard makes the
-    lead, its Sterling Sales / New Lead card and sends the first text
+    """A form was filled (Alan, 2026-12-10). GHL's copy of P01 posts the
+    contact here in place of "wait 1 minute + SMS 1", with custom data
+    text=sides or text=questions from its own branch. The dashboard makes the
+    lead, its Sterling Sales / New Lead card and sends that text
     (services/first_text.py). Ignored unless dashboard_first_text_on."""
     _verify_webhook_token(request)
     try:
@@ -564,8 +565,11 @@ async def ghl_form_fill_webhook(request: Request):
         db.close()
     if not on:
         return {"status": "ignored", "reason": "dashboard_first_text_on is off"}
-    first_text.form_fill_soon(str(cid), loc)
-    return {"status": "queued"}
+    # GHL's branch picks the text, as in P01: custom data text=sides|questions.
+    custom = payload.get("customData") if isinstance(payload.get("customData"), dict) else {}
+    kind = str(custom.get("text") or payload.get("text") or "").strip().lower()
+    first_text.form_fill_soon(str(cid), loc, kind if kind in first_text.TEXTS else "")
+    return {"status": "queued", "text": kind}
 
 
 @router.post("/webhook/ghl/message-status")

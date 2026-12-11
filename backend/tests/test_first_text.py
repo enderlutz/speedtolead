@@ -95,23 +95,33 @@ def test_new_lead_gets_card_and_one_text(db, on):
     assert r3["text"] == "sides" and calls["create"] == 1
 
 
-def test_first_reply_alerts_alan_once(db, on):
+def test_ghl_branch_picks_the_text_and_tag_stays_in_ghl(db, on, monkeypatch):
+    """GHL's own branch decides the text, as P01 does (Alan 2026-12-10: the
+    forms keep the same first message). The dashboard adds no tag and no
+    detailed alert of its own: those stay in GHL."""
+    from services import ghl
+    monkeypatch.setattr(ghl, "add_contact_tag", lambda *a, **k: pytest.fail("tag is GHL's job"))
     calls, _ = on
     t0 = datetime(2026, 12, 11, 1, 1, 40, tzinfo=UTC)
-    ft.handle_form_fill("C1", "LOC", now=t0)
+    r = ft.handle_form_fill("C1", "LOC", kind="sides", now=t0)   # OCTOBER form, but GHL said sides
+    assert r["text"] == "sides"
     ft.send_due(db, now=datetime(2026, 12, 11, 1, 3, tzinfo=UTC))
-    from database import Lead, SalesOutbox
-    from services import first_text
-    lead = db.query(Lead).one()
-    sent = []
-    import services.ghl as ghl
-    ghl.send_sms = lambda cid, body, **kw: sent.append(body) or True  # restored by monkeypatch teardown
-    row = db.query(SalesOutbox).one()
-    row.sent_at = datetime.now(UTC).isoformat()
-    db.commit()
-    assert first_text.on_reply(db, lead) is True
-    assert first_text.on_reply(db, lead) is False
-    assert len(sent) == 1 and "REPLIED TO INTRO" in sent[0]
+    assert calls["sms"] == [("C1", ft.first_text("sides", "Patrick"))]
+
+
+def test_webhook_passes_ghl_text_choice(db, on, monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.webhooks as wh
+    from main import app
+    seen = []
+    monkeypatch.setattr(wh, "_verify_webhook_token", lambda request: None)
+    monkeypatch.setattr(ft, "form_fill_soon", lambda cid, loc="", kind="": seen.append((cid, loc, kind)) or True)
+    c = TestClient(app)
+    r = c.post("/webhook/ghl/form-fill", json={"contact_id": "C1", "location": {"id": "LOC"},
+                                                "customData": {"text": "questions"}})
+    assert r.json()["status"] == "queued"
+    c.post("/webhook/ghl/form-fill", json={"contact_id": "C2", "customData": {"text": "nonsense"}})
+    assert seen == [("C1", "LOC", "questions"), ("C2", "", "")]
 
 
 def test_switch_off_does_nothing(db, monkeypatch):

@@ -3,18 +3,23 @@
 all we do maybe is we just have webhooks ... to let us know that a lead came
 in, and then the dashboard actually does that").
 
-GHL's only job is to tell us a form was filled: a GHL workflow with P01's
-triggers posts the contact to /webhook/ghl/form-fill. The dashboard then
+Nothing anyone sees changes (Alan, 2026-12-10: "we don't experience any
+difference ... the forms are connected to the same first message"). GHL's
+new workflow is P01 with the same triggers and the same branches; it keeps
+P01's tag, Alan's detailed new-lead text, Olga's alerts and the reply
+alerts. Only two steps move here: it no longer makes a Board A card, and in
+place of "wait 1 minute + SMS 1" it posts the contact to
+/webhook/ghl/form-fill with text=sides (branch 1 and website leads) or
+text=questions (branch 2), so GHL's own branch still picks the text. The
+dashboard then
 
   1. makes the lead from the GHL contact (form answers, priced like any lead),
   2. puts its card on Sterling Sales / New Lead (one card per person: a
      second form keeps the card they have),
-  3. sends the first text, word for word what GHL's P01 sends today, one
-     minute after the fill inside P01's window (5:30 AM to 10 PM Houston;
-     a fill outside it waits for 5:30 AM),
-  4. texts Alan the new-lead details (P01's step 3) plus the usual alerts,
-  5. texts Alan "<name> REPLIED TO INTRO" on their first reply (P01's
-     after-reply step).
+  3. sends that text, word for word what P01 sends today, one minute after
+     the fill inside P01's window (5:30 AM to 10 PM Houston; a fill outside
+     it waits for 5:30 AM),
+  4. sends the usual dashboard new-lead alerts, as the poller does today.
 
 One first text per person per 24 hours (Patrick Cullen 12/10 filled two
 forms 27 minutes apart and got two). A form filled again after that is a new
@@ -139,12 +144,12 @@ def _parse(s: str) -> datetime | None:
 
 # ── the form fill ────────────────────────────────────────────────────────
 
-def form_fill_soon(contact_id: str, location_id: str = "") -> bool:
+def form_fill_soon(contact_id: str, location_id: str = "", kind: str = "") -> bool:
     """Webhook entry: handle the fill off the request thread."""
     contact_id = (contact_id or "").strip()
     if not contact_id:
         return False
-    threading.Thread(target=_safe_handle, args=(contact_id, location_id), daemon=True,
+    threading.Thread(target=_safe_handle, args=(contact_id, location_id, kind), daemon=True,
                      name="first-text").start()
     return True
 
@@ -152,15 +157,18 @@ def form_fill_soon(contact_id: str, location_id: str = "") -> bool:
 _handle_lock = threading.Lock()
 
 
-def _safe_handle(contact_id: str, location_id: str) -> None:
+def _safe_handle(contact_id: str, location_id: str, kind: str = "") -> None:
     try:
         with _handle_lock:   # two pings for one fill must not make two leads
-            handle_form_fill(contact_id, location_id)
+            handle_form_fill(contact_id, location_id, kind=kind)
     except Exception as e:  # noqa: BLE001
         logger.error("first_text: form fill for %s failed: %s", contact_id, e)
 
 
-def handle_form_fill(contact_id: str, location_id: str = "", *, now: datetime | None = None) -> dict:
+def handle_form_fill(contact_id: str, location_id: str = "", *, kind: str = "",
+                     now: datetime | None = None) -> dict:
+    """`kind` is the text GHL's branch picked ("sides" or "questions"); when
+    GHL sends none, the contact's latest form decides, as P01's triggers do."""
     from config import get_settings
     from database import Lead, get_db
     from services import ghl
@@ -182,7 +190,7 @@ def handle_form_fill(contact_id: str, location_id: str = "", *, now: datetime | 
             lead = _make_lead(db, contact, loc, shadow=lead)
         _record_fill(db, lead, contact, now)
         card = _ensure_card(db, lead)
-        queued = _queue_text(db, lead, contact, now)
+        queued = _queue_text(db, lead, contact, now, kind)
         db.commit()
         _after(lead.id, contact_id, loc, is_new)
         logger.info("first_text: %s lead %s (card %s, text %s)", "new" if is_new else "repeat",
@@ -320,13 +328,13 @@ def _texted_recently(db, lead, now: datetime) -> bool:
     return any(is_intro_text(b) for (b,) in rows)
 
 
-def _queue_text(db, lead, contact: dict, now: datetime) -> str:
+def _queue_text(db, lead, contact: dict, now: datetime, kind: str = "") -> str:
     from database import SalesOutbox
     if getattr(lead, "do_not_contact", False) or contact.get("dnd"):
         return ""
     if _texted_recently(db, lead, now):
         return ""
-    kind = text_kind(contact)
+    kind = kind if kind in TEXTS else text_kind(contact)
     body = first_text(kind, contact.get("firstName") or "")
     due = send_at(now)
     stamp = _iso(now)
@@ -341,7 +349,8 @@ def _queue_text(db, lead, contact: dict, now: datetime) -> str:
 
 
 def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool) -> None:
-    """Alerts and the on-call clock, as the poller does for a new card."""
+    """Alerts and the on-call clock, as the poller does for a new card. The
+    "new lead - needs estimate" tag and Alan's detailed text stay in GHL."""
     from database import Lead, get_db
     db = get_db()
     try:
@@ -355,9 +364,7 @@ def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool) -> Non
         ("dashboard note", lambda: __import__("services.notifications", fromlist=["x"])
          .pin_dashboard_link_note(lead_id, contact_id, location_id or None)),
         ("new-lead alert", lambda: __import__("services.notifications", fromlist=["x"])
-         .notify_new_lead(d, board_label="Sales board (Sterling Sales)", full_alan=True)),
-        ("needs-estimate tag", lambda: __import__("services.ghl", fromlist=["x"])
-         .add_contact_tag(contact_id, "new lead - needs estimate", location_id=location_id or None)),
+         .notify_new_lead(d, board_label="Sales board (Sterling Sales)")),
     ]
     if not d.get("added_by"):
         steps.append(("on-call clock", lambda: __import__("services.on_call", fromlist=["x"])
@@ -417,32 +424,3 @@ def send_due(db, *, now: datetime | None = None, limit: int = 20) -> int:
             row.next_attempt_at = _iso(_now() + timedelta(minutes=2))
     db.commit()
     return sent
-
-
-# ── their first reply ────────────────────────────────────────────────────
-
-def on_reply(db, lead) -> bool:
-    """First reply after a dashboard first text (within its 24 hours): text
-    Alan, as P01's after-reply step did. Once per first text."""
-    from database import SalesOutbox
-    if lead is None:
-        return False
-    since = _iso(_now() - ONE_PER)
-    row = (db.query(SalesOutbox)
-           .filter(SalesOutbox.kind == KIND, SalesOutbox.lead_id == lead.id,
-                   SalesOutbox.status == "sent", SalesOutbox.sent_at >= since)
-           .order_by(SalesOutbox.sent_at.desc()).first())
-    if row is None or (row.last_error or "") == "replied":
-        return False
-    row.last_error = "replied"   # marker: the reply alert went out
-    db.flush()
-    try:
-        from config import get_settings
-        from services.ghl import send_sms
-        s = get_settings()
-        if s.owner_ghl_contact_id:
-            send_sms(s.owner_ghl_contact_id,
-                     f"{lead.contact_name or 'A new lead'} REPLIED TO INTRO- check convo before you send estimate")
-    except Exception as e:  # noqa: BLE001
-        logger.warning("first_text: reply alert failed for %s: %s", lead.id, e)
-    return True

@@ -133,7 +133,7 @@ def _log_notification(lead_id: str, channel: str, recipient: str, event: str, de
         logger.error(f"Failed to log notification: {e}")
 
 
-def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", full_alan: bool = False):
+def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A"):
     """Notify Alan (SMS) and Olga (WhatsApp) about a new lead, and pin a
     dashboard hyperlink to the GHL contact's notes so the team can jump
     from GHL to our system in one click.
@@ -181,14 +181,6 @@ def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", full_alan
     # Fragne keep the full breakdown.
     if settings.owner_ghl_contact_id:
         alan_msg = f"New lead {name}. Customer profile has been added to the dashboard ❗"
-        if full_alan:
-            # GHL's P01 no longer texts Alan the details (services/first_text.py),
-            # so this text carries P01 step 3's details.
-            alan_msg = "\n".join([
-                "New Lead! Sterling FENCE STAINING Call to schedule service appointment.",
-                f"NAME: {name}", f"PHONE: {phone}", f"EMAIL: {email}", f"WHEN: {timeframe}",
-                f"ADDRESS: {address}", f"Fence Height: {fence_height}", f"Fence Age: {fence_age}",
-            ])
         ok = send_sms(settings.owner_ghl_contact_id, alan_msg)
         _log_notification(lead_id, "ghl_sms", "alan", "new_lead", alan_msg if ok else f"FAILED: {alan_msg}")
 
