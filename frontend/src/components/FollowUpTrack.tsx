@@ -155,8 +155,8 @@ export default function FollowUpTrack() {
 }
 
 // What happens on the picked follow-up, for the VAs (Alan 2026-12-10): the
-// plain steps and the exact words, straight from Sequence B. Open when a
-// number is picked; one tap folds it away to see the customers. Alan, same
+// plain steps and the exact words, straight from Sequence B. Starts closed
+// (Alan 12-10: closed every time a day is tapped); one tap opens it. Alan, same
 // day: "visually easy and understandable, pretty on light and dark mode",
 // so it reads as a card: when / how / who tiles, numbered steps, then one
 // coloured card per wording, grouped by which customer it is for.
@@ -177,7 +177,7 @@ const WORDS: Record<string, { title: string; tag: string; icon: typeof Phone; ch
 const WORDS_DEFAULT = WORDS.sms;
 
 function GuidePanel({ col, guide }: { col: FollowupTrackColumn; guide: FollowupGuide }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const kind = KIND[col.kind] || KIND.sms;
   const KindIcon = kind.icon;
   // Group the wordings by the case they are for, in the order they came.
