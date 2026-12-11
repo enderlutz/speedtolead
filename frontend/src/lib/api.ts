@@ -7321,7 +7321,7 @@ function normBoard(r: unknown): SalesBoardColumn[] {
       lead_id: str(l.lead_id ?? l.id),
       name: str(l.name ?? l.contact_name),
       address: str(l.address),
-      amount: numOrNull(l.amount ?? l.money ?? l.value ?? l.estimate_total),
+      amount: numOrNull(l.amount ?? l.signature_value ?? l.money ?? l.value ?? l.estimate_total),
       stage_at: str(l.stage_at ?? l.sales_stage_at),
       owner: str(l.owner ?? l.deal_owner ?? l.claimed_by),
       note: str(l.note ?? l.reason),
@@ -7329,7 +7329,7 @@ function normBoard(r: unknown): SalesBoardColumn[] {
     return {
       key, label: str(c.label) || label,
       count: Number(c.count ?? leads.length) || 0,
-      money: Number(c.money ?? c.total ?? leads.reduce((s, l) => s + (l.amount || 0), 0)) || 0,
+      money: Number(c.money ?? c.signature_total ?? c.total ?? leads.reduce((s, l) => s + (l.amount || 0), 0)) || 0,
       leads,
     };
   });

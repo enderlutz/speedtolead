@@ -111,7 +111,7 @@ function BoardCard({ card: l }: { card: SalesBoardCard }) {
       className="block min-h-11 rounded-lg border bg-background p-3 transition hover:border-gold hover:shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 truncate text-[15px] font-semibold">{l.name || "Customer"}</span>
-        {l.amount != null && l.amount > 0 ? <span className="shrink-0 text-[15px] font-bold tabular-nums">{money(l.amount)}</span> : null}
+        {l.amount != null && l.amount > 0 ? <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[14px] font-semibold tabular-nums text-muted-foreground">{money(l.amount)}</span> : null}
       </div>
       {l.address ? <p className="flex items-center gap-1 truncate text-sm text-muted-foreground"><MapPin className="h-3.5 w-3.5 shrink-0" />{l.address}</p> : null}
       {l.owner || age || l.note ? (
