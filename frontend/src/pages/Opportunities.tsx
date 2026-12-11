@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router-dom";
 import { ListOrdered, MapPin, Trophy } from "lucide-react";
 import SalesBoard from "@/pages/SalesBoard";
 import ClosedJobsMap from "@/components/ClosedJobsMap";
+import CallCountsBoard from "@/components/CallCountsBoard";
 import FollowUpTrack from "@/components/FollowUpTrack";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
 
@@ -34,9 +35,15 @@ export default function Opportunities(_props: { forced?: string } = {}) {
 
   return (
     <div className="space-y-4 p-4 md:p-6">
-      <HubHeader icon={Trophy} title="Sales board"
-        subtitle="Every lead on its sales stage, and a map of the jobs we've closed."
-        tabs={TABS} tab={tab} onTab={pick} note={NOTE[tab]} />
+      {/* The calls board sits top-right, as on On call and the Hit List (Alan, 2026-12-10). */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+        <div className="order-2 min-w-0 flex-1 lg:order-1">
+          <HubHeader icon={Trophy} title="Sales board"
+            subtitle="Every lead on its sales stage, and a map of the jobs we've closed."
+            tabs={TABS} tab={tab} onTab={pick} note={NOTE[tab]} />
+        </div>
+        <div className="order-1 shrink-0 lg:order-2"><CallCountsBoard /></div>
+      </div>
       {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : <ClosedJobsMap />}
     </div>
   );
