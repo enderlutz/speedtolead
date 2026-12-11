@@ -23,6 +23,8 @@ Phase 2D (2026-12-02), all off:
   estimate_send_sales_board_on  (2026-12-10) Send = dashboard owns the lead, GHL card to
                             Sterling Sales / Estimate Presented, Sequence B starts at
                             delivery unless the lead page's follow-ups switch is off
+  dashboard_first_text_on  (2026-12-10) a form lead's first text + Sterling Sales /
+                            New Lead card come from the dashboard; GHL only pings
   project_examples_on       {{project_example}} resolves to an approved example
                             (off = any step using it is skipped, never sent raw)
   project_examples_price_band_on  examples may include their price band
@@ -58,6 +60,10 @@ PROJECT_EXAMPLES_PRICE_BAND = "project_examples_price_band_on"
 # lead page, Sequence B starts the moment the estimate is delivered; off, it
 # never starts. Off (default) = today's send, unchanged.
 ESTIMATE_SEND_SALES_BOARD = "estimate_send_sales_board_on"
+# 2026-12-10 (Alan): the dashboard, not GHL, sends a form lead's first text
+# and makes its Sterling Sales / New Lead card (services/first_text.py).
+# GHL only pings /webhook/ghl/form-fill. Off = the ping is ignored.
+DASHBOARD_FIRST_TEXT = "dashboard_first_text_on"
 
 # Numeric settings (system_config), not switches.
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
@@ -66,6 +72,7 @@ CALL_CONSOLIDATION_DAYS_DEFAULT = 2.0
 _DEFAULTS = {
     CLOSER_ROUTING: "false",
     DASHBOARD_OWNS_NEW_LEADS: "false",
+    DASHBOARD_FIRST_TEXT: "false",
     FOLLOWUP_SHADOW: "true",
     HISTORICAL_RECOVERY: "false",
     META_CAPI: "false",

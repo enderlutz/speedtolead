@@ -539,6 +539,35 @@ async def ghl_activity_webhook(request: Request):
     return {"status": "queued", "lead_id": lead_id}
 
 
+@router.post("/webhook/ghl/form-fill")
+async def ghl_form_fill_webhook(request: Request):
+    """A form was filled (Alan, 2026-12-10). GHL's only job: post the
+    contact here from a workflow with P01's triggers. The dashboard makes the
+    lead, its Sterling Sales / New Lead card and sends the first text
+    (services/first_text.py). Ignored unless dashboard_first_text_on."""
+    _verify_webhook_token(request)
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    contact = payload.get("contact") if isinstance(payload.get("contact"), dict) else {}
+    cid = (payload.get("contact_id") or payload.get("contactId") or contact.get("id") or payload.get("id") or "")
+    location = payload.get("location") if isinstance(payload.get("location"), dict) else {}
+    loc = str(payload.get("location_id") or payload.get("locationId") or location.get("id") or "")
+    if not cid:
+        return {"status": "ignored", "reason": "no contact id"}
+    from services import first_text
+    db = get_db()
+    try:
+        on = first_text.is_on(db)
+    finally:
+        db.close()
+    if not on:
+        return {"status": "ignored", "reason": "dashboard_first_text_on is off"}
+    first_text.form_fill_soon(str(cid), loc)
+    return {"status": "queued"}
+
+
 @router.post("/webhook/ghl/message-status")
 async def ghl_message_status_webhook(request: Request):
     """Delivery-status events from GHL. Fired when an outbound message

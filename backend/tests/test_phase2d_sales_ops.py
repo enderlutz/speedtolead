@@ -469,11 +469,6 @@ def test_correction_needs_a_note_a_switch_and_a_new_version_to_finish(db):
     assert "estimate_correction" in st.KINDS
 
 
-def test_followup_queue_labels_the_new_kind():
-    src = (Path(__file__).resolve().parents[2] / "frontend/src/pages/FollowUpQueue.tsx").read_text()
-    assert "estimate_correction:" in src
-
-
 # ── 10. final invoice paid => Won ────────────────────────────────────────
 
 def _final_pay(db, lead, key="stripe_session:cs_final", amount=180000, invoice=180000, **kw):

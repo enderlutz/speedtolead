@@ -501,6 +501,11 @@ def on_inbound(db, lead, body: str, *, message_id: str = "") -> None:
     text is passed on only when it is a STOP-list opt-out."""
     if lead is None:
         return
+    try:   # their first reply after the dashboard's first text: tell Alan
+        from services.first_text import on_reply
+        on_reply(db, lead)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("first-text reply alert failed for %s: %s", lead.id, e)
     if not is_dashboard_owned(lead):
         # GHL-owned: GHL handles STOP itself and its DND is mirrored into
         # do_not_contact (contact_mirror), so nothing new happens here until the

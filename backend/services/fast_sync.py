@@ -406,4 +406,12 @@ def minute(db) -> dict:
     db.commit()
     alerted = alert_due_callbacks(db)
     db.commit()
-    return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted}
+    first = 0
+    try:
+        from services.first_text import send_due
+        first = send_due(db)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"fast_sync: first texts failed: {e}")
+    return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted,
+            "first_texts": first}
