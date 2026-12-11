@@ -31,7 +31,6 @@ const Fleet = lazy(() => import("@/pages/Fleet"));
 const OnCall = lazy(() => import("@/pages/OnCall"));
 // Sales workspace (sprint 2026-12-01): the follow-up queue. The 5-stage sales
 // board is the Opportunities hub's third tab (/sales-board opens it there).
-const FollowUpQueue = lazy(() => import("@/pages/FollowUpQueue"));
 const CrewStats = lazy(() => import("@/pages/CrewStats"));
 const QuickApprove = lazy(() => import("@/pages/QuickApprove"));
 const AiFenceEstimation = lazy(() => import("@/pages/AiFenceEstimation"));
@@ -340,7 +339,8 @@ function AppLayout() {
               <Route path="/crew-schedule" element={<StaffOnly><CrewSchedule /></StaffOnly>} />
               <Route path="/pm-hq" element={<RequireView view={hasPerm("assign_crew") ? "assign_crew" : "pm_hq"}><PmHq /></RequireView>} />
               <Route path="/on-call" element={<RequireOffice><OnCall /></RequireOffice>} />
-              <Route path="/follow-up-queue" element={<RequireOffice><FollowUpQueue /></RequireOffice>} />
+              {/* My follow-ups was folded into the Sales board (Alan 2026-12-10); old links land there. */}
+              <Route path="/follow-up-queue" element={<Navigate to="/sales-board" replace />} />
               <Route path="/sales-board" element={<RequireView view="leads"><Opportunities forced="sales" /></RequireView>} />
               <Route path="/crew-stats" element={<StaffOnly><CrewStats /></StaffOnly>} />
               <Route path="/job-map" element={<StaffOnly><MapTab /></StaffOnly>} />

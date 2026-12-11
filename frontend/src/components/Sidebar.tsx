@@ -3,7 +3,7 @@ import HoustonClock from "@/components/HoustonClock";
 import LangSwitch from "@/components/LangSwitch";
 import ThemeSwitch from "@/components/ThemeSwitch";
 import InstallApp from "@/components/InstallApp";
-import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, Layers, ListOrdered } from "lucide-react";
+import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, ListOrdered } from "lucide-react";
 // Icons removed from this import when their nav items were hidden 2026-06-07:
 //   UsersRound (A&T Leads), ClipboardCheck (Sent Log), Brain (AI Fence Est.),
 //   Sparkles (Agents). When restoring any of those nav rows, re-add the
@@ -85,8 +85,6 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   { to: "/daily-tasks", icon: ListChecks, label: "The Hit List", perm: "dashboard" },  // division-scoped → both
   // Who's on call for new leads, the 5-minute clock, scorecard (2026-10-19).
   { to: "/on-call", icon: PhoneCall, label: "On call" },  // no perm = admin + VAs only
-  // The follow-up queue (sales sprint 2026-12-01): today's touches, one card at a time.
-  { to: "/follow-up-queue", icon: Layers, label: "My follow-ups", divisions: ["fence"] },  // no perm = admin + VAs only
   // Mirror of the whole GHL contact list — above the boards on purpose, since
   // the boards are a subset of it (they only show people with an opportunity
   // card; 469 of 1,972 contacts had none on 2026-09-29).
