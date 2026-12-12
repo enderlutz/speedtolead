@@ -95,18 +95,15 @@ def test_1_no_walkthrough_thank_you_is_alans_wording():
     assert bp.choose(1, facts(walkthrough=True), None)[0].body.startswith(
         "Hey [first_name]! It was great speaking with you today.")
 
-def test_2_asks_for_their_email_only_when_we_have_none():
-    # Alan 2026-12-10: no email on file = the call, the voicemail and the backup text
-    # end with the ask for it; a customer whose email we have hears nothing about it.
-    assert [v.key for v in bp.choose(2, facts(walkthrough=True, email_usable=False), None)] == [
-        "walkthrough_call_email", "walkthrough_vm_email", "walkthrough_backup_email"]
+def test_2_never_asks_for_their_email():
+    # Alan 2026-12-12: the "could I get your email" versions are gone.
     for walkthrough in (True, False):
-        asked = bp.preview(2, facts(walkthrough=walkthrough, email_usable=False), None)
-        assert [t.variant.channel for t in asked] == ["call_script", "voicemail", "backup_sms"]
-        for t in asked:
-            assert "your email so we have it on file?" in t.rendered.text and not t.blocked
-        quiet = bp.preview(2, facts(walkthrough=walkthrough, email_usable=True), None)
-        assert all("email" not in t.rendered.text and not t.blocked for t in quiet)
+        p = "walkthrough" if walkthrough else "no_walkthrough"
+        for usable in (True, False):
+            said = bp.preview(2, facts(walkthrough=walkthrough, email_usable=usable), None)
+            assert [t.variant.key for t in said] == [f"{p}_call", f"{p}_vm", f"{p}_backup"]
+            assert all("email" not in t.rendered.text and not t.blocked for t in said)
+    assert not [v for v in bp.SLOTS[1].variants if v.key.endswith("_email")]
 
 
 def test_3_everyone_gets_the_picture_text():
@@ -398,7 +395,7 @@ def test_12_voicemail_and_text_wording_and_hold():
                                 "anniversary to us! Haha. Just wanted to check in and see how things were going "
                                 "on your end. Either way, we really appreciate your time and hope you're doing well!")
     assert bk.rendered.text == ("Hey Michael! Happy one-month estimate anniversary! \U0001F602 It's Lilly with "
-                                "Sterling. Just curious where things ended up with your fence project. Whether "
+                                "Sterling Fence Staining. Just curious where things ended up with your fence project. Whether "
                                 "you've gotten it done, put it on hold, or are still considering it, it's totally "
                                 "fine either way!")
     assert (bk.rendered.encoding, bk.rendered.segments) == ("UCS-2", 4)      # the emoji makes it unicode: 4 parts
@@ -412,12 +409,12 @@ def test_12_anniversary_claim_only_on_the_real_30th_day():
     assert ("Well, believe it or not, it's already been about a month since we sent you your estimate.\n\n"
             "We just wanted to thank you") in late[0].rendered.text
     assert late[2].rendered.text.startswith("Hey Michael! It's been about a month since we sent your estimate! "
-                                            "It's Lilly with Sterling.")
+                                            "It's Lilly with Sterling Fence Staining.")
     unknown = _s12(days_since_estimate=None)
     assert "month" not in unknown[0].rendered.text.split("I was just curious")[0]
     assert "How have you been?\n\n(Pause and listen.)\n\nWe just wanted to thank you" in unknown[0].rendered.text
     assert "month" not in unknown[1].rendered.text and "month" not in unknown[2].rendered.text
-    assert unknown[2].rendered.text.startswith("Hey Michael! It's Lilly with Sterling.")
+    assert unknown[2].rendered.text.startswith("Hey Michael! It's Lilly with Sterling Fence Staining.")
 
 
 def test_12_missing_name_and_no_unresolved_tokens():

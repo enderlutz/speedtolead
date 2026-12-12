@@ -59,7 +59,10 @@ from services.followup_copy import Rendered, first_name, render
 #     year-round, no offer, no ask. Same words as a plain text when the photo isn't on the site.
 # v17 (2026-12-11): #1's no-walkthrough thank-you is Alan's new wording ("for taking the time to reach
 #     out to us and for considering Sterling..."). The walkthrough version is unchanged.
-BLUEPRINT_VERSION = "sterling-b-2026-12-11.v17"
+# v18 (2026-12-12): #2 no longer asks for their email (Alan: "remove the ones that talk about asking
+#     for an email"); the same call, voicemail and backup text whether or not we have one.
+#     The callers say "It's [agent] with Sterling Fence Staining" (#2 call + voicemail, #12 backup text), not "with Sterling".
+BLUEPRINT_VERSION = "sterling-b-2026-12-12.v18"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -354,15 +357,14 @@ SLOTS: tuple[Slot, ...] = (
                "otherwise Lilly). 30 minutes in with no call, everyone who makes calls gets a text: anyone can "
                "make it. 2 hours in with no call, the backup text goes to the customer. A customer who said "
                "not to call (at work, away, call me later) gets only the text, at the hour mark. "
-               "Owner 2026-12-10: no email on file = the call, the voicemail and the backup text also ask "
-               "for their email at the end (the _email wordings); nothing said about it when we have one.",
+               "Owner 2026-12-12: no ask for their email (the 2026-12-10 _email wordings are gone).",
          variants=(
              Variant("walkthrough_call", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I just wanted to make sure I didn't miss anything "
                      "when we went over your estimate earlier. Was there anything else I could have explained better?",
                      "Full walkthrough: call"),
              Variant("walkthrough_vm", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure I covered everything for "
+                     "Hey [first_name], it's [agent] with Sterling Fence Staining. Just wanted to make sure I covered everything for "
                      "you earlier today. If you have any questions, I'm happy to help. Have a great day!",
                      "Full walkthrough: voicemail"),
              Variant("walkthrough_backup", "backup_sms",
@@ -370,48 +372,17 @@ SLOTS: tuple[Slot, ...] = (
                      "earlier. Was there anything we missed or anything I could clarify for you?",
                      "Full walkthrough: backup text"),
              Variant("no_walkthrough_call", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure you received your "
+                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I just wanted to make sure you received your "
                      "personalized estimate and see if you had any questions about the three packages we included.",
                      "No walkthrough: call"),
              Variant("no_walkthrough_vm", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure your estimate came through "
+                     "Hey [first_name], it's [agent] with Sterling Fence Staining. Just wanted to make sure your estimate came through "
                      "properly. If you have any questions, I'm happy to help. Have a great day!",
                      "No walkthrough: voicemail"),
              Variant("no_walkthrough_backup", "backup_sms",
                      "Hey [first_name]! Just wanted to make sure your personalized estimate came through properly. "
                      "If you have any questions about the three packages, we're happy to help!",
                      "No walkthrough: backup text"),
-             # No email on file (Alan, 2026-12-10): the same words, plus the ask for their email at the end.
-             Variant("walkthrough_call_email", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure I didn't miss anything "
-                     "when we went over your estimate earlier. Was there anything else I could have explained better? "
-                     "Also, could I get your email so we have it on file?",
-                     "Full walkthrough, no email on file: call"),
-             Variant("walkthrough_vm_email", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure I covered everything for "
-                     "you earlier today. If you have any questions, I'm happy to help. Could you also send us your "
-                     "email so we have it on file? Have a great day!",
-                     "Full walkthrough, no email on file: voicemail"),
-             Variant("walkthrough_backup_email", "backup_sms",
-                     "Hey [first_name]! Just wanted to make sure we covered everything when we went over your estimate "
-                     "earlier. Was there anything we missed or anything I could clarify for you? Also, could you send "
-                     "us your email so we have it on file?",
-                     "Full walkthrough, no email on file: backup text"),
-             Variant("no_walkthrough_call_email", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling. I just wanted to make sure you received your "
-                     "personalized estimate and see if you had any questions about the three packages we included. "
-                     "Also, could I get your email so we have it on file?",
-                     "No walkthrough, no email on file: call"),
-             Variant("no_walkthrough_vm_email", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling. Just wanted to make sure your estimate came through "
-                     "properly. If you have any questions, I'm happy to help. Could you also send us your email so we "
-                     "have it on file? Have a great day!",
-                     "No walkthrough, no email on file: voicemail"),
-             Variant("no_walkthrough_backup_email", "backup_sms",
-                     "Hey [first_name]! Just wanted to make sure your personalized estimate came through properly. "
-                     "If you have any questions about the three packages, we're happy to help! Also, could you send "
-                     "us your email so we have it on file?",
-                     "No walkthrough, no email on file: backup text"),
          )),
     Slot(3, "Day 1 +24h", "Great idea", "sms", "approved", offset=24 * H,
          notes="Owner 2026-12-10: everyone gets the picture of a finished fence plus the color samples line. "
@@ -601,7 +572,7 @@ SLOTS: tuple[Slot, ...] = (
                      "and hope you're doing well!",
                      "Voicemail, offer or not (approved by Alan 2026-12-10)"),
              Variant("backup", "backup_sms",
-                     "Hey [first_name]! [anniversary_sms]It's [agent] with Sterling. Just curious where things ended "
+                     "Hey [first_name]! [anniversary_sms]It's [agent] with Sterling Fence Staining. Just curious where things ended "
                      "up with your fence project. Whether you've gotten it done, put it on hold, or are still "
                      "considering it, it's totally fine either way!",
                      "Backup text, offer or not (approved by Alan 2026-12-10)"),
@@ -904,9 +875,8 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         return [variant(1, "walkthrough" if facts.walkthrough else "no_walkthrough")]
     if n == 2:
         p = "walkthrough" if facts.walkthrough else "no_walkthrough"
-        # No email on file (Alan 2026-12-10): the same three, each asking for their email at the end.
-        e = "" if facts.email_usable else "_email"
-        return [variant(2, f"{p}_call{e}"), variant(2, f"{p}_vm{e}"), variant(2, f"{p}_backup{e}")]
+        # Alan 2026-12-12: never asks for their email, whether or not we have one.
+        return [variant(2, f"{p}_call"), variant(2, f"{p}_vm"), variant(2, f"{p}_backup")]
     if n == 3:
         m = facts.project_match
         if m and facts.assets_ready.get("project_photos"):
