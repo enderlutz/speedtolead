@@ -93,7 +93,7 @@ def test_1_no_walkthrough_thank_you_is_alans_wording():
     assert v.body == ("Hey [first_name]! Just wanted to thank you for taking the time to reach out to us and for "
                       "considering Sterling for your fence staining project. We really appreciate it!")
     assert bp.choose(1, facts(walkthrough=True), None)[0].body.startswith(
-        "Hey [first_name]! It was great speaking with you today.")
+        "Hey [first_name]! It was great speaking with you. Just wanted")
 
 def test_2_never_asks_for_their_email():
     # Alan 2026-12-12: the "could I get your email" versions are gone.
@@ -835,7 +835,7 @@ def test_follow_ups_say_mr_or_mrs_and_the_last_name_when_we_know():
     # Alan 2026-12-10: the call told us how they sound -> "Hey Mr. Cullen!";
     # nothing on file -> the first name, as before.
     said = text(1, facts(name="Patrick Cullen", greeting_name="Mr. Cullen"))
-    assert said[0].startswith("Hey Mr. Cullen! It was great speaking with you today.")
+    assert said[0].startswith("Hey Mr. Cullen! It was great speaking with you. Just wanted")
     assert text(1, facts(name="Patrick Cullen"))[0].startswith("Hey Patrick! It was great")
     vm = [t.rendered.text for t in bp.preview(2, facts(name="Sylvia Arnold", greeting_name="Mrs. Arnold"), None)]
     assert all("Mrs. Arnold" in t and "Sylvia" not in t for t in vm)

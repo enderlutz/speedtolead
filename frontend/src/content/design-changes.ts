@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-12", title: "Follow-up 1's thank-you never names a day",
+    what: "After a walkthrough call, the thank-you text reads \"Hey Tammy! It was great speaking with you. Just wanted to thank you for your time and for considering Sterling for your fence staining project!\" It no longer says \"today\" or \"yesterday\", so it's right whenever it goes out." },
   { date: "2026-12-12", title: "Follow-up 2 no longer asks for their email; \"Sterling Fence Staining\"",
     what: "The 1-hour help call, its voicemail and its backup text never ask \"could I get your email so we have it on file?\" any more. Every customer hears the same words whether or not we have their email. The caller also says the full name: \"It's Amy with Sterling Fence Staining\" (follow-up 2's call and voicemail, follow-up 12's backup text), not \"with Sterling\"." },
   { date: "2026-12-12", title: "Follow-ups count from the latest estimate; the thank-you names the right day",

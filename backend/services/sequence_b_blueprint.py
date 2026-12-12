@@ -62,7 +62,9 @@ from services.followup_copy import Rendered, first_name, render
 # v18 (2026-12-12): #2 no longer asks for their email (Alan: "remove the ones that talk about asking
 #     for an email"); the same call, voicemail and backup text whether or not we have one.
 #     The callers say "It's [agent] with Sterling Fence Staining" (#2 call + voicemail, #12 backup text), not "with Sterling".
-BLUEPRINT_VERSION = "sterling-b-2026-12-12.v18"
+# v19 (2026-12-12): #1's walkthrough thank-you says "It was great speaking with you." with no day
+#     (Alan: "just don't say today, yesterday or anything").
+BLUEPRINT_VERSION = "sterling-b-2026-12-12.v19"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -342,7 +344,7 @@ SLOTS: tuple[Slot, ...] = (
          notes="No offer, no link, no question.",
          variants=(
              Variant("walkthrough", "sms",
-                     "Hey [first_name]! It was great speaking with you today. Just wanted to thank you for your time "
+                     "Hey [first_name]! It was great speaking with you. Just wanted to thank you for your time "
                      "and for considering Sterling for your fence staining project!",
                      "Full walkthrough"),
              Variant("no_walkthrough", "sms",

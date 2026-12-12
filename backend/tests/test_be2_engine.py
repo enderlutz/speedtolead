@@ -812,14 +812,13 @@ def test_help_call_goes_to_whoever_did_the_walkthrough_else_lilly(db, clock, sen
     _run_to_call(db, clock, cold)
     t = _task(db, walked)
     assert t.assigned_to == "olga" and "when we went over your estimate earlier" in t.note
-    assert "It was great speaking with you today" in sends[0][2]                 # #1 used the walkthrough words
+    assert "It was great speaking with you. Just wanted" in sends[0][2]                 # #1 used the walkthrough words
     t = _task(db, cold)
     assert t.assigned_to == "Geoconda" and "make sure you received your personalized estimate" in t.note
 
 
-def test_thank_you_names_the_right_day_for_the_call(db, clock, sends):
-    """Alan 2026-12-12 (Tammy, Shahir): called 12/11, follow-up 1 went 12/12 = "yesterday";
-    an older call = no day named."""
+def test_thank_you_never_names_a_day(db, clock, sends):
+    """Alan 2026-12-12: "just say it was great speaking with you", no today/yesterday."""
     _seed_blueprint(db, approve=(0,))
     _live(db)
     _staff(db)
@@ -830,8 +829,9 @@ def test_thank_you_names_the_right_day_for_the_call(db, clock, sends):
         run = fe.enroll(db, lead, "B", classification=3, anchor_at=T0.isoformat(), mode="live")
         clock.now = T0 + timedelta(hours=23)                                    # next day 9 AM, under 24 h late
         _tick(db, run)
-    assert "It was great speaking with you yesterday. Just wanted" in sends[0][2]
-    assert "It was great speaking with you. Just wanted" in sends[1][2]
+    for s in sends[:2]:
+        assert "It was great speaking with you. Just wanted" in s[2]
+        assert "today" not in s[2] and "yesterday" not in s[2]
 
 
 def test_backup_text_sends_itself_when_the_two_hours_run_out(db, clock, sends):
