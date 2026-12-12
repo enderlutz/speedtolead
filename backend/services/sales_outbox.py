@@ -278,8 +278,9 @@ def process(db, *, limit: int = 50, now: datetime | None = None) -> dict:
 
 
 def tick() -> dict:
-    """Loop entry point (own session). Not wired into main.py yet: turning
-    the sender on is a separate, owner-approved step."""
+    """Loop entry point (own session), run every minute by main.py
+    (_sales_outbox_loop, Alan 2026-12-12). Sends nothing unless both
+    switches are on."""
     from database import get_db
     db = get_db()
     try:

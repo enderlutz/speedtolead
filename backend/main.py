@@ -642,6 +642,22 @@ async def _video_capture_reminder_loop():
         await asyncio.sleep(1800)  # every 30 minutes
 
 
+async def _sales_outbox_loop():
+    """Every minute: send queued Sterling Sales card changes to GHL (a paid
+    deposit moves the card to Closed Won; a changed job total, e.g. extras on
+    the final invoice, updates its value). Sends only while the
+    sales_outbox_sender_on and ghl_opportunity_sync_on switches are on
+    (Alan 2026-12-12, Kevin Clark's card stayed on Estimate Presented)."""
+    from services.sales_outbox import tick as sales_outbox_tick
+    await asyncio.sleep(50)
+    while True:
+        try:
+            await asyncio.to_thread(sales_outbox_tick)
+        except Exception as e:
+            logger.error(f"Sales outbox tick error: {e}")
+        await asyncio.sleep(60)
+
+
 async def _on_call_loop():
     """Every minute: overnight leads to whoever is on at 8 AM, first calls
     spotted in GHL, and Alan's text when 5 minutes pass with no call."""
@@ -902,6 +918,7 @@ async def lifespan(app: FastAPI):
     sms_worker = asyncio.create_task(_sms_worker_loop())
     weekly = asyncio.create_task(_weekly_reminder_loop())
     on_call_loop = asyncio.create_task(_on_call_loop())  # noqa: F841 — runs for the app's life
+    sales_outbox_loop = asyncio.create_task(_sales_outbox_loop())  # noqa: F841
     fast_sync_loop = asyncio.create_task(_fast_sync_loop())  # noqa: F841
     calendar_delete_loop = asyncio.create_task(_calendar_delete_loop())  # noqa: F841
     plaud_brief_loop = asyncio.create_task(_plaud_brief_loop())  # noqa: F841
