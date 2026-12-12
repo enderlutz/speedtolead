@@ -188,7 +188,7 @@ def test_06_failed_send_is_not_estimate_presented(db, monkeypatch, ghl_fake):
     assert lead.sales_stage == "new_lead" and not lead.seq_b_anchor_at
 
 
-def test_05_46_successful_send_presents_once_and_a_requote_keeps_the_first_anchor(db, monkeypatch, ghl_fake):
+def test_05_46_successful_send_presents_once_and_a_requote_moves_the_anchor(db, monkeypatch, ghl_fake):
     _seed_send(db)
     _bg(db, monkeypatch, sms_ok=True)
     db.expire_all()
@@ -196,9 +196,11 @@ def test_05_46_successful_send_presents_once_and_a_requote_keeps_the_first_ancho
     assert lead.sales_stage == "estimate_sent"
     first = lead.seq_b_anchor_at
     assert first and db.get(Estimate, "E").sent_by == "olga"
+    lead.seq_b_anchor_at = "2026-08-01T15:00:00+00:00"                          # pretend the first send was long ago
+    db.commit()
     ss.mark_estimate_sent(db, lead, actor="alanbonner", estimate_id="E")          # re-quote later
     db.expire_all()
-    assert db.get(Lead, "L").seq_b_anchor_at == first
+    assert db.get(Lead, "L").seq_b_anchor_at > "2026-08-01T15:00:00+00:00"   # B counts from the latest estimate
     assert db.query(SalesAuditLog).filter_by(lead_id="L", event="stage", to_value="estimate_sent").count() == 1
 
 

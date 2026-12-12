@@ -774,8 +774,10 @@ def test_walkthrough_means_two_package_names_on_a_real_call(db):
     assert walkthrough.find(db, lead.id, T0) is None                     # one package name is not a walkthrough
     _call(db, lead, T0 - timedelta(minutes=10), WALK, voicemail=True)
     assert walkthrough.find(db, lead.id, T0) is None                     # a voicemail never counts
-    _call(db, lead, T0 - timedelta(days=3), WALK)
-    assert walkthrough.find(db, lead.id, T0) is None                     # days before the estimate
+    _call(db, lead, T0 + timedelta(hours=5), WALK)
+    assert walkthrough.find(db, lead.id, T0) is None                     # a call well after the estimate
+    _call(db, lead, T0 - timedelta(days=30), WALK, by="G-LILLY")
+    assert walkthrough.find(db, lead.id, T0)["by"] == "Geoconda"        # any earlier call counts (Alan 2026-12-12)
     _call(db, lead, T0 - timedelta(minutes=5), WALK)
     assert walkthrough.find(db, lead.id, T0)["by"] == "olga"            # the Go High Level user on the call
     other = _lead(db)
@@ -813,6 +815,23 @@ def test_help_call_goes_to_whoever_did_the_walkthrough_else_lilly(db, clock, sen
     assert "It was great speaking with you today" in sends[0][2]                 # #1 used the walkthrough words
     t = _task(db, cold)
     assert t.assigned_to == "Geoconda" and "make sure you received your personalized estimate" in t.note
+
+
+def test_thank_you_names_the_right_day_for_the_call(db, clock, sends):
+    """Alan 2026-12-12 (Tammy, Shahir): called 12/11, follow-up 1 went 12/12 = "yesterday";
+    an older call = no day named."""
+    _seed_blueprint(db, approve=(0,))
+    _live(db)
+    _staff(db)
+    late, old = _lead(db), _lead(db)
+    _call(db, late, T0 - timedelta(minutes=5), WALK)
+    _call(db, old, T0 - timedelta(days=20), WALK)
+    for lead in (late, old):
+        run = fe.enroll(db, lead, "B", classification=3, anchor_at=T0.isoformat(), mode="live")
+        clock.now = T0 + timedelta(hours=23)                                    # next day 9 AM, under 24 h late
+        _tick(db, run)
+    assert "It was great speaking with you yesterday. Just wanted" in sends[0][2]
+    assert "It was great speaking with you. Just wanted" in sends[1][2]
 
 
 def test_backup_text_sends_itself_when_the_two_hours_run_out(db, clock, sends):

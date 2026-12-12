@@ -533,20 +533,22 @@ def test_promotion_speaks_only_when_approved_and_in_dates(db):
     assert v2.version == 2 and promotions.active(db, mid)["version"] == 1
 
 
-# ── the anchor (first successful send) ───────────────────────────────────
+# ── the anchor (latest successful send, Alan 2026-12-12) ────────────────
 
-def test_requote_anchor_keeps_the_first_send(db):
+def test_requote_anchor_follows_the_latest_send(db, monkeypatch):
     import uuid
     from database import Lead, Estimate
-    from services.sales_stage import mark_estimate_sent
+    from services import sales_stage
     lead = Lead(id=str(uuid.uuid4()), contact_name="Hypothetical", sales_owner="ghl")
     db.add(lead)
     db.add(Estimate(id=str(uuid.uuid4()), lead_id=lead.id, sent_at="2026-08-01T15:00:00+00:00"))
     db.commit()
-    mark_estimate_sent(db, lead, actor="sms_worker")
-    assert lead.seq_b_anchor_at == "2026-08-01T15:00:00+00:00"
-    mark_estimate_sent(db, lead, actor="sms_worker")
-    assert lead.seq_b_anchor_at == "2026-08-01T15:00:00+00:00"
+    monkeypatch.setattr(sales_stage, "_now", lambda: "2026-12-09T20:58:44+00:00")
+    sales_stage.mark_estimate_sent(db, lead, actor="sms_worker")
+    assert lead.seq_b_anchor_at == "2026-12-09T20:58:44+00:00"     # not the old 8/1 estimate
+    monkeypatch.setattr(sales_stage, "_now", lambda: "2026-12-11T21:39:25+00:00")
+    sales_stage.mark_estimate_sent(db, lead, actor="sms_worker")
+    assert lead.seq_b_anchor_at == "2026-12-11T21:39:25+00:00"     # Shylah Craig: Olga's re-send restarts the count
 
 
 def test_scheduled_send_stamps_ghl_owned_leads(db, monkeypatch):

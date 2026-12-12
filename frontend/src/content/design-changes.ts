@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-12", title: "Follow-ups count from the latest estimate; the thank-you names the right day",
+    what: "When we send a customer a new estimate before their follow-ups have started, the follow-ups start from that new estimate at follow-up 1, not from the first estimate weeks ago (before, a re-quoted customer could skip straight to follow-up 12). The thank-you text picks \"It was great speaking with you\" when anyone ever went over the packages with them on a real call, not only the day of the estimate. And it says \"today\" only when that call was today: the day before reads \"It was great speaking with you yesterday.\", older reads \"It was great speaking with you.\"" },
   { date: "2026-12-11", title: "Follow-up 1: new thank-you when we didn't get to talk",
     what: "When nobody went over the packages with the customer (missed call, voicemail, busy), the thank-you text 5 minutes after the estimate now reads: \"Hey Michael! Just wanted to thank you for taking the time to reach out to us and for considering Sterling for your fence staining project. We really appreciate it!\" The thank-you after a full walkthrough is unchanged." },
   { date: "2026-12-10", title: "Follow-up 9 (day 10): Saving You Time & Guesswork",

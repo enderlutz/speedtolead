@@ -390,8 +390,8 @@ def after_new_lead_committed(db, lead, *, actor: str = "intake") -> None:
 def mark_estimate_sent(db, lead, *, actor: str = "system", estimate_id: str = "") -> bool:
     """Estimate SUCCESSFULLY delivered (callers call this only after the text
     or email went out: never for a draft, a failed send or a preview).
-    Stamps who sent it and, the first time only, the Sequence B anchor (a
-    re-quote never moves it). The stage moves for dashboard-owned leads only.
+    Stamps who sent it and the Sequence B anchor (every send: B counts from
+    the latest estimate). The stage moves for dashboard-owned leads only.
     Alias: mark_estimate_presented."""
     try:
         stamped = False
@@ -401,16 +401,13 @@ def mark_estimate_sent(db, lead, *, actor: str = "system", estimate_id: str = ""
             if est is not None and not (est.sent_by or ""):
                 est.sent_by = actor
                 stamped = True
-        if lead is not None and not (getattr(lead, "seq_b_anchor_at", "") or ""):
-            # The FIRST successful send is the anchor (handoff 2026-12-05 §3):
-            # an older lead re-quoted today keeps its original estimate date.
-            now = _now()
-            first = ""
-            try:
-                first = _first_estimate_sent_at(db, lead)
-            except Exception:  # noqa: BLE001
-                first = ""
-            lead.seq_b_anchor_at = first if first and first < now else now
+        if lead is not None:
+            # The LATEST successful send is the anchor (Alan 2026-12-12, was
+            # the first send): a lead re-quoted today starts Sequence B from
+            # today's estimate (Shylah Craig: first estimate 12/9 while GHL
+            # owned her, Olga's 12/11 send started B at follow-up 5).
+            # A B run already going keeps its own anchor.
+            lead.seq_b_anchor_at = _now()
             stamped = True
         if stamped and not is_dashboard_owned(lead):
             db.commit()
@@ -538,15 +535,6 @@ def _estimate_sent_at(db, lead) -> str:
     return vals[-1] if vals else ""
 
 
-def _first_estimate_sent_at(db, lead) -> str:
-    from database import Estimate
-    rows = (db.query(Estimate.sent_at)
-            .filter(Estimate.lead_id == lead.id, Estimate.sent_at.isnot(None), Estimate.sent_at != "")
-            .all())
-    vals = sorted(r[0] for r in rows if r[0])
-    return vals[0] if vals else ""
-
-
 def derive_stage(db, lead) -> str:
     """The 5-stage value the existing data says this lead is in. Reads only."""
     from database import Estimate
@@ -597,7 +585,7 @@ def enroll_b_now(db, lead, now: datetime | None = None):
     """Start Sequence B for a dashboard lead whose estimate was just
     delivered. Same guards as enroll_due_b: never a second B, never a paid,
     do-not-contact or test lead, never when the follow-ups switch was off.
-    Anchor = the FIRST delivery (a re-quote never moves it)."""
+    Anchor = the LATEST delivery."""
     from database import FollowUpRun
     if lead is None or not is_dashboard_owned(lead) or (lead.sales_stage or "") != "estimate_sent":
         return None
@@ -611,7 +599,7 @@ def enroll_b_now(db, lead, now: datetime | None = None):
              .first())
     if any_b is not None or _is_paid(db, lead):
         return None
-    sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _first_estimate_sent_at(db, lead) \
+    sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _estimate_sent_at(db, lead) \
         or (lead.sales_stage_at or "") or _now()
     cls = 3 if _talked_60s(db, lead.id) else 2
     run = _engine_call("enroll", db, lead, "B", classification=cls, anchor_at=sent_at)
@@ -647,9 +635,9 @@ def enroll_due_b(db, now: datetime | None = None) -> list[dict]:
             continue
         if _is_paid(db, lead) or followups_off(db, lead):
             continue
-        # B's anchor is the FIRST successful presentation (a re-quote before
-        # day 0 ended never moves it).
-        sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _first_estimate_sent_at(db, lead) \
+        # B's anchor is the LATEST successful presentation (a re-quote
+        # before day 0 ended restarts day 0).
+        sent_at = (getattr(lead, "seq_b_anchor_at", "") or "") or _estimate_sent_at(db, lead) \
             or (lead.sales_stage_at or "")
         if not sent_at or not _b_due(sent_at, now):
             continue

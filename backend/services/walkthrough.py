@@ -20,7 +20,7 @@ from typing import Optional
 
 PACKAGES = ("essential", "signature", "legacy")
 NEED = 2                                   # package names said on the call
-BEFORE = timedelta(hours=24)               # how long before the estimate a walkthrough still counts
+BEFORE = timedelta(hours=24)               # colour/sender look-backs; find() reads every earlier call
 AFTER = timedelta(hours=4)                 # the call the estimate was sent from can land a little later
 
 
@@ -38,14 +38,14 @@ def packages_said(text: str) -> int:
 
 
 def find(db, lead_id: str, anchor: datetime) -> Optional[dict]:
-    """The newest walkthrough call around the estimate send (`anchor`), or
-    None. {"at": datetime, "by": dashboard username or "", "recording_id"}."""
+    """The newest walkthrough call on any call up to the estimate send
+    (`anchor`, plus AFTER), or None. {"at": datetime, "by": dashboard username or "", "recording_id"}."""
     from database import CallRecording, CallTranscript, User
     if not lead_id or anchor is None:
         return None
     if anchor.tzinfo is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
-    lo, hi = anchor - BEFORE, anchor + AFTER
+    hi = anchor + AFTER                    # every earlier call counts (Alan 2026-12-12: "all the calls")
     rows = (db.query(CallRecording.id, CallRecording.created_at, CallRecording.recorded_by, CallTranscript.full_text)
             .join(CallTranscript, CallTranscript.recording_id == CallRecording.id)
             .filter(CallRecording.lead_id == lead_id, CallRecording.is_voicemail.isnot(True))
@@ -53,7 +53,7 @@ def find(db, lead_id: str, anchor: datetime) -> Optional[dict]:
     best = None
     for rid, created, by, text in rows:
         at = _parse(created)
-        if at is None or not (lo <= at <= hi) or packages_said(text) < NEED:
+        if at is None or at > hi or packages_said(text) < NEED:
             continue
         if best is None or at > best[0]:
             best = (at, by or "", rid)

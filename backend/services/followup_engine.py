@@ -773,6 +773,30 @@ def _was_yesterday(sent_at: datetime, now: datetime) -> bool:
     return (now.astimezone(tz).date() - sent_at.astimezone(tz).date()).days == 1
 
 
+_SPEAKING_TODAY = "It was great speaking with you today."
+
+
+def _speaking_day(db, lead: Lead, run: FollowUpRun, text: str, now: datetime) -> str:
+    """#1's "It was great speaking with you today." only when the walkthrough
+    call was today (Houston); the day before = "yesterday", earlier = no day
+    (Alan 2026-12-12: Tammy and Shahir, called 12/11, restarted 12/12)."""
+    if _SPEAKING_TODAY not in (text or ""):
+        return text
+    try:
+        from services import walkthrough
+        anchor = _run_anchor(run)
+        found = walkthrough.find(db, lead.id, anchor) if anchor is not None else None
+    except Exception:  # noqa: BLE001 - unknown call time = no day named
+        found = None
+    at = (found or {}).get("at")
+    tz = ZoneInfo("America/Chicago") if ZoneInfo else timezone.utc
+    days = (now.astimezone(tz).date() - at.astimezone(tz).date()).days if at is not None else None
+    if days == 0:
+        return text
+    word = "It was great speaking with you yesterday." if days == 1 else "It was great speaking with you."
+    return text.replace(_SPEAKING_TODAY, word)
+
+
 def _actual_sends(run: FollowUpRun, n: int) -> Optional[dict]:
     """{earlier slot: when it actually went out} for a slot timed from an
     earlier slot's real send (#5 = 3 hours after #4 really went out, owner
@@ -1205,6 +1229,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                 if bp_out is not None and video_at is not None and not _was_yesterday(video_at, due):
                     bp_out = (bp_out[0], bp_out[1].replace("we sent you yesterday", "we sent you"),
                               *bp_out[2:])
+                if bp_out is not None and int(bp_ref.get("slot") or 0) == 1:
+                    bp_out = (bp_out[0], _speaking_day(db, lead, run, bp_out[1], now), *bp_out[2:])
             if why:
                 if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
                                "blocked_unapproved") is None:
