@@ -413,5 +413,12 @@ def minute(db) -> dict:
     except Exception as e:  # noqa: BLE001
         db.rollback()
         logger.warning(f"fast_sync: first texts failed: {e}")
+    missed = 0
+    try:
+        from services.first_text import sweep_missed
+        missed = sweep_missed(db)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"fast_sync: missed-ping sweep failed: {e}")
     return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted,
-            "first_texts": first}
+            "first_texts": first, "missed_pings": missed}

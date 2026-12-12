@@ -133,3 +133,86 @@ def test_switch_off_does_nothing(db, monkeypatch):
 
 def test_other_location_ignored(db, on):
     assert ft.handle_form_fill("C1", "WOODLANDS")["status"] == "ignored"
+
+
+# ── the safety net: a form lead the ping never brought in (Alan 2026-12-12) ──
+
+@pytest.fixture
+def net(db, on, monkeypatch):
+    from database import SystemConfig
+    from services import ghl, after_pay_hooks
+    calls, state = on
+    row = db.query(SystemConfig).filter(SystemConfig.key == "dashboard_first_text_on").one()
+    row.updated_at = "2026-12-11T00:00:00+00:00"          # switched on before these fills
+    db.commit()
+    recent = {"list": [_contact(dateAdded="2026-12-11T01:01:39Z")]}
+    ghl_msgs = {"list": []}
+    alerts = []
+    monkeypatch.setattr(ghl, "get_contacts", lambda loc, max_contacts=0: [dict(c) for c in recent["list"]])
+    monkeypatch.setattr(ghl, "get_conversations", lambda cid, loc=None: [{"id": "conv"}])
+    monkeypatch.setattr(ghl, "get_conversation_messages", lambda conv, loc=None: ghl_msgs["list"])
+    monkeypatch.setattr(after_pay_hooks, "alert_alan", lambda text: alerts.append(text))
+    ft._warned.clear()
+    return calls, state, recent, ghl_msgs, alerts
+
+
+def test_missed_ping_gets_card_text_and_a_warning(db, net):
+    calls, state, recent, _, alerts = net
+    fill = datetime(2026, 12, 11, 1, 1, 39, tzinfo=UTC)
+    from datetime import timedelta
+    assert ft.sweep_missed(db, now=fill + timedelta(minutes=2)) == 0      # still inside the 3 minutes
+    assert alerts == []
+    later = fill + timedelta(minutes=3, seconds=5)
+    assert ft.sweep_missed(db, now=later) == 1
+    from database import Lead
+    db.expire_all()
+    lead = db.query(Lead).filter(Lead.ghl_contact_id == "C1").one()
+    assert lead.sales_stage == "new_lead" and lead.sales_opp_id == "opp1"
+    assert len(alerts) == 1 and "ping never reached" in alerts[0] and "sent the first text itself" in alerts[0]
+    ft.send_due(db, now=later + timedelta(minutes=2))
+    assert calls["sms"] == [("C1", ft.first_text("questions", "Patrick"))]
+    # Next minute: already in, nothing more, no second warning.
+    assert ft.sweep_missed(db, now=later + timedelta(minutes=1)) == 0
+    assert len(alerts) == 1 and calls["create"] == 1
+
+
+def test_ping_that_arrived_is_left_alone(db, net):
+    from datetime import timedelta
+    calls, _, _, _, alerts = net
+    fill = datetime(2026, 12, 11, 1, 1, 39, tzinfo=UTC)
+    ft.handle_form_fill("C1", "LOC", now=fill)                             # the ping worked
+    assert ft.sweep_missed(db, now=fill + timedelta(minutes=5)) == 0
+    assert alerts == [] and calls["create"] == 1
+
+
+def test_any_form_counts_but_not_other_contacts(db, net):
+    from datetime import timedelta
+    _, _, recent, _, alerts = net
+    added = "2026-12-11T01:01:39Z"
+    recent["list"] = [
+        _contact(id="X1", form_id="", dateAdded=added),                              # a text, a call, a crew member
+        _contact(id="X2", form_id="999", form="Some form nobody wired", dateAdded=added),
+        _contact(id="X3", form_id="", tags=["website-lead"], dateAdded=added),
+        _contact(id="X4", dateAdded="2026-12-10T20:00:00Z"),                         # before the switch
+    ]
+    assert ft.is_intake_lead(recent["list"][1]) and ft.is_intake_lead(recent["list"][2])
+    assert not ft.is_intake_lead(recent["list"][0])
+    ft.sweep_missed(db, now=datetime(2026, 12, 11, 1, 5, tzinfo=UTC))
+    assert len(alerts) == 2
+
+
+def test_ghl_already_texted_means_card_but_no_second_text(db, net):
+    from datetime import timedelta
+    calls, _, _, ghl_msgs, alerts = net
+    ghl_msgs["list"] = [{"direction": "outbound", "body": "Hi Patrick! this is Amy with Sterling Fence Staining."}]
+    later = datetime(2026, 12, 11, 1, 5, tzinfo=UTC)
+    assert ft.sweep_missed(db, now=later) == 1
+    ft.send_due(db, now=later + timedelta(minutes=5))
+    assert calls["sms"] == [] and calls["create"] == 1
+    assert "already sent the first text" in alerts[0]
+
+
+def test_net_does_nothing_with_the_switch_off(db, monkeypatch):
+    from services import ghl
+    monkeypatch.setattr(ghl, "get_contacts", lambda *a, **k: pytest.fail("GHL read with the switch off"))
+    assert ft.sweep_missed(db) == 0

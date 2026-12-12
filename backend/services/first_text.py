@@ -166,7 +166,7 @@ def _safe_handle(contact_id: str, location_id: str, kind: str = "") -> None:
 
 
 def handle_form_fill(contact_id: str, location_id: str = "", *, kind: str = "",
-                     now: datetime | None = None) -> dict:
+                     now: datetime | None = None, send_text: bool = True) -> dict:
     """`kind` is the text GHL's branch picked ("sides" or "questions"); when
     GHL sends none, the contact's latest form decides, as P01's triggers do."""
     from config import get_settings
@@ -190,7 +190,7 @@ def handle_form_fill(contact_id: str, location_id: str = "", *, kind: str = "",
             lead = _make_lead(db, contact, loc, shadow=lead)
         _record_fill(db, lead, contact, now)
         card = _ensure_card(db, lead)
-        queued = _queue_text(db, lead, contact, now, kind)
+        queued = _queue_text(db, lead, contact, now, kind) if send_text else ""
         db.commit()
         _after(lead.id, contact_id, loc, is_new)
         logger.info("first_text: %s lead %s (card %s, text %s)", "new" if is_new else "repeat",
@@ -377,6 +377,116 @@ def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool) -> Non
             fn()
         except Exception as e:  # noqa: BLE001
             logger.warning("first_text: %s failed for %s: %s", label, lead_id, e)
+
+
+# ── the safety net (Alan, 2026-12-12: "we aren't missing any leads") ────
+# Once GHL stops making cards, the poller can't see a new form lead: the
+# only way in is the form-fill ping. If that ping is set up wrong (or GHL
+# drops it), the lead would get no card and no first text. So every minute
+# the dashboard reads the newest GHL contacts; a form lead added 3+ minutes
+# ago that the ping never brought in gets its card and its first text from
+# here, and Alan gets a text saying the ping is broken.
+
+GRACE = timedelta(minutes=3)
+LOOK_BACK = timedelta(minutes=60)
+RECENT = 100                       # one GHL call: the newest 100 contacts
+
+WEBSITE_TAG = "website-lead"
+
+_warned: dict[str, datetime] = {}   # contact id -> when Alan was told (one text per miss)
+
+
+def is_intake_lead(contact: dict) -> bool:
+    """Any form, every form (Alan, 2026-12-12: "every single form"), plus
+    website leads. Only brand-new contacts are looked at, so a past customer
+    filling the review form is not a new lead."""
+    fid, _ = form_of(contact)
+    if fid:
+        return True
+    return WEBSITE_TAG in [str(t).strip().lower() for t in (contact.get("tags") or [])]
+
+
+def _came_in(db, contact_id: str) -> bool:
+    """True once the form-fill path (ping or this net) recorded the fill."""
+    from database import Lead
+    lead = db.query(Lead).filter(Lead.ghl_contact_id == contact_id).first()
+    if lead is None:
+        return False
+    try:
+        return bool(json.loads(lead.form_data or "{}").get("form_fills"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _ghl_already_texted(contact_id: str, location_id: str) -> bool:
+    """GHL sent its own intro (the old P01 still running): don't send a second."""
+    from services import ghl
+    from services.intake import is_intro_text
+    for conv in ghl.get_conversations(contact_id, location_id) or []:
+        for m in ghl.get_conversation_messages(conv.get("id") or "", location_id) or []:
+            if str(m.get("direction") or "").lower() == "outbound" and is_intro_text(m.get("body")):
+                return True
+    return False
+
+
+def _tell_alan(text: str) -> None:
+    try:
+        from services.after_pay_hooks import alert_alan
+        alert_alan(text)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("first_text: alert to Alan failed: %s", e)
+
+
+def _switched_on_at(db) -> datetime | None:
+    """When dashboard_first_text_on was last set: leads from before it came
+    in through GHL's old P01 and are not misses."""
+    from database import SystemConfig
+    from services import sales_flags
+    row = db.query(SystemConfig).filter(SystemConfig.key == sales_flags.DASHBOARD_FIRST_TEXT).first()
+    return _parse(row.updated_at) if row is not None and row.updated_at else None
+
+
+def sweep_missed(db, *, now: datetime | None = None) -> int:
+    """Catch form leads the ping never brought in. Returns how many."""
+    from config import get_settings
+    from services import ghl
+    if not is_on(db):
+        return 0
+    now = now or _now()
+    since = _switched_on_at(db)
+    loc = get_settings().ghl_location_id
+    contacts = ghl.get_contacts(loc, max_contacts=RECENT)
+    for k in [k for k, t in _warned.items() if now - t > LOOK_BACK * 2]:
+        _warned.pop(k, None)
+    caught = 0
+    for c in contacts:
+        cid = str(c.get("id") or "")
+        added = _parse(c.get("dateAdded") or "")
+        if not cid or added is None or not (now - LOOK_BACK <= added <= now - GRACE):
+            continue
+        if since is None or added < since:
+            continue
+        if cid in _warned or not is_intake_lead(c) or _came_in(db, cid):
+            continue
+        name = (c.get("contactName") or f"{c.get('firstName') or ''} {c.get('lastName') or ''}").strip() or "A new lead"
+        ghl_texted = _ghl_already_texted(cid, loc)
+        try:
+            out = handle_form_fill(cid, loc, now=now, send_text=not ghl_texted)
+        except Exception as e:  # noqa: BLE001
+            out = {"status": "error", "reason": str(e)[:120]}
+        _warned[cid] = now
+        if out.get("status") == "ok":
+            caught += 1
+            did = ("put them on New lead. GHL had already sent the first text."
+                   if ghl_texted else "put them on New lead and sent the first text itself.")
+            _tell_alan(f"\u26a0\ufe0f {name} filled a form but GHL's ping never reached the dashboard. "
+                       f"The dashboard caught it 3 minutes later and {did} Check the GHL workflow.")
+        else:
+            _tell_alan(f"\u26a0\ufe0f {name} filled a form but GHL's ping never reached the dashboard, "
+                       f"and the dashboard couldn't add them ({out.get('reason') or 'unknown'}). "
+                       f"Text them and add them by hand.")
+        logger.warning("first_text: missed ping for %s -> %s", cid, out)
+    return caught
 
 
 # ── the sender (every minute) ────────────────────────────────────────────
