@@ -1761,6 +1761,17 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
                      startHeight={job.measure_height || 6} onSaved={reloadAfterRuns} />
       ) : null}
 
+      {/* A&T extras the cleaner photographs (Property Care, 2026-12-12).
+          Right above "Still needed", before the cleaner's part (Alan,
+          2026-12-13): open until the after-cleaning photos are in, then it
+          folds up (a tap opens it again). */}
+      {!pwMode && !job.no_cleaning ? (
+        <PropertyInspectionPanel leadId={leadId} photos={photos} manager={manager}
+          cleaningDone={(photos["clean_after"] || []).length > 0}
+          queuedCount={(section) => queued.filter((x) => x.section === section).length}
+          upload={(section, files) => upload(section, files)} reload={load} />
+      ) : null}
+
       {/* What still has to happen. A checklist, never a lock — a crew in
           somebody's garden must always be able to save what they have. */}
       {blockers.length > 0 ? (
@@ -1912,13 +1923,6 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         {renderStep("stain_after")}
 
       {almostPanel}
-
-      {/* A&T extras the cleaner photographs (Property Care, 2026-12-12). */}
-      {!job.no_cleaning ? (
-        <PropertyInspectionPanel leadId={leadId} photos={photos} manager={manager}
-          queuedCount={(section) => queued.filter((x) => x.section === section).length}
-          upload={(section, files) => upload(section, files)} reload={load} />
-      ) : null}
 
       {heardPanel}
 

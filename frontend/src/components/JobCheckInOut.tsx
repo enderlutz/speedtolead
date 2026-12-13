@@ -165,7 +165,7 @@ export function CheckInCard({ v, pending, task, setTask, upload, uploading }: {
       ) : (
         <>
           <p className="text-sm font-bold uppercase tracking-[0.12em] text-bronze">1 · {tr("I'm here")}</p>
-          <p className="mt-0.5 text-lg font-bold leading-snug">{tr("Take 5 photos of the fence before you start.")}</p>
+          <p className="mt-0.5 text-lg font-bold leading-snug">{tr("Take a photo of every side of the fence we're doing before you start.")}</p>
           {!v.task ? (
             <div className="mt-3">
               <p className="mb-1.5 text-base font-semibold">{tr("What are you doing today?")} <span className="font-normal text-black/60">{tr("Pick all that apply")}</span></p>
@@ -320,7 +320,7 @@ export function LeaveBar({ leadId, v, job, task, pending, upload, uploading, onL
                 ) : null}
               </div>
             ) : null}
-            <p className="mt-4 text-lg font-bold leading-snug">{tr("Take 5 photos of what you did before you leave.")}</p>
+            <p className="mt-4 text-lg font-bold leading-snug">{tr("Take a photo of every side of the fence you did before you leave.")}</p>
             <div className="mt-2 space-y-2">
               <Count n={after} need={v.need} />
               {earlier && lday !== v.today ? null
@@ -410,15 +410,14 @@ export function WhoWasHere({ v }: { v: JobVisitsPayload | null }) {
  *  On My Schedule and on top of every job. */
 export function CrewRules({ compact = false }: { compact?: boolean }) {
   const steps: [string, string, string][] = [
-    ["📸", "When you get there", "5 photos of what you're starting: before cleaning, or before staining."],
-    ["🛠️", "While you work", "Take the photos as you do the job, not later."],
-    ["✅", "When you leave", "5 photos of what you finished, then Check out."],
+    ["📸", "When you get there", "A photo of every side of the fence we're doing, before you start."],
+    ["✅", "When you leave", "A photo of every side of the fence you did, then Check out."],
   ];
   return (
     <section className="rounded-2xl border-2 border-ink bg-white p-4">
       <p className="text-[15px] font-black uppercase tracking-[0.08em]">{tr("Every person, every job")}</p>
       <p className="mt-0.5 text-[15px] font-semibold text-rose-700">{tr("Each of you on your own phone, even if you came together.")}</p>
-      <ol className={cn("mt-2.5 grid gap-2", compact ? "" : "sm:grid-cols-3")}>
+      <ol className={cn("mt-2.5 grid gap-2", compact ? "" : "sm:grid-cols-2")}>
         {steps.map(([icon, title, text], i) => (
           <li key={title} className="flex items-start gap-2.5 rounded-xl bg-[#F4EEE1] p-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-ink text-base font-black text-white">{i + 1}</span>

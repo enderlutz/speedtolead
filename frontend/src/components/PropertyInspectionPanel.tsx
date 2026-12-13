@@ -36,17 +36,22 @@ function Thumb({ leadId, photo, onDelete }: { leadId: string; photo: CompanyCamP
   );
 }
 
-export default function PropertyInspectionPanel({ leadId, photos, queuedCount, upload, reload, manager }: {
+export default function PropertyInspectionPanel({ leadId, photos, queuedCount, upload, reload, manager, cleaningDone = false }: {
   leadId: string;
   photos: Record<string, CompanyCamPhoto[]>;
   queuedCount: (section: string) => number;
   upload: (section: string, files: FileList | File[] | null) => Promise<void>;
   reload: () => Promise<void> | void;
   manager: boolean;
+  /** The cleaner's after-cleaning photos are in: the box folds up. */
+  cleaningDone?: boolean;
 }) {
   const [st, setSt] = useState<PcCrewState | null>(null);
   const [busy, setBusy] = useState(false);
   const [cant, setCant] = useState(false);
+  // null = follow the job (open until the after-cleaning photos are in);
+  // a tap on the header sets it by hand.
+  const [openByHand, setOpenByHand] = useState<boolean | null>(null);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
 
   const load = useCallback(async () => {
@@ -86,6 +91,8 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
 
   return (
     <Panel icon={Home} accent={ACCENT.bronze}
+           collapsed={openByHand === null ? cleaningDone : !openByHand}
+           onToggle={() => setOpenByHand(openByHand === null ? cleaningDone : !openByHand)}
            title={tr("Property Inspection Photos")}
            sub={tr("Select any areas that could benefit from cleaning. Upload clear photos showing the dirt or buildup.")}
            right={submitted ? (
