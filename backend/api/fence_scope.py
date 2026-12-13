@@ -438,8 +438,9 @@ def _unfinished_steps(lead) -> list[str]:
     reaches a customer, so the last word belongs here.
     """
     missing = []
-    if not (lead.fence_scope_enhanced or lead.fence_scope_use_ai):
-        missing.append("Step 1: the photo hasn't been enhanced yet.")
+    # Enhancing (brighten / drone view) is optional (Alan, 2026-11-07 on the
+    # screen, 2026-12-13 here): this check was left behind and still refused
+    # Send with "Step 1: the photo hasn't been enhanced yet."
     if _segment_count(lead) == 0:
         missing.append("Step 2: no fence has been marked on the photo yet.")
     return missing
