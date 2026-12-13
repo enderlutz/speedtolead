@@ -250,6 +250,11 @@ def state(db, p: Proposal, lead: Lead, ests: list[Estimate]) -> dict:
         "regular": {k: regular_price(v) for k, v in tiers.items()} if tiers else None,
         "reserved": {
             "kind": paid.kind, "tier": paid.job_tier or "", "paid_at": paid.paid_at, "option_id": paid.option_id or "",
+            # The total they agreed to when they paid. Every link of theirs
+            # shows this, so an older or newer link can't show another price
+            # (Fence owner paid $4,151.40 on the emailed link while the texted
+            # one still said $3,321.12, Alan, 2026-12-13).
+            "job_total": round(paid.job_total_cents / 100, 2) if paid.job_total_cents else None,
             "after_url": hooks.after_url(paid.token),
         } if paid else None,
         "open_link": {"kind": opened.kind, "tier": opened.job_tier or "", "url": hooks.pay_url(opened.token)} if opened else None,

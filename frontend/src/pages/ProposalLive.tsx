@@ -25,7 +25,7 @@ type Payload = {
   regular: { essential: number; signature: number; legacy: number } | null;
   sent_on: string; has_scope: boolean; token: string; number: string;
   good_through: string; price_days: number; expired: boolean;
-  reserved: { kind: string; tier: string; paid_at: string | null; after_url: string } | null;
+  reserved: { kind: string; tier: string; paid_at: string | null; after_url: string; job_total?: number | null } | null;
   open_link: { kind: string; tier: string; url: string } | null;
   options?: { id: string; label: string; note: string; feet: number; sides: string[];
     tiers: { essential: number; signature: number; legacy: number } | null;
@@ -62,7 +62,7 @@ export default function ProposalLive() {
             name: p.name, address: p.address, feet: p.feet, sides: sidesInWords(p.sides), tiers: p.tiers,
             scopeUrl: p.has_scope ? `${BASE}/api/public/proposal/${encodeURIComponent(token || "")}/scope` : null,
             sentOn: p.sent_on, number: p.number, goodThrough: p.good_through, priceDays: p.price_days, expired: p.expired, regular: p.regular,
-            reserved: p.reserved ? { kind: p.reserved.kind, tier: p.reserved.tier as PkgKey, afterUrl: p.reserved.after_url, optionId: (p.reserved as { option_id?: string }).option_id || "" } : null,
+            reserved: p.reserved ? { kind: p.reserved.kind, tier: p.reserved.tier as PkgKey, afterUrl: p.reserved.after_url, optionId: (p.reserved as { option_id?: string }).option_id || "", jobTotal: p.reserved.job_total ?? null } : null,
             // Each option's own frozen prices and drawing (one proposal, several prices).
             options: (p.options ?? []).map((o) => ({
               id: o.id, label: o.label, note: o.note, feet: o.feet, sides: sidesInWords(o.sides), tiers: o.tiers, regular: o.regular,

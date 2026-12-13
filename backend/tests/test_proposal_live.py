@@ -156,6 +156,8 @@ def test_a_paid_deposit_means_both_doors_go_to_the_after_page(db, quiet):
     db.commit()
     out = pl.get_live(p.token, _Req())
     assert out["reserved"]["tier"] == "signature" and "/after/" in out["reserved"]["after_url"]
+    # Every link of theirs carries the total they agreed to (Fence owner, 2026-12-13).
+    assert out["reserved"]["job_total"] == 1200.0
     door = pl.reserve(p.token, pl.DoorBody(tier="legacy"), _Req())
     assert door["reserved"] is True and "/after/" in door["url"]
     assert db.query(PayLink).filter(PayLink.lead_id == lead.id).count() == 1

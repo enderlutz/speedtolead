@@ -45,7 +45,7 @@ export type Live = {
   // is already reserved (a paid deposit or a financed job).
   number?: string; goodThrough?: string; priceDays?: number; expired?: boolean;
   regular?: Record<PkgKey, number> | null;
-  reserved?: { kind: string; tier: PkgKey | ""; afterUrl: string; optionId?: string } | null;
+  reserved?: { kind: string; tier: PkgKey | ""; afterUrl: string; optionId?: string; jobTotal?: number | null } | null;
   // More than one priced choice on one proposal (Alan, 2026-10-13). Each
   // carries its own frozen prices, feet, sides and drawing.
   options?: LiveOption[];
@@ -665,7 +665,17 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
   // regular prices are the prices, and nothing is crossed out (the deadline
   // is real, Alan, 2026-10-11).
   const expired = !!live?.expired;
-  const discount = !expired;
+  const reserved = live?.reserved ?? null;
+  // Once they've paid, every link of theirs shows the price they paid
+  // (Alan, 2026-12-13): Fence owner paid $4,151.40 on the emailed link after
+  // its price ended, while the texted link still showed 20% off $3,321.12.
+  // Paid at anything but the 20%-off price = regular prices, nothing crossed
+  // out, and the package they paid for shows exactly what they paid.
+  const paidTier = reserved?.tier || "";
+  const paidTotal = paidTier && reserved?.jobTotal ? reserved.jobTotal : null;
+  const paidOffDiscount = paidTotal != null && !!paidTier && !!live?.tiers && Math.abs(paidTotal - live.tiers[paidTier]) >= 0.01;
+  const regularPrices = expired || paidOffDiscount;
+  const discount = !regularPrices;
   const copyV2 = PACKAGE_COPY_V2_LIVE || !dressed;
   const coatDaysLeft = SECOND_COAT_LIVE || !dressed ? secondCoatDaysLeft() : null;
   const repairPriceList = REPAIRS_PRICE_LIST_LIVE || !dressed;
@@ -673,9 +683,9 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
   const packages = useMemo(() => PACKAGES.map((p) => {
     if (!live?.tiers) return p;
     const regular = live.regular?.[p.key] ?? Math.round((live.tiers[p.key] / 0.8) * 100) / 100;
-    return live.expired ? { ...p, price: regular, regular } : { ...p, price: live.tiers[p.key], regular };
-  }), [live, copyV2]);
-  const reserved = live?.reserved ?? null;
+    if (paidTotal != null && p.key === paidTier) return { ...p, price: paidTotal, regular: regularPrices ? paidTotal : regular };
+    return regularPrices ? { ...p, price: regular, regular } : { ...p, price: live.tiers[p.key], regular };
+  }), [live, copyV2, paidTotal, paidTier, regularPrices]);
 
   // The staff mockup has a Phone/Full toggle. The customer's page follows
   // their real screen: a phone stacks the packages, a laptop or tablet
