@@ -165,7 +165,7 @@ export function CheckInCard({ v, pending, task, setTask, upload, uploading }: {
       ) : (
         <>
           <p className="text-sm font-bold uppercase tracking-[0.12em] text-bronze">1 · {tr("I'm here")}</p>
-          <p className="mt-0.5 text-lg font-bold leading-snug">{tr("Take a photo of every side of the fence we're doing before you start.")}</p>
+          <p className="mt-0.5 text-lg font-bold leading-snug">{tr("Take a photo of every side of the fence we're doing before you start, and of anything damaged: broken pickets, rot, loose boards.")}</p>
           {!v.task ? (
             <div className="mt-3">
               <p className="mb-1.5 text-base font-semibold">{tr("What are you doing today?")} <span className="font-normal text-black/60">{tr("Pick all that apply")}</span></p>
@@ -410,7 +410,7 @@ export function WhoWasHere({ v }: { v: JobVisitsPayload | null }) {
  *  On My Schedule and on top of every job. */
 export function CrewRules({ compact = false }: { compact?: boolean }) {
   const steps: [string, string, string][] = [
-    ["📸", "When you get there", "A photo of every side of the fence we're doing, before you start."],
+    ["📸", "When you get there", "A photo of every side of the fence we're doing, before you start. Also a photo of anything damaged: broken pickets, rot, loose boards."],
     ["✅", "When you leave", "A photo of every side of the fence you did, then Check out."],
   ];
   return (
