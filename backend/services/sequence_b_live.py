@@ -118,13 +118,18 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
             walked, color = False, "unknown"
     liked = ""
     try:                               # #3: the color they liked first, then same age, then closest area
-        from services import company_cam, project_examples
+        from services import project_examples
         liked = booking_color(lead)
         if not liked and anchor is not None:
             from services import walkthrough
             liked = walkthrough.color_liked(db, getattr(lead, "id", ""), anchor)
-        match = project_examples.match_for(db, company_cam.fence_age(db, lead), project_examples.job_city(lead),
-                                           color=liked, package=booking_tier(lead))
+        # v20 (Alan 2026-12-13): fence ages are the AI's sensible read of each whole conversation,
+        # the featured job's real town and real finish day, worded from the send moment (now).
+        from services import fence_age_ai
+        theirs = fence_age_ai.read(db, getattr(lead, "id", ""))
+        match = project_examples.great_idea_pick(db, theirs, project_examples.job_city(lead),
+                                                 color=liked, package=booking_tier(lead), now=now,
+                                                 exclude_lead=getattr(lead, "id", ""))
     except Exception:  # noqa: BLE001 - no match = the plain color text
         match = None
     return bp.LeadFacts(

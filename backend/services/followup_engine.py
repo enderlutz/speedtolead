@@ -636,6 +636,8 @@ def _advance_run(db, run: FollowUpRun) -> None:
 # Legacy runs (family '') never reach this code.
 
 FAMILY_MISSED_AFTER = timedelta(hours=24)
+# A Sequence B step whose saved wording is older than the code waits this long and looks again.
+BLUEPRINT_HOLD = timedelta(minutes=10)
 # Blueprint slot -> how long after the customer's call ends it may go
 # (services/call_live.py). #1 thank-you: 5 minutes after the call.
 # #2 help call: only once the call is over.
@@ -917,7 +919,7 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     if kind == "call_task":
         note = "\n\n".join(f"{t.variant.when}:\n{t.rendered.text}" for t in touches if not t.blocked)
         return "", ("", note, [], {})
-    if first.send_kind == "mms" and first.variant.key in ("matched_project", "matched_any_age"):
+    if first.send_kind == "mms" and first.variant.key in bp.GREAT_IDEA_KEYS:
         # #3: the picture comes from the approved job the wording names.
         photos = list((facts.project_match or {}).get("photos") or [])
         if not photos:
@@ -1205,6 +1207,17 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                 if bp_out is not None and video_at is not None and not _was_yesterday(video_at, due):
                     bp_out = (bp_out[0], bp_out[1].replace("we sent you yesterday", "we sent you"),
                               *bp_out[2:])
+            if why == "blueprint_changed":
+                # The saved steps are from an older blueprint (the minutes between a deploy and
+                # the steps' rebuild). Hold the step and look again shortly, never skip it:
+                # skipping would lose that follow-up for good. Nothing is claimed, so it goes
+                # once, a few minutes late, after the rebuild (2026-12-13).
+                hold_to = (now + BLUEPRINT_HOLD).astimezone(timezone.utc).isoformat()
+                run.next_due_at = hold_to
+                run.paused_reason = f"{_RESCHEDULED_PREFIX}{pos}:{hold_to}"
+                _family_event(db, run, "rescheduled", {**base, "reason": why, "to": hold_to},
+                              outcome="held:blueprint_changed")
+                return
             if why:
                 if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
                                "blocked_unapproved") is None:
@@ -1813,6 +1826,12 @@ def tick() -> dict:
     _SENT_THIS_TICK.clear()
     db = get_db()
     try:
+        try:                                   # follow-up 3's phone test, when one is asked for
+            from services import fu3_phone_test
+            fu3_phone_test.run_if_requested(db)
+        except Exception as e:  # noqa: BLE001 - the test never stops the tick
+            db.rollback()
+            logger.warning(f"FU3 phone test failed: {e}")
         master_on = is_master_on(db)
         # Always log so we know the loop is alive.
         if not master_on:

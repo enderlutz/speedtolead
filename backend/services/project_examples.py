@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 PUBLIC_FIELDS = ("id", "neighbourhood", "city", "zip_code", "wood_type", "fence_age", "stain_color",
                  "stain_brand", "package", "scope", "sqft", "completed_on", "repairs", "assets")
@@ -656,3 +656,266 @@ def set_job_age(db, lead_id: str, age: str, *, actor: str) -> dict:
     except Exception as e:  # noqa: BLE001 - GHL copy never fails the save
         logging.getLogger(__name__).warning(f"piggy bank: GHL fence age copy for {lead_id} failed: {e}")
     return {"fence_age": age, "bracket": age_bracket(age), "estimates": estimates, "examples": examples}
+
+
+# ── Follow-up 3 v20: "I have a great idea for your fence" (Alan, 2026-12-13) ──
+# The text names the featured job's REAL town and the real Houston day its
+# staining was finished ("last Tuesday in League City"). Fence ages are the
+# AI's sensible read of each conversation (services/fence_age_ai); "about
+# the same age as yours" only when the two estimates are close. The day,
+# town and after photo are never guessed: a job failing one is skipped.
+
+HOUSTON_TZ = "America/Chicago"
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+
+
+def _houston(ts):
+    """A stored time (ISO text or datetime, UTC when no zone) -> Houston datetime, or None."""
+    from zoneinfo import ZoneInfo
+    if ts is None or ts == "":
+        return None
+    if isinstance(ts, str):
+        try:
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(ZoneInfo(HOUSTON_TZ))
+
+
+def relative_day(finished, now) -> str:
+    """How a person says when the job was finished, counted from the send
+    moment in Houston: "today", "yesterday", "earlier this week", "last
+    Tuesday" (last week's Tuesday, at most 7 days ago), "last week", else
+    "on November 19" (", 2025" when another year). "" for a day in the future.
+    `finished` is a date (Houston) or a time; `now` a time."""
+    from datetime import date as _date
+    n = _houston(now)
+    if n is None:
+        return ""
+    if isinstance(finished, datetime) or isinstance(finished, str):
+        f = _houston(finished)
+        if f is None or f > n:                 # "today" only once it's really done
+            return ""
+        f = f.date()
+    elif isinstance(finished, _date):
+        f = finished
+    else:
+        return ""
+    today = n.date()
+    delta = (today - f).days
+    if delta < 0:
+        return ""
+    if delta == 0:
+        return "today"
+    if delta == 1:
+        return "yesterday"
+    week_start = today - timedelta(days=today.weekday())          # weeks start on Monday
+    if f >= week_start:
+        return "earlier this week"
+    if f >= week_start - timedelta(days=7):
+        return f"last {_WEEKDAYS[f.weekday()]}" if delta <= 7 else "last week"
+    day = f"{_MONTHS[f.month - 1]} {f.day}"
+    return f"on {day}" if f.year == today.year else f"on {day}, {f.year}"
+
+
+def project_city(db, row) -> str:
+    """The featured job's real town: the town written on its address, else
+    the town for its zip (say_it's list). An example typed by hand (no
+    customer) uses the town a person typed and approved. "" = unknown."""
+    lead = None
+    if getattr(row, "lead_id", ""):
+        from database import Lead
+        lead = db.query(Lead).filter(Lead.id == row.lead_id).first()
+    if lead is not None:
+        from services.say_it import area_for
+        from services.sequence_b_live import city_from_address
+        c = city_from_address(getattr(lead, "address", "") or "")
+        if c:
+            return " ".join(w[:1].upper() + w[1:].lower() for w in c.split())
+        return area_for(lead) or ""
+    return " ".join(str(row.city or "").split())
+
+
+def finish_moment(db, row, photo_ref: str):
+    """(Houston date staining was finished, why-not). For one of our jobs:
+    the day the job was marked finished (company_cam_jobs.completed_at, in
+    Houston time), and only when the after photo the text carries was taken
+    that same Houston day (else the photo may be a touch-up or another day,
+    so the job is skipped). An example typed by hand: the finish day a person
+    typed and approved."""
+    from datetime import date as _date
+    if photo_ref.startswith(JOB_PHOTO) and getattr(row, "lead_id", ""):
+        from database import CompanyCamJob, CompanyCamPhoto
+        job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == row.lead_id).first()
+        done = _houston(getattr(job, "completed_at", None)) if job is not None else None
+        if done is None:
+            return None, "job not marked finished"
+        p = db.query(CompanyCamPhoto.taken_at, CompanyCamPhoto.uploaded_at).filter(
+            CompanyCamPhoto.id == photo_ref[len(JOB_PHOTO):]).first()
+        shot = _houston((p.taken_at or p.uploaded_at) if p is not None else None)
+        if shot is None or shot.date() != done.date():
+            return None, "the photo's day and the finish day don't match"
+        return done, ""
+    try:
+        return _date.fromisoformat(str(row.completed_on or "")[:10]), ""
+    except ValueError:
+        return None, "no finish day"
+
+
+def great_idea_pool(db, now=None, *, ai_budget: int = 5) -> list[dict]:
+    """Every approved job follow-up 3 could show, with the facts the text
+    states, each one checked: an after photo, the real town and the real
+    finish day. Jobs failing a check are left out (`skipped` says why on the
+    preview). Each job's fence age is the same AI read as a customer's
+    (services/fence_age_ai), from that job's own customer conversation;
+    at most `ai_budget` jobs not read before are read per call (the rest
+    show no age until a later call reads them). Newest finish first."""
+    from database import ProjectExample
+    from services import fence_age_ai
+    now = now or datetime.now(timezone.utc)
+    out = []
+    budget = [max(0, int(ai_budget))]
+    for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all():
+        refs = after_photo_refs(db, r)
+        urls = dict(_photo_refs(r))
+        item = {"id": r.id, "lead_id": r.lead_id or "", "color": (r.stain_color or "").split("·")[0].strip(),
+                "package": (r.package or "").lower(), "wood": r.wood_type or "", "bucket": r.fence_age or ""}
+        ref = refs[0] if refs else ""
+        if not ref or ref not in urls:
+            out.append({**item, "skipped": "no after photo customers can open"})
+            continue
+        city = project_city(db, r)
+        if not city:
+            out.append({**item, "skipped": "no town on the job's address or zip"})
+            continue
+        done, why = finish_moment(db, r, ref)
+        if done is None:
+            out.append({**item, "skipped": why})
+            continue
+        rel = relative_day(done, now)
+        if not rel:
+            out.append({**item, "skipped": "finish day is after the send time"})
+            continue
+        age = fence_age_ai.FenceAge(why="typed by hand, no conversation")
+        if r.lead_id:
+            age = fence_age_ai.read(db, r.lead_id, allow_ai=False)
+            if not age.known and age.why == "not read yet" and budget[0] > 0:
+                budget[0] -= 1
+                age = fence_age_ai.read(db, r.lead_id)
+        finish_day = done.date() if isinstance(done, datetime) else done
+        out.append({**item, "skipped": "", "city": city, "area": broad_area(city), "photo": urls[ref],
+                    "photo_ref": ref, "finished_on": finish_day.isoformat(), "relative_day": rel,
+                    "age": age, "age_at_finish": age.years_on(finish_day)})
+    out.sort(key=lambda x: x.get("finished_on", ""), reverse=True)
+    return out
+
+
+ROUGH_HOW = ("rough", "range", "install_year", "house")
+
+
+def about_same_age(a, b) -> bool:
+    """Two estimated ages close enough to say "about the same age": within a
+    year, or 15% of the older one for old fences (14 and 16 are alike, 2 and
+    4 aren't). Both new counts."""
+    if a is None or b is None:
+        return False
+    return abs(a - b) <= max(1.0, 0.15 * max(a, b))
+
+
+def date_fromiso(s: str):
+    from datetime import date as _date
+    return _date.fromisoformat(s[:10])
+
+
+def great_idea_pick(db, theirs, area: str = "", *, color: str = "", package: str = "", now=None,
+                    exclude_lead: str = "", ai_budget: int = 5) -> dict | None:
+    """The job follow-up 3 shows this customer.
+
+    Their fence age known (`theirs`, a fence_age_ai.FenceAge): the job
+    closest in age (comparing theirs today with the job's when it was
+    stained), then the newest finish, then the closest town. Version "A"
+    ("about the same age as yours") only when the two are about the same
+    age; otherwise "B".
+    Age unknown: the color they liked first, then the newest finish, then
+    the closest town ("B").
+    `job_age` is the shown job's estimated age (version A says it: "Here's an
+    8-year-old fence ..."), None when unknown. None overall when no job passes the checks (the plain
+    color text goes)."""
+    now = now or datetime.now(timezone.utc)
+    send_day = _houston(now).date()
+    pool = [j for j in great_idea_pool(db, now, ai_budget=ai_budget)
+            if not j["skipped"] and not (exclude_lead and j["lead_id"] == exclude_lead)]
+    if not pool:
+        return None
+    home = broad_area(area)
+    near = NEXT_DOOR.get(home, ())
+
+    def closeness(j):
+        if home and j["area"] == home:
+            return 0
+        if j["area"] in near:
+            return 1 + near.index(j["area"])
+        return 99
+
+    ck = color_key(color)
+    pkg = str(package or "").strip().lower()
+
+    def color_rank(j):
+        if not ck or color_key(j["color"]) != ck:
+            return 2
+        return 0 if (pkg in PACKAGES and j["package"] == pkg) else 1
+
+    def newest(j):
+        return -date_fromiso(j["finished_on"]).toordinal()
+
+    mine = theirs.years_on(send_day) if theirs is not None and getattr(theirs, "known", False) else None
+    aged = [j for j in pool if j["age_at_finish"] is not None]
+    if mine is not None and aged:
+        def gap(j):
+            return 0 if about_same_age(mine, j["age_at_finish"]) else abs(mine - j["age_at_finish"])
+        best = min(aged, key=lambda j: (gap(j), newest(j), closeness(j), color_rank(j)))
+        same = about_same_age(mine, best["age_at_finish"])
+        how = "about the same fence age" if same else "the closest fence age"
+    else:
+        best = min(pool, key=lambda j: (color_rank(j), newest(j), closeness(j)))
+        same = False
+        how = "the color they liked" if color_rank(best) < 2 else "the newest finished job"
+    cl = closeness(best)
+    how += ", " + ("their own area" if cl == 0 else "the area next door" if cl < 99 else "another area")
+    ja = best["age_at_finish"]
+    return {"id": best["id"], "version": "A" if same else "B", "city": best["city"],
+            "relative_day": best["relative_day"], "finished_on": best["finished_on"], "photos": [best["photo"]],
+            "how": how, "same_age": same,
+            "job_age": (0 if ja < 1 else int(round(ja))) if ja is not None else None,
+            # "a roughly 8-year-old fence" unless the job's customer said a plain number.
+            "job_age_rough": best["age"].how in ROUGH_HOW,
+            "color": best["color"],
+            "facts": {"job_age": best["age"].as_dict(), "their_age": theirs.as_dict() if theirs is not None else {},
+                      "their_age_now": round(mine, 1) if mine is not None else None,
+                      "job_age_at_finish": round(ja, 1) if ja is not None else None,
+                      "town": best["city"], "finished_on": best["finished_on"]}}
+
+
+def warm_job_ages(db) -> dict:
+    """Read (and keep) the fence age of every approved job, so follow-up 3
+    has every job's age before customer sends need it. Jobs already read and
+    unchanged cost nothing. {"jobs", "known", "unknown", "failed"}."""
+    from database import ProjectExample
+    from services import fence_age_ai
+    out = {"jobs": 0, "known": 0, "unknown": 0, "failed": 0}
+    leads = [r[0] for r in db.query(ProjectExample.lead_id).filter(
+        ProjectExample.approved_for_public.is_(True), ProjectExample.lead_id != "").all() if r[0]]
+    for lead_id in dict.fromkeys(leads):
+        out["jobs"] += 1
+        age = fence_age_ai.read(db, lead_id)
+        if age.known:
+            out["known"] += 1
+        elif age.why == "AI read didn't run":
+            out["failed"] += 1
+        else:
+            out["unknown"] += 1
+    return out

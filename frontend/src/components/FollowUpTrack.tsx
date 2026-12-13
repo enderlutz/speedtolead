@@ -27,6 +27,12 @@ const span = (sec: number) => {
   if (m <= 1) return "under a minute";
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ""}`.trim() : `${m} min`;
 };
+/** 200000 -> "2 d 7 h", 5400 -> "1 h 30 min": how long until a follow-up goes. */
+const until = (sec: number) => {
+  const h = Math.floor(sec / 3600);
+  if (h >= 24) return `${Math.floor(h / 24)} d${h % 24 ? ` ${h % 24} h` : ""}`;
+  return span(sec);
+};
 /** The timers on the timed call (#2) only run while we are open: seconds
  *  left now, counted down from what the server said when it built the page. */
 type Clock = { now: number; builtAt: number; open: boolean };
@@ -44,7 +50,7 @@ export default function FollowUpTrack() {
   useEffect(() => { load(); const t = setInterval(load, 120_000); return () => clearInterval(t); }, [load]);
   // Ticks the call timers between reloads.
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(t); }, []);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(t); }, []);
 
   const callsToday = data ? data.calls_today.lilly + data.calls_today.alan : 0;
   const current: Pick = pick ?? "calls";
@@ -374,6 +380,18 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
           <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-1 text-[13px] font-bold text-white"><Phone className="h-4 w-4" />{col.who} calls today</span>
         ) : l.call_overdue ? (
           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[13px] font-bold text-amber-900 dark:bg-amber-900/50 dark:text-amber-100"><Phone className="h-4 w-4" />Call not made yet</span>
+        ) : l.due_at ? (
+          // Alan 2026-12-13: they sit on the follow-up that's coming, with a countdown to it.
+          (() => {
+            const secs = (Date.parse(l.due_at) - clock.now) / 1000;
+            return secs > 0 ? (
+              <span className={cn(chip, "bg-slate-900 text-white dark:bg-white dark:text-slate-900")}>
+                <Hourglass className="h-4 w-4" />Follow-up {col.number} in {until(secs)}{l.due_label ? ` · ${l.due_label}` : ""}
+              </span>
+            ) : (
+              <span className={cn(chip, "bg-emerald-600 text-white")}><Zap className="h-4 w-4" />Follow-up {col.number} going out now</span>
+            );
+          })()
         ) : null}
         {l.next ? <span className="text-[13px] text-muted-foreground">Next: #{l.next} on {l.next_due}</span> : null}
       </div>

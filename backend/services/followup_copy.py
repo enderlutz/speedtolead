@@ -11,8 +11,9 @@ Rules:
                           missing -> "there" ("Hey there!")
   [city]                  the customer's own city; missing -> " in [city]"
                           is dropped, anywhere else -> blocked
-  [verified_project_city] the customer's own area (the pictured job's when theirs is unknown); missing -> dropped the
-                          same way
+  [verified_project_city] the pictured job's real town (#3, 2026-12-13); missing -> blocked
+  [relative_finish_day]   when the pictured job was finished, said from the send day; missing -> blocked
+  [project_age_fence]     "an 8-year-old fence" (#3 version A); missing -> blocked
   [agent]                 the real person; missing -> blocked (never invented)
   [video_url] / [verified_article_url]
                           a verified live link; missing -> blocked
@@ -92,7 +93,7 @@ def render(template: str, values: dict, offer_clauses: Optional[dict] = None, *,
     if not fn:
         r.dropped.append("first_name")
 
-    for opt in ("city", "verified_project_city"):
+    for opt in ("city",):
         val = (values.get(opt) or "").strip()
         if val:
             text = text.replace(f"[{opt}]", val)
@@ -103,7 +104,7 @@ def render(template: str, values: dict, offer_clauses: Optional[dict] = None, *,
                 r.dropped.append(opt)
 
     for req in ("agent", "video_url", "owner_video_url", "verified_article_url", "upgrade_savings",
-                "verified_family_name"):
+                "verified_family_name", "verified_project_city", "relative_finish_day", "project_age_fence"):
         if f"[{req}]" in text:
             val = (values.get(req) or "").strip()
             if not val:

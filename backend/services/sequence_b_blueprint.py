@@ -64,7 +64,11 @@ from services.followup_copy import Rendered, first_name, render
 #     The callers say "It's [agent] with Sterling Fence Staining" (#2 call + voicemail, #12 backup text), not "with Sterling".
 # v19 (2026-12-12): #1's walkthrough thank-you says "It was great speaking with you." with no day
 #     (Alan: "just don't say today, yesterday or anything").
-BLUEPRINT_VERSION = "sterling-b-2026-12-12.v19"
+# v20 (2026-12-13): #3 is "I Have a Great Idea for Your Fence": the featured job's real town and real
+#     finish day ("last Tuesday in League City"), fence ages read by AI from each whole conversation.
+#     Version A (about the same age) says the job's age ("Here's an 8-year-old fence ..."); version B
+#     says no age. No color samples text; no job at all = a short text-only ask.
+BLUEPRINT_VERSION = "sterling-b-2026-12-13.v20"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -387,33 +391,39 @@ SLOTS: tuple[Slot, ...] = (
                      "No walkthrough: backup text"),
          )),
     Slot(3, "Day 1 +24h", "Great idea", "sms", "approved", offset=24 * H,
-         notes="Owner 2026-12-10: everyone gets the picture of a finished fence plus the color samples line. "
-               "Picture from approved piggy bank jobs: the color the customer said they liked first (booking "
-               "color, else the call: 'I like the darker one' -> Chocolate Chip), then same fence age, then the "
-               "customer's own area, the town next door, the newest. The words name the CUSTOMER's area, not "
-               "the job's ('just say his area'); the job's area only when we don't know theirs. The after photo "
-               "only, never the before. 'Around the same age as yours' only when it is; 'recently' only within "
-               "90 days. Plain color text only when the piggy bank has no approved picture at all.",
+         notes="Owner 2026-12-13 (\"I Have a Great Idea for Your Fence\"): one real finished job, no color "
+               "samples line (#9 covers samples). The picture is the after photo of an approved piggy bank job "
+               "whose real town and real finish day are known (the photo taken the day the job was marked "
+               "finished, Houston time). The words name THAT job's town and the day it was finished, said from "
+               "the send moment ('yesterday', 'last Tuesday', 'on November 19'). Fence ages are the AI's sensible "
+               "read of each whole conversation (rough ages, the oldest of a range or of the sides, install "
+               "years, house age when tied to the fence). Version A (their fence and a finished job about the "
+               "same age): says the job's age ('Here's an 8-year-old fence ...'). Version B (age unknown or no "
+               "job close to it): no age at all. Their age known: the job closest in age, then newest, then "
+               "closest area; unknown: the color they liked, then newest, then closest area. No checked job at "
+               "all: a short text-only ask, no picture claimed.",
          variants=(
-             Variant("matched_project", "mms",
-                     "Hey [first_name]! I have a great idea for your fence. Here's one around the same age as yours "
-                     "that we recently finished in [verified_project_city]. Hopefully it gives you some inspiration "
-                     "for your backyard! And when we come out to clean, we bring our color samples so you can see "
-                     "them right on your fence before you pick.",
-                     "An approved job with the same fence age, in the color they liked when they named one",
+             Variant("age_match", "mms",
+                     "Hey [first_name]! I have a great idea for your fence. Here's [project_age_fence] we finished "
+                     "[relative_finish_day] in [verified_project_city]. Thought something like this might look great "
+                     "in your backyard!",
+                     "A: from the conversations, their fence and a finished job are about the same age",
                      asset="project_photos"),
-             Variant("matched_any_age", "mms",
-                     "Hey [first_name]! I have a great idea for your fence. Here's one that we recently finished in "
-                     "[verified_project_city]. Hopefully it gives you some inspiration for your backyard! And when we "
-                     "come out to clean, we bring our color samples so you can see them right on your fence before "
-                     "you pick.",
-                     "The color they liked but a different fence age, or age unknown: the closest approved job",
+             Variant("age_match_new", "mms",
+                     "Hey [first_name]! I have a great idea for your fence. Here's a fence we finished "
+                     "[relative_finish_day] in [verified_project_city], when it was only a few months old. Thought "
+                     "something like this might look great in your backyard!",
+                     "A, both fences only months old",
                      asset="project_photos"),
-             Variant("color_education", "sms",
-                     "Hey [first_name]! I have a great idea that could make choosing your fence stain a lot easier. "
-                     "Instead of picking a color beforehand, we can show you different stain samples directly on your "
-                     "fence after it's been cleaned. That way, you can see exactly how they look before deciding!",
-                     "No approved picture in the piggy bank at all"),
+             Variant("project", "mms",
+                     "Hey [first_name]! I have a great idea for your fence. We finished this one [relative_finish_day] "
+                     "in [verified_project_city]. Thought something like this might look great in your backyard!",
+                     "B: their age unknown, or no finished job close to it",
+                     asset="project_photos"),
+             Variant("text_only", "sms",
+                     "Hey [first_name]! I have a great idea for your fence. Want me to send you a few pictures of "
+                     "fences we've finished recently, so you can see how yours could look?",
+                     "No approved job with a checked photo, town and finish day"),
          )),
     Slot(4, "Day 2 +48h", "Owner's personal letter", "email", "approved", offset=48 * H,
          notes="Email first. Text only when there is no usable permitted email or a CONFIRMED failure "
@@ -846,7 +856,7 @@ class LeadFacts:
     agent: str = ""
     walkthrough: bool = False
     color_explained: str = "unknown"        # yes | no | unknown
-    project_match: Optional[dict] = None    # {"city", "say_city", "recent", "same_age", "color", "photos"} of an approved job
+    project_match: Optional[dict] = None    # #3 great_idea_pick(): {"version", "city", "relative_day", "photos", "job_age", "job_age_rough", ...}
     color_liked: str = ""                   # #3: the stain color the customer said they liked (booking or call)
     email_usable: bool = True               # valid, permitted, not restricted
     email_failed: bool = False              # CONFIRMED terminal failure only
@@ -861,6 +871,24 @@ class LeadFacts:
     verified_family_name: str = ""          # #19: the nearby family's last name, with their OK (Lilly)
     cleared_holds: frozenset = frozenset()  # slot numbers whose LATER_HOLDS reason the owner cleared
     days_since_estimate: Optional[int] = None  # #12: Houston calendar days from the estimate to today
+
+
+GREAT_IDEA_KEYS = ("age_match", "age_match_new", "project")
+
+
+def fence_age_words(years, rough: bool = False) -> str:
+    """The pictured fence for version A: 8 -> "an 8-year-old fence", 5 -> "a 5-year-old fence",
+    a rough estimate -> "a roughly 8-year-old fence". "" when unknown or under a year (that
+    case has its own wording)."""
+    if years is None or years == "":
+        return ""
+    y = int(years)
+    if y < 1:
+        return ""
+    if rough:
+        return f"a roughly {y}-year-old fence"
+    article = "an" if (y in (8, 11, 18) or 80 <= y < 90) else "a"
+    return f"{article} {y}-year-old fence"
 
 
 def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
@@ -881,9 +909,11 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
         return [variant(2, f"{p}_call"), variant(2, f"{p}_vm"), variant(2, f"{p}_backup")]
     if n == 3:
         m = facts.project_match
-        if m and facts.assets_ready.get("project_photos"):
-            return [variant(3, "matched_project" if m.get("same_age", True) else "matched_any_age")]
-        return [variant(3, "color_education")]
+        if m and m.get("photos") and m.get("city") and m.get("relative_day"):
+            if m.get("version") == "A" and m.get("job_age") is not None:
+                return [variant(3, "age_match_new" if m["job_age"] < 1 else "age_match")]
+            return [variant(3, "project")]
+        return [variant(3, "text_only")]
     if n == 4:
         if facts.email_usable and not facts.email_failed:
             return [variant(4, "email")]
@@ -940,16 +970,16 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
     for v in choose(n, facts, offer):
         values = {"first_name": facts.name, "greeting_name": facts.greeting_name,
                   "city": facts.city, "agent": facts.agent,
-                  # #3 names the customer's own area (Alan 2026-12-10), the job's when we don't know theirs.
-                  "verified_project_city": ((facts.project_match or {}).get("say_city")
-                                            or (facts.project_match or {}).get("city", "")),
+                  # #3 names the featured job's real town and finish day (Alan 2026-12-13).
+                  "verified_project_city": (facts.project_match or {}).get("city", ""),
+                  "relative_finish_day": (facts.project_match or {}).get("relative_day", ""),
+                  "project_age_fence": fence_age_words((facts.project_match or {}).get("job_age"),
+                                                       (facts.project_match or {}).get("job_age_rough", False)),
                   "video_url": facts.video_url, "owner_video_url": facts.owner_video_url,
                   "verified_article_url": facts.article_url,
                   "upgrade_savings": facts.upgrade_savings,
                   "verified_family_name": facts.verified_family_name}
         body = anniversary(v.body, facts.days_since_estimate)
-        if v.key in ("matched_project", "matched_any_age") and not (facts.project_match or {}).get("recent", True):
-            body = body.replace("we recently finished", "we finished")     # only "recently" when it is
         send_kind = v.channel
         blocked = ""
         if v.key == "email":
@@ -1121,7 +1151,8 @@ def channel_label(s: Slot) -> str:
 # real picture / video / link that goes with it. Reads nothing, sends nothing.
 
 SITE = "https://estimate.sterlingfencetx.com"
-EXAMPLE_VALUES = {"first_name": "Michael", "city": "Cypress", "verified_project_city": "Cypress",
+EXAMPLE_VALUES = {"first_name": "Michael", "city": "Cypress", "verified_project_city": "League City",
+                  "relative_finish_day": "last Tuesday", "project_age_fence": "an 8-year-old fence",
                   "video_url": f"{SITE}/difference", "owner_video_url": f"{SITE}/owner-message",
                   "upgrade_savings": "600", "verified_family_name": "Johnson"}
 

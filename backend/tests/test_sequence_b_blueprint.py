@@ -106,25 +106,62 @@ def test_2_never_asks_for_their_email():
     assert not [v for v in bp.SLOTS[1].variants if v.key.endswith("_email")]
 
 
-def test_3_everyone_gets_the_picture_text():
-    # Owner 2026-12-10: everyone gets the picture + the color samples line;
-    # what the call said no longer changes it.
+def _m(**kw):
+    base = {"version": "B", "city": "League City", "relative_day": "last Tuesday",
+            "photos": ["https://cdn.example.com/after.jpg"], "job_age": None, "older_part": False}
+    base.update(kw)
+    return base
+
+
+def test_3_great_idea_versions():
+    # Owner 2026-12-13 final: version A says the job's age, version B no age, no color samples text.
     pics = {"project_photos": True}
-    for said in ("unknown", "no", "yes"):
-        f = facts(color_explained=said, project_match={"city": "Spring", "recent": True, "same_age": True},
-                  assets_ready=pics)
-        assert bp.choose(3, f, None)[0].key == "matched_project"
-    t = text(3, f)[0]
-    assert "around the same age as yours that we recently finished in Spring." in t
-    assert t.endswith("we bring our color samples so you can see them right on your fence before you pick.")
-    assert len(t) <= 320
-    f2 = facts(project_match={"city": "Katy", "recent": False, "same_age": False}, assets_ready=pics)
-    assert bp.choose(3, f2, None)[0].key == "matched_any_age"
-    t2 = text(3, f2)[0]
-    assert "Here's one that we finished in Katy." in t2 and "same age" not in t2       # never a false "same age"
-    assert bp.choose(3, facts(), None)[0].key == "color_education"                   # empty piggy bank
-    assert bp.choose(3, facts(project_match={"city": "Spring", "recent": True},
-                              assets_ready={"project_photos": False}), None)[0].key == "color_education"
+    a = facts(project_match=_m(version="A", job_age=8), assets_ready=pics)
+    assert bp.choose(3, a, None)[0].key == "age_match"
+    assert text(3, a)[0] == ("Hey Michael! I have a great idea for your fence. Here's an 8-year-old fence we finished "
+                             "last Tuesday in League City. Thought something like this might look great in your "
+                             "backyard!")
+    assert "Here's a 5-year-old fence" in text(3, facts(project_match=_m(version="A", job_age=5), assets_ready=pics))[0]
+    assert "Here's an 11-year-old fence" in text(3, facts(project_match=_m(version="A", job_age=11),
+                                                          assets_ready=pics))[0]
+    rough = facts(project_match=_m(version="A", job_age=7, job_age_rough=True), assets_ready=pics)
+    assert "Here's a roughly 7-year-old fence we finished" in text(3, rough)[0]
+    new = facts(project_match=_m(version="A", job_age=0), assets_ready=pics)
+    assert bp.choose(3, new, None)[0].key == "age_match_new"
+    assert text(3, new)[0] == ("Hey Michael! I have a great idea for your fence. Here's a fence we finished last "
+                               "Tuesday in League City, when it was only a few months old. Thought something like "
+                               "this might look great in your backyard!")
+    b = facts(project_match=_m(relative_day="on November 19", city="Katy"), assets_ready=pics)
+    assert bp.choose(3, b, None)[0].key == "project"
+    t = text(3, b)[0]
+    assert t == ("Hey Michael! I have a great idea for your fence. We finished this one on November 19 in Katy. "
+                 "Thought something like this might look great in your backyard!")
+    # B never says an age, even when the job's age is known (owner: option B).
+    known = facts(project_match=_m(job_age=8), assets_ready=pics)
+    assert bp.choose(3, known, None)[0].key == "project" and "year" not in text(3, known)[0]
+    for x in (a, b, new, rough, known):
+        assert "color samples" not in text(3, x)[0] and len(text(3, x)[0]) <= 320
+    # No checked job: the short text-only ask, no picture claimed.
+    for f in (facts(), facts(project_match=_m(city="")), facts(project_match=_m(relative_day="")),
+              facts(project_match=_m(photos=[]))):
+        assert bp.choose(3, f, None)[0].key == "text_only"
+    assert text(3, facts())[0] == ("Hey Michael! I have a great idea for your fence. Want me to send you a few "
+                                   "pictures of fences we've finished recently, so you can see how yours could look?")
+    # No approved photo hosted at all: the picture version waits instead of going without its picture.
+    assert bp.preview(3, facts(project_match=_m(), assets_ready={"project_photos": False}), None)[0].blocked
+
+
+def test_3_unfilled_placeholders_block_never_send():
+    from services.followup_copy import render
+    body = bp.variant(3, "project").body
+    assert render(body, {"first_name": "Ann", "verified_project_city": "Katy"}).blocked == "missing_relative_finish_day"
+    assert render(body, {"first_name": "Ann", "relative_finish_day": "yesterday"}).blocked == "missing_verified_project_city"
+    # The age is required only where the words say it: B never waits on it.
+    assert not render(body, {"first_name": "Ann", "verified_project_city": "Katy",
+                             "relative_finish_day": "yesterday"}).blocked
+    assert render(bp.variant(3, "age_match").body, {"first_name": "Ann", "verified_project_city": "Katy",
+                                                    "relative_finish_day": "yesterday"}).blocked \
+        == "missing_project_age_fence"
 
 
 def test_4_email_or_text_and_5_fallback():

@@ -41,20 +41,32 @@ def test_only_enrolled_customers_on_their_follow_up(db, monkeypatch):
     monkeypatch.setattr(clock, "now_utc", lambda: NOW)
     _lead(db, "Not Enrolled")
     _enroll(db, _lead(db, "Call Due"), 7, NOW - timedelta(hours=5))            # #7 call came due this morning
-    _enroll(db, _lead(db, "Waiting"), 9, NOW + timedelta(days=3))              # #9 not due: on #8
+    _enroll(db, _lead(db, "Waiting"), 9, NOW + timedelta(days=3))              # #8 done: on #9, counting down
     _enroll(db, _lead(db, "Test Run"), 7, NOW - timedelta(hours=5), test_mode=True)
     _enroll(db, _lead(db, "Stopped"), 7, NOW - timedelta(hours=5), status="stopped")
     _enroll(db, _lead(db, "Paid", deposit_status="paid"), 7, NOW - timedelta(hours=5))
     out = sb.followup_track(user={"sub": "t"})
     cols = {c["number"]: c for c in out["columns"]}
     names = {n: [x["name"] for x in c["cards"]] for n, c in cols.items() if c["cards"]}
-    assert names == {7: ["Call Due"], 8: ["Waiting"]} and out["total"] == 2 and out["note"] == ""
+    assert names == {7: ["Call Due"], 9: ["Waiting"]} and out["total"] == 2 and out["note"] == ""
     c7 = cols[7]["cards"][0]
     assert c7["call_today"] and not c7["called"] and c7["next"] == 8 and c7["day"] == 4
     assert cols[7]["who"] == "Lilly" and cols[7]["calls_today"] == 1 and cols[7]["hot"]
     assert out["calls_today"] == {"lilly": 1, "alan": 0} and out["hot"]["count"] == 2
-    c8 = cols[8]["cards"][0]
-    assert c8["next"] == 9 and c8["next_due"] and not c8["call_today"]
+    c9 = cols[9]["cards"][0]
+    assert c9["due_at"] == (NOW + timedelta(days=3)).isoformat() and c9["next"] == 10 and not c9["call_today"]
+
+
+def test_done_moves_them_on_soonest_first(db, monkeypatch):
+    # Alan 2026-12-13: a finished follow-up moves the customer to the next one with a countdown;
+    # the one closest to going is on top.
+    monkeypatch.setattr(clock, "now_utc", lambda: NOW)
+    _enroll(db, _lead(db, "Later"), 4, NOW + timedelta(hours=20))      # got #3, waiting on #4
+    _enroll(db, _lead(db, "Sooner"), 4, NOW + timedelta(hours=2))
+    _enroll(db, _lead(db, "Overdue"), 4, NOW - timedelta(minutes=5))   # going out now
+    cards = {c["number"]: c for c in sb.followup_track(user={"sub": "t"})["columns"]}[4]["cards"]
+    assert [c["name"] for c in cards] == ["Overdue", "Sooner", "Later"]
+    assert cards[1]["due_at"] == (NOW + timedelta(hours=2)).isoformat() and cards[1]["next"] == 5
 
 
 def test_a_call_already_made_drops_off_the_count(db, monkeypatch):

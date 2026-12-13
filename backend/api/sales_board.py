@@ -237,6 +237,20 @@ def followup_track(user: dict = Depends(require_staff)):
         leads = []
         for i in range(0, len(ids), 500):
             leads += db.query(Lead).filter(Lead.id.in_(ids[i:i + 500])).all()
+        # Newest call with each customer, so a VA sees who was already rung.
+        last_call: dict[str, tuple] = {}
+        lids = [l.id for l in leads]
+        for i in range(0, len(lids), 500):
+            for lead_id, at in (db.query(CallRecording.lead_id, func.max(CallRecording.created_at))
+                                .filter(CallRecording.lead_id.in_(lids[i:i + 500]))
+                                .group_by(CallRecording.lead_id).all()):
+                if lead_id and at:
+                    last_call[lead_id] = at
+
+        # Each customer sits on the follow-up that comes NEXT, with a countdown to it
+        # (Alan, 2026-12-13: "it should complete it, move to the next one, and put a
+        # countdown timer"). A call day that's still going (today, nobody has called)
+        # keeps them on that call until it's made.
         placed = []
         for l in leads:
             if l.is_test or l.do_not_contact or (l.closed_reason or ""):
@@ -245,32 +259,32 @@ def followup_track(user: dict = Depends(require_staff)):
             pending = min(max((r.current_step or 0) + 1, 1), len(slots))      # engine position is slot - 1
             due = _aware(r.deferred_until if r.status == "deferred" and r.deferred_until else r.next_due_at)
             anchor = _aware(r.anchor_at) or _aware(r.started_at) or now
-            if due is not None and due > now and pending in timed:
-                # waiting on the timed call: they sit on it with a countdown
-                # to the call window (Alan, 2026-12-09)
-                cur, cur_due = pending, due
-                nxt = pending + 1 if pending < len(slots) else 0
-                nxt_due = bp.due_at(nxt, anchor) if nxt else None
-            elif due is not None and due > now and pending > 1:
-                # the pending one has not come due: they are on the one before it
-                cur, cur_due, nxt, nxt_due = pending - 1, None, pending, due
+            cur, cur_due = pending, due
+            prev = pending - 1
+            if prev >= 1 and slots[prev].kind == "call_task":
+                try:
+                    call_at = bp.due_at(prev, anchor)
+                except Exception:  # noqa: BLE001
+                    call_at = None
+                lc = _aware(last_call.get(l.id))
+                if call_at is not None and not (lc and lc >= call_at):
+                    if prev in timed:            # the timed call: until its backup text goes
+                        still_on = now < bp.backup_text_at(prev, call_at)
+                    else:                        # a call day: until the day ends
+                        still_on = call_at.astimezone(clock.CENTRAL).date() == today
+                    if still_on:
+                        cur, cur_due = prev, call_at
+            nxt = cur + 1 if cur < len(slots) else 0
+            if nxt == pending and cur != pending:
+                nxt_due = due
             else:
-                cur, cur_due = pending, (due if due is not None and due <= now else None)
-                nxt = pending + 1 if pending < len(slots) else 0
-                nxt_due = bp.due_at(nxt, anchor) if nxt else None
-                if due is not None and due > now:                          # just enrolled: #1 is still coming
-                    nxt, nxt_due = pending, due
+                try:
+                    nxt_due = bp.due_at(nxt, anchor) if nxt else None
+                except Exception:  # noqa: BLE001
+                    nxt_due = None
             placed.append((l, anchor, cur, cur_due, nxt, nxt_due))
 
-        # Newest call with each customer, so a VA sees who was already rung.
-        last_call: dict[str, tuple] = {}
         pids = [p[0].id for p in placed]
-        for i in range(0, len(pids), 500):
-            for lead_id, at in (db.query(CallRecording.lead_id, func.max(CallRecording.created_at))
-                                .filter(CallRecording.lead_id.in_(pids[i:i + 500]))
-                                .group_by(CallRecording.lead_id).all()):
-                if lead_id and at:
-                    last_call[lead_id] = at
         sigs = _signatures(db, pids)
 
         calls_today = {"lilly": 0, "alan": 0}
@@ -323,14 +337,16 @@ def followup_track(user: dict = Depends(require_staff)):
                 "text_at": text_iso, "text_at_label": text_label, "open_seconds_left": left,
                 "last_call_at": lc.isoformat() if lc else "",
                 "next": nxt, "next_due": hours.describe(nxt_due) if nxt_due else "",
-                "_sort": anchor.isoformat(),
+                # When THIS follow-up goes: the card's countdown.
+                "due_at": cur_due.isoformat() if cur_due else "",
+                "due_label": hours.describe(cur_due) if cur_due else "",
+                "_sort": cur_due.isoformat() if cur_due else "9999",
             })
 
         columns = []
         for n, s in slots.items():
-            # calls owed today on top, then newest estimate first
-            rows = sorted(cols[n], key=lambda c: c["_sort"], reverse=True)
-            rows = sorted(rows, key=lambda c: (not c["call_today"], c["called"]))
+            # closest to getting this follow-up on top, farthest at the bottom
+            rows = sorted(cols[n], key=lambda c: c["_sort"])
             for c in rows:
                 c.pop("_sort", None)
             columns.append({

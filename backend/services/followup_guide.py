@@ -32,15 +32,21 @@ GUIDE: dict[int, dict] = {
                 "No email on file: ask for it at the end of the call (\"could I get your email so we have it on "
                 "file?\"). The voicemail and the backup text ask for it too. We have their email: say nothing "
                 "about it."]},
-    3: {"what": "A \"great idea\" text with a finished fence photo, the next day.",
+    3: {"what": "A \"great idea\" text with one finished fence photo, the next day.",
         "how": ["Sent automatically.",
-                "The photo is the AFTER picture of a finished fence from the approved piggy bank: the color they "
-                "said they liked first (Chocolate Chip if they said Chocolate Chip), then the same fence age, then "
-                "the newest. One picture, not the before and after.",
-                "The words say the fence was finished in the customer's own area. When we don't have their town "
-                "or zip, they say the job's real area instead. Add the zip to the lead and it names theirs.",
-                "\"Around the same age as yours\" only goes when the fence really is. No approved photo at all: "
-                "they get the plain color samples text."]},
+                "The photo is the AFTER picture of a real finished job from the approved piggy bank. The words say "
+                "THAT job's real town and the day we finished it (\"last Tuesday in League City\"), counted from "
+                "the day the text goes out.",
+                "A job is only used when we know its town and its finish day, and its after photo was taken the "
+                "day the job was marked finished. Otherwise it's skipped.",
+                "AI reads all their calls and texts and makes a sensible guess at the fence's age (\"probably 7 "
+                "or 8\" = 8, \"we put it in in 2020\" = about 6, the oldest side when sides differ). Finished "
+                "jobs get the same read from their own customer's calls.",
+                "When their fence and a finished job are about the same age, the text says the job's age "
+                "(\"Here's an 8-year-old fence we finished last Tuesday in League City\"). Otherwise it says no "
+                "age at all (\"We finished this one last Tuesday in League City\").",
+                "Asking the age on the call (\"how old is the fence?\") is what makes the age version possible.",
+                "No checked job photo at all: a short text asking if they'd like a few pictures."]},
     4: {"what": "A personal email from Alan, on day 2.",
         "how": ["Sent automatically, from Alan, with his photo.",
                 "No email on file, or the email fails: they get a short text from Alan instead.",
@@ -97,7 +103,8 @@ CHANNEL = {"sms": "Text", "mms": "Picture text", "email": "Email", "call_script"
 # Placeholders shown the way a VA reads them.
 _FILL = (
     ("[first_name]", "[their name]"), ("[agent]", "[your name]"),
-    ("[verified_project_city]", "[town]"),
+    ("[verified_project_city]", "[town of that job]"), ("[relative_finish_day]", "[last Tuesday]"),
+    ("[project_age_fence]", "[an 8-year-old fence]"),
     ("[video_url]", f"{bp.SITE}/difference"),
     ("[verified_article_url]", (bp.ASSETS.get("article_protect_investment") or {}).get("url", "(article link)")),
     ("[owner_portrait]", "(Alan's photo)"),
@@ -114,9 +121,10 @@ _CASE = {
     (2, "no_walkthrough_call"): "Nobody went over the packages with them",
     (2, "no_walkthrough_vm"): "Nobody went over the packages with them",
     (2, "no_walkthrough_backup"): "Nobody went over the packages with them",
-    (3, "matched_project"): "We have a finished fence photo, same age as theirs (their color first)",
-    (3, "matched_any_age"): "We have a finished fence photo, a different age (their color first)",
-    (3, "color_education"): "We have no photo yet",
+    (3, "age_match"): "From their calls and texts, their fence is about the same age as a finished job",
+    (3, "age_match_new"): "Same, both fences only months old",
+    (3, "project"): "Their fence age unknown, or no finished job close to it",
+    (3, "text_only"): "No checked job photo at all",
     (4, "email"): "They have an email on file",
     (4, "text_backup"): "No email on file, or the email failed",
     (5, "testimonial"): "We have the review picture",
@@ -152,23 +160,21 @@ def _media(asset: str, db) -> list[dict]:
         if db is None:
             return []
         try:
-            from database import ProjectExample
             from services import project_examples as pe
             out = []
-            rows = (db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True))
-                    .order_by(ProjectExample.completed_on.desc()).limit(2).all())
-            for ex in rows:
-                city = pe.broad_area(ex.city or "") or pe.broad_area(ex.neighbourhood or "") or (ex.city or "")
-                color = (ex.stain_color or "").split("·")[0].strip()
-                for ref in pe.after_photo_refs(db, ex)[:1]:            # the after photo only (Alan 2026-12-10)
-                    url = ref if ref.startswith("https://") else (
-                        f"/api/public/example-photo/{ref[len(pe.JOB_PHOTO):]}.jpg" if ref.startswith(pe.JOB_PHOTO) else "")
-                    if url:
-                        bits = [b for b in (color, city) if b]
-                        out.append({"type": "image", "url": url,
-                                    "label": "Example: a finished fence" + (f" ({', '.join(bits)})" if bits else "")})
+            for j in [j for j in pe.great_idea_pool(db, ai_budget=0) if not j["skipped"]][:2]:
+                ref = j["photo_ref"]
+                url = ref if ref.startswith("https://") else (
+                    f"/api/public/example-photo/{ref[len(pe.JOB_PHOTO):]}.jpg" if ref.startswith(pe.JOB_PHOTO) else "")
+                if url:
+                    age = j["age"]
+                    y = j["age_at_finish"]
+                    said = ("age not known yet" if y is None else "new fence" if y < 1
+                            else f"about {int(round(y))} years old")
+                    out.append({"type": "image", "url": url,
+                                "label": f"Example: finished {j['relative_day']} in {j['city']} ({said})"})
             return out or [{"type": "missing", "label": "finished fence photo",
-                            "note": "No approved job photo in the piggy bank yet, so the plain text version goes."}]
+                            "note": "No approved job with a checked photo, town and finish day, so the plain text version goes."}]
         except Exception:  # noqa: BLE001  (the guide never breaks the track)
             return []
     return bp._media(asset)

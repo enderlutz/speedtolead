@@ -706,10 +706,13 @@ def test_blueprint_step_sends_the_same_words_as_the_preview(db, clock, sends):
     assert "Maria" in want
 
 
-def test_stale_blueprint_step_is_blocked_never_sent(db, clock, sends):
+def test_stale_blueprint_step_is_held_then_sent_once_after_the_rebuild(db, clock, sends):
+    # Between a deploy and the steps' rebuild the saved wording is older than the code: the step
+    # waits (never sent in old words, never skipped), then goes once after the rebuild.
     out = _seed_blueprint(db, approve=(0,))
     st = db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out["B"]["id"],
                                        FollowUpStep.position == 0).one()
+    good = st.variants
     ref = json.loads(st.variants)
     ref["_blueprint"]["fingerprint"] = "0000000000000000"     # saved from an older copy
     st.variants = json.dumps(ref)
@@ -719,9 +722,17 @@ def test_stale_blueprint_step_is_blocked_never_sent(db, clock, sends):
     run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
     clock.now = _due(db, run, 0) + timedelta(minutes=1)
     _tick(db, run)
-    assert sends == []
-    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
-    assert ev and ev[0]["reason"] == "blueprint_changed"
+    _tick(db, run)
+    assert sends == [] and run.current_step == 0 and run.status == "active"
+    assert not [e for e in _events(db, run.id) if e.outcome == "blocked_unapproved"]
+    held = [json.loads(e.payload) for e in _events(db, run.id) if e.outcome == "held:blueprint_changed"]
+    assert held and held[0]["reason"] == "blueprint_changed"
+    st.variants = good                                          # the rebuild
+    db.commit()
+    clock.now = clock.now + timedelta(minutes=11)
+    _tick(db, run)
+    _tick(db, run)
+    assert len(sends) == 1 and run.current_step != 0           # once, a few minutes late
 
 
 def test_picture_text_steps_wait(db, clock, sends):
@@ -1028,30 +1039,34 @@ def _example(db, age="6-15 years", approved=True, photo="https://cdn.example.com
     return row
 
 
-def test_three_sends_the_plain_color_text_only_when_the_piggy_bank_is_empty(db, clock, sends, monkeypatch):
+def test_three_sends_the_text_only_ask_when_the_piggy_bank_is_empty(db, clock, sends, monkeypatch):
     _seed_blueprint(db, approve=(0, 1, 2))
     _live(db)
     lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
     _example(db, approved=False)                                     # nothing approved yet
     _call(db, lead, T0 - timedelta(minutes=5), WALK)
     run, out = _to_three(db, clock, lead, monkeypatch)
-    assert len(out) == 1 and "show you different stain samples directly on your fence" in out[0][0]
-    assert not out[0][1]                                             # plain text, no picture
+    assert len(out) == 1 and "Want me to send you a few pictures of fences we've finished recently" in out[0][0]
+    assert "samples" not in out[0][0] and not out[0][1]              # plain text, no picture
 
 
-def test_three_sends_everyone_a_same_age_fence_picture(db, clock, sends, monkeypatch):
-    # Owner 2026-12-10: everyone gets the picture, whatever the call said.
+def test_three_sends_everyone_a_finished_fence_picture(db, clock, sends, monkeypatch):
+    # Owner 2026-12-13: one real job, its real town and finish day. A form bucket ("6-15 years") is a
+    # range, so it never makes a "same age" claim; the newest approved job is shown.
     _seed_blueprint(db, approve=(0, 1, 2))
     _live(db)
     lead = _lead(db, form_data=json.dumps({"fence_age": "6-15 years"}))
-    _example(db, age="1-6 years", city="Katy", photo="https://cdn.example.com/young.jpg")   # wrong age
+    old = _example(db, city="Katy", photo="https://cdn.example.com/older.jpg")
+    old.completed_on = (T0 - timedelta(days=20)).date().isoformat()
     _example(db, approved=False, city="Tomball")                                             # not approved
-    _example(db)                                                                             # the match
-    _call(db, lead, T0 - timedelta(minutes=5), WALK)                 # samples never mentioned
+    _example(db)                                                                             # the newest
+    db.commit()
+    _call(db, lead, T0 - timedelta(minutes=5), WALK)
     run, out = _to_three(db, clock, lead, monkeypatch)
     assert len(out) == 1
-    assert "around the same age as yours that we recently finished in Spring" in out[0][0]
-    assert "we bring our color samples so you can see them right on your fence before you pick." in out[0][0]
+    assert out[0][0] == ("Hey Test! I have a great idea for your fence. We finished this one on November 21 in "
+                         "Spring. Thought something like this might look great in your backyard!")
+    assert "same age" not in out[0][0] and "color samples" not in out[0][0]
     assert out[0][1] == ["https://cdn.example.com/after.jpg"]
 
 
@@ -1062,7 +1077,7 @@ def test_three_unknown_age_gets_a_picture_without_same_age(db, clock, sends, mon
     _example(db)
     _call(db, lead, T0 - timedelta(minutes=5), SAMPLES)
     run, out = _to_three(db, clock, lead, monkeypatch)
-    assert len(out) == 1 and "Here's one that we recently finished in Spring." in out[0][0]
+    assert len(out) == 1 and "We finished this one on November 21 in Spring. Thought something" in out[0][0]
     assert "same age" not in out[0][0] and out[0][1] == ["https://cdn.example.com/after.jpg"]
 
 
@@ -1487,12 +1502,14 @@ def test_follow_up_3_sends_the_color_they_liked_in_their_own_area(db, monkeypatc
     booked = _lead(db, form_data=json.dumps({"booking_draft": {"color": "Pine Bark"}}))
     shown = _lead(db, form_data=json.dumps({"booking_draft": {"color": "Shown in person"}}))
     assert live.booking_color(booked) == "Pine Bark" and live.booking_color(shown) == "" and live.booking_color(lead) == ""
-    facts = live.lead_facts(db, lead, anchor=T0, now=T0)
+    facts = live.lead_facts(db, lead, anchor=T0, now=datetime(2026, 12, 10, 18, tzinfo=timezone.utc))
     assert facts.color_liked == "Chocolate Chip"
-    assert (facts.project_match["city"], facts.project_match["say_city"]) == ("Katy", "Cypress")
+    # v20 (2026-12-13): the color they liked first (version B), and the words name THAT job's real town and day.
+    assert (facts.project_match["city"], facts.project_match["version"]) == ("Houston", "B")
     out = bp.preview(3, facts, None)
-    assert out[0].variant.key == "matched_any_age" and "finished in Cypress." in out[0].rendered.text
-    assert "same age" not in out[0].rendered.text and out[0].rendered.text.count("Katy") == 0
+    assert out[0].variant.key == "project"
+    assert "We finished this one on November 17 in Houston. Thought something" in out[0].rendered.text
+    assert "same age" not in out[0].rendered.text and "Cypress" not in out[0].rendered.text
 
 
 # ── #9: Saving You Time & Guesswork (Alan 2026-12-10) ───────────────────

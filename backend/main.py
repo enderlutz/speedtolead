@@ -761,6 +761,28 @@ async def _followup_engine_loop():
         await asyncio.sleep(300)
 
 
+async def _fence_age_warm_loop():
+    """Background task (follow-up 3, 2026-12-13): read every approved finished
+    job's fence age 2 minutes after boot, then every 6 hours, so the ages are
+    ready before follow-up 3 needs them. Kept reads cost nothing."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            def _run():
+                from database import get_db
+                from services.project_examples import warm_job_ages
+                db = get_db()
+                try:
+                    return warm_job_ages(db)
+                finally:
+                    db.close()
+            result = await asyncio.to_thread(_run)
+            logger.info(f"Fence age warm-up: {result}")
+        except Exception as e:
+            logger.warning(f"Fence age warm-up error: {e}")
+        await asyncio.sleep(6 * 3600)
+
+
 async def _followup_backfill_loop():
     """Background task: every ~4 weeks, scan for leads stranded in a
     stage-triggered sequence's target stage without ever having been
@@ -961,6 +983,7 @@ async def lifespan(app: FastAPI):
     pm_task = asyncio.create_task(_pm_loop())
     followup_learning = asyncio.create_task(_followup_learning_loop())
     followup_backfill = asyncio.create_task(_followup_backfill_loop())
+    fence_age_warm = asyncio.create_task(_fence_age_warm_loop())  # noqa: F841 — runs for the app's life
     sales_b_enroll = asyncio.create_task(_sales_b_enroll_loop())  # noqa: F841 — runs for the app's life
     map_geocoder = asyncio.create_task(_map_geocode_loop())
     video_reminders = asyncio.create_task(_video_capture_reminder_loop())
