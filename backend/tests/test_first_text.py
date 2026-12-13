@@ -30,7 +30,7 @@ def on(db, monkeypatch):
     for k in ("dashboard_first_text_on", "followup_master_on"):
         db.add(SystemConfig(key=k, value="true", updated_at=""))
     db.commit()
-    calls = {"create": 0, "sms": []}
+    calls = {"create": 0, "sms": [], "moves": [], "alerts": []}
     state = {"contact": _contact()}
     monkeypatch.setattr(ghl, "get_contact", lambda cid, loc=None, api_key=None: dict(state["contact"]))
     monkeypatch.setattr(ghl, "find_opportunity_for_contact", lambda *a, **k: None)
@@ -42,10 +42,13 @@ def on(db, monkeypatch):
     monkeypatch.setattr(ghl, "send_sms", lambda cid, body, **kw: calls["sms"].append((cid, body)) or True)
     monkeypatch.setattr(on_call, "start_clock", lambda *a, **k: "")
     monkeypatch.setattr(name_from_email, "check_lead_soon", lambda *a, **k: None)
-    monkeypatch.setattr(notifications, "send_sms", lambda *a, **k: True)
-    monkeypatch.setattr(notifications, "send_whatsapp", lambda *a, **k: True)
+    monkeypatch.setattr(ghl, "update_opportunity_stage",
+                        lambda opp, stage, loc=None: calls["moves"].append((opp, stage)) or True)
+    monkeypatch.setattr(notifications, "send_sms", lambda cid, msg, *a, **k: calls["alerts"].append(msg) or True)
+    monkeypatch.setattr(notifications, "send_whatsapp", lambda cid, msg, *a, **k: calls["alerts"].append(msg) or True)
     from config import get_settings
     monkeypatch.setattr(get_settings(), "ghl_location_id", "LOC")
+    monkeypatch.setattr(get_settings(), "owner_ghl_contact_id", "ALAN")
     return calls, state
 
 
@@ -216,3 +219,58 @@ def test_net_does_nothing_with_the_switch_off(db, monkeypatch):
     from services import ghl
     monkeypatch.setattr(ghl, "get_contacts", lambda *a, **k: pytest.fail("GHL read with the switch off"))
     assert ft.sweep_missed(db) == 0
+
+
+def test_repeat_fill_goes_back_to_new_lead_and_stops_follow_ups(db, on, monkeypatch):
+    """Alan 2026-12-12: an old lead filling a form again is a new lead again:
+    card back to New Lead, follow-ups stop, the alert says they came back.
+    Even within 24 hours it alerts and moves; only the text waits."""
+    calls, state = on
+    from database import Lead, Estimate
+    from services import followup_engine, pipeline_stages as ps
+    stopped = []
+    monkeypatch.setattr(followup_engine, "stop_runs",
+                        lambda db, lead, reason, **k: stopped.append(reason) or 1)
+    ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
+    lead = db.query(Lead).one()
+    lead.sales_stage = "estimate_sent"
+    est = db.query(Estimate).filter(Estimate.lead_id == lead.id).one()
+    est.sent_at = "2026-11-20T18:00:00+00:00"
+    db.commit()
+    calls["alerts"].clear()
+
+    r = ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 12, 18, 0, tzinfo=UTC))
+    db.expire_all()
+    lead = db.query(Lead).one()
+    assert not r["new"] and lead.sales_stage == "new_lead"
+    assert calls["moves"] == [("opp1", ps.SALES_STAGE_NEW_LEAD)]
+    assert stopped == ["came_back"]
+    assert any(a.startswith("Came back") and "Estimate sent" in a and "11/20" in a for a in calls["alerts"])
+
+    # Again 10 minutes later: still alerted and on New Lead, no second text.
+    calls["alerts"].clear()
+    r2 = ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 12, 18, 10, tzinfo=UTC))
+    assert r2["text"] == "" and any(a.startswith("Came back") for a in calls["alerts"])
+
+
+def test_repeat_fill_holds_for_customers_and_opt_outs(db, on, monkeypatch):
+    calls, state = on
+    from database import Lead
+    from services import sale_lifecycle as sl
+    ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 1, 18, 0, tzinfo=UTC))
+    lead = db.query(Lead).one()
+    lead.sales_stage = "won"
+    db.commit()
+    monkeypatch.setattr(sl, "has_open_sale", lambda db, lead: True)
+    calls["alerts"].clear()
+    ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 12, 18, 0, tzinfo=UTC))
+    db.expire_all()
+    assert db.query(Lead).one().sales_stage == "won" and calls["moves"] == []
+    assert any("paying customer" in a for a in calls["alerts"])
+
+    monkeypatch.setattr(sl, "has_open_sale", lambda db, lead: False)
+    state["contact"] = _contact(dnd=True)
+    calls["alerts"].clear()
+    r = ft.handle_form_fill("C1", "LOC", now=datetime(2026, 12, 14, 18, 0, tzinfo=UTC))
+    assert r["text"] == "" and calls["moves"] == []
+    assert any("opted out" in a for a in calls["alerts"])

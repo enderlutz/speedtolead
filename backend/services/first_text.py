@@ -188,11 +188,14 @@ def handle_form_fill(contact_id: str, location_id: str = "", *, kind: str = "",
         is_new = lead is None or (lead.pipeline_version or "") == "contact"
         if is_new:
             lead = _make_lead(db, contact, loc, shadow=lead)
+        came_back = "" if is_new else _came_back(db, lead, contact)
         _record_fill(db, lead, contact, now)
         card = _ensure_card(db, lead)
+        if not is_new and card and not came_back.startswith("HOLD"):
+            _back_to_new_lead(db, lead, card)
         queued = _queue_text(db, lead, contact, now, kind) if send_text else ""
         db.commit()
-        _after(lead.id, contact_id, loc, is_new)
+        _after(lead.id, contact_id, loc, is_new, came_back=came_back)
         logger.info("first_text: %s lead %s (card %s, text %s)", "new" if is_new else "repeat",
                     lead.id, card or "-", queued or "skipped")
         return {"status": "ok", "lead_id": lead.id, "new": is_new, "card": card, "text": queued}
@@ -312,6 +315,66 @@ def _ensure_card(db, lead) -> str:
     return opp
 
 
+# ── a repeat fill (Alan, 2026-12-12) ─────────────────────────────────────
+# Someone already in the system fills a form again: they are a new lead
+# again. Their Sales card goes back to New Lead (from any column), any A/B
+# follow-ups still running stop (the new estimate starts B again at
+# follow-up 1), and the new-lead alert says they came back and where they
+# were. Even a second fill within 24 hours alerts and moves the card; only
+# the first text keeps its one-per-24-hours rule. Two holds, where nothing
+# moves and the alert says why: a paying customer (a won sale) and anyone
+# who opted out.
+
+_STAGE_WORDS = {"new_lead": "New lead", "info_needed": "Information needed",
+                "estimate_sent": "Estimate sent", "won": "Won", "closed": "Closed lost",
+                "campaign_completed": "Campaign completed"}
+
+
+def _came_back(db, lead, contact: dict) -> str:
+    """Words for the alert. Starts with "HOLD" when the card must not move."""
+    if getattr(lead, "do_not_contact", False) or contact.get("dnd"):
+        return "HOLD: opted out, not moved and not texted"
+    try:
+        from services import sale_lifecycle as sl
+        if sl.has_open_sale(db, lead):
+            return "HOLD: already a paying customer, not moved. New project?"
+    except Exception as e:  # noqa: BLE001
+        logger.warning("first_text: sale check for %s failed: %s", lead.id, e)
+    stage = _STAGE_WORDS.get(lead.sales_stage or "", "")
+    sent = ""
+    try:
+        from database import Estimate
+        rows = (db.query(Estimate.sent_at).filter(Estimate.lead_id == lead.id)
+                .filter(Estimate.sent_at.isnot(None)).filter(Estimate.sent_at != "").all())
+        if rows:
+            last = max(_parse(r[0]) or datetime.min.replace(tzinfo=timezone.utc) for r in rows)
+            if last.year > 1:
+                sent = "estimate sent " + last.astimezone(HOUSTON).strftime("%-m/%-d")
+    except Exception:  # noqa: BLE001
+        pass
+    was = ", ".join(x for x in (stage, sent) if x)
+    return f"was: {was}" if was else "was already in the system"
+
+
+def _back_to_new_lead(db, lead, opp: str) -> None:
+    """Card to New Lead on the Sales board, open follow-ups stopped."""
+    from services import ghl
+    from services import pipeline_stages as ps
+    from services import sales_stage as ss
+    try:
+        from services import followup_engine
+        followup_engine.stop_runs(db, lead, "came_back")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("first_text: stopping follow-ups for %s failed: %s", lead.id, e)
+    if (lead.sales_stage or "") != "new_lead":
+        ss.transition(db, lead, "new_lead", actor="first_text", reason="came back: new form fill",
+                      override=True, commit=False)
+    try:
+        ghl.update_opportunity_stage(opp, ps.SALES_STAGE_NEW_LEAD, lead.ghl_location_id or None)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("first_text: moving card %s to New Lead failed: %s", opp, e)
+
+
 def _texted_recently(db, lead, now: datetime) -> bool:
     from database import Message, SalesOutbox
     since = _iso(now - ONE_PER)
@@ -348,7 +411,8 @@ def _queue_text(db, lead, contact: dict, now: datetime, kind: str = "") -> str:
     return kind
 
 
-def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool) -> None:
+def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool,
+           came_back: str = "") -> None:
     """Alerts and the on-call clock, as the poller does for a new card. The
     "new lead - needs estimate" tag and Alan's detailed text stay in GHL."""
     from database import Lead, get_db
@@ -364,7 +428,7 @@ def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool) -> Non
         ("dashboard note", lambda: __import__("services.notifications", fromlist=["x"])
          .pin_dashboard_link_note(lead_id, contact_id, location_id or None)),
         ("new-lead alert", lambda: __import__("services.notifications", fromlist=["x"])
-         .notify_new_lead(d, board_label="Sales board (Sterling Sales)")),
+         .notify_new_lead(d, board_label="Sales board (Sterling Sales)", came_back=came_back)),
     ]
     if not d.get("added_by"):
         steps.append(("on-call clock", lambda: __import__("services.on_call", fromlist=["x"])

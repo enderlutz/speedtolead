@@ -133,7 +133,7 @@ def _log_notification(lead_id: str, channel: str, recipient: str, event: str, de
         logger.error(f"Failed to log notification: {e}")
 
 
-def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A"):
+def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", came_back: str = ""):
     """Notify Alan (SMS) and Olga (WhatsApp) about a new lead, and pin a
     dashboard hyperlink to the GHL contact's notes so the team can jump
     from GHL to our system in one click.
@@ -181,6 +181,8 @@ def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A"):
     # Fragne keep the full breakdown.
     if settings.owner_ghl_contact_id:
         alan_msg = f"New lead {name}. Customer profile has been added to the dashboard ❗"
+        if came_back:   # a repeat form fill (services/first_text.py)
+            alan_msg = f"Came back ❗ {name} filled a form again ({came_back})."
         ok = send_sms(settings.owner_ghl_contact_id, alan_msg)
         _log_notification(lead_id, "ghl_sms", "alan", "new_lead", alan_msg if ok else f"FAILED: {alan_msg}")
 
@@ -188,7 +190,7 @@ def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A"):
     # (Alan, 2026-11-06): no link, no board label, no other alerts.
     if settings.olga_ghl_contact_id:
         olga_msg = "\n".join(x for x in (
-            "New lead ❗", name, phone, address,
+            (f"Came back ❗ filled a form again ({came_back})" if came_back else "New lead ❗"), name, phone, address,
             f"Fence: {', '.join(v for v in (fence_height, fence_age) if v)}" if (fence_height or fence_age) else "",
             f"When: {timeframe}" if timeframe else "",
         ) if x)
