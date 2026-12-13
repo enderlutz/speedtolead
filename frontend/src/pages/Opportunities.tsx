@@ -5,23 +5,27 @@
 // arrive through the server (webhook + poller) whatever this page shows.
 // Old addresses (/opportunities, /leads, /leads-b, /sales-board) all open here.
 import { useSearchParams } from "react-router-dom";
-import { ListOrdered, MapPin, Trophy } from "lucide-react";
+import { Home, ListOrdered, MapPin, Trophy } from "lucide-react";
 import SalesBoard from "@/pages/SalesBoard";
 import ClosedJobsMap from "@/components/ClosedJobsMap";
 import CallCountsBoard from "@/components/CallCountsBoard";
 import FollowUpTrack from "@/components/FollowUpTrack";
+import PropertyCareBoard from "@/components/PropertyCareBoard";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
 
-type Tab = "board" | "track" | "map";
+type Tab = "board" | "track" | "map" | "care";
 const TABS: HubTab<Tab>[] = [
   { key: "track", label: "Follow-up track", icon: ListOrdered, hint: "Follow-ups 1 to 27 · who is on which one · calls to make today" },
   { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate presented · Closed Won · Closed lost" },
   { key: "map", label: "Closed jobs map", icon: MapPin, hint: "Everyone who paid the $250 or the whole job" },
+  // A&T extras the cleaners photograph (Property Care, 2026-12-12).
+  { key: "care", label: "Property care", icon: Home, hint: "A&T extras the cleaners photographed · price them · send" },
 ];
 const NOTE: Record<Tab, string> = {
   board: "Closed Won = $250 or full payment received · swipe right for Campaign completed · tap a card to open the lead",
   track: "Only customers enrolled in Sequence B, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
+  care: "A&T Pressure Washing extras from the cleaners' photos · nothing goes to a customer until you press Send",
 };
 
 /** `forced` is kept so the old routes still compile; every address opens this page, on the Follow-up track. */
@@ -29,7 +33,7 @@ export default function Opportunities(_props: { forced?: string } = {}) {
   const [params, setParams] = useSearchParams();
   const t = params.get("tab");
   // Follow-up track is the first tab and the one the page opens on (Alan, 2026-12-09).
-  const tab: Tab = t === "map" ? "map" : t === "board" ? "board" : "track";
+  const tab: Tab = t === "map" ? "map" : t === "board" ? "board" : t === "care" ? "care" : "track";
   const pick = (k: Tab) =>
     setParams((p) => { const n = new URLSearchParams(p); n.set("tab", k); return n; }, { replace: true });
 
@@ -44,7 +48,7 @@ export default function Opportunities(_props: { forced?: string } = {}) {
         </div>
         <div className="order-1 shrink-0 lg:order-2"><CallCountsBoard /></div>
       </div>
-      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : <ClosedJobsMap />}
+      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : tab === "care" ? <PropertyCareBoard /> : <ClosedJobsMap />}
     </div>
   );
 }

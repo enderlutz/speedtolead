@@ -7468,3 +7468,79 @@ export const salesApi = {
   setSalesStage: (leadId: string, to: SalesStage, reason = "") =>
     request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/sales-stage`, { method: "POST", body: JSON.stringify({ to, reason }) }),
 };
+
+// ── Property Care (A&T extras from the cleaner's photos, 2026-12-12) ──────
+export interface PcService { key: string; label: string; hint: string }
+export interface PcCrewState {
+  on: boolean;
+  /** The office always sees the boxes; the crew only once they're switched on. */
+  visible: boolean;
+  services: PcService[];
+  picked: string[];
+  no_extra: boolean;
+  cant_reason: string;
+  status: "draft" | "submitted" | "closed";
+  submitted_at: string;
+  photo_counts: Record<string, number>;
+}
+export interface PcMetric { key: string; label: string; kind: "sqft" | "lf" | "count" | "choice" | "text"; options?: number[] }
+export interface PcRate { label: string; pref: string; reg: string }
+export interface PcGuide {
+  version: number;
+  regular_is_real: boolean;
+  visit_min_cents: number;
+  services: Record<string, { rates: Record<string, PcRate>; min_pref_cents: number; min_reg_cents: number }>;
+}
+export interface PcLine {
+  service: string; label: string;
+  priced: boolean; problems: string[]; ready: boolean;
+  pref_cents: number | null; reg_cents: number | null; final_cents: number | null;
+  metrics: Record<string, string | number>; source: string;
+  cost_cents: number | null; cost_note: string;
+  override_cents: number | null; override_reason: string;
+  excluded: boolean; exclude_reason: string;
+  margin_pct: number | null; max_cost_cents: number | null; min_safe_cents: number | null;
+  show_regular: boolean; savings_cents: number; needs_bundle: boolean; at_minimum?: boolean; note?: string;
+}
+export type PcLane = "needs_pricing" | "ready_to_send" | "needs_review" | "in_progress" | "no_opportunities" | "closed";
+export interface PcItem {
+  id: string; lead_id: string; name: string; address: string; lane: PcLane; status: string;
+  services: { key: string; label: string }[]; photo_counts: Record<string, number>;
+  total_cents: number | null; submitted_at: string; submitted_by: string;
+  cant_reason: string; no_extra: boolean; alert_status: string; revision: number; updated_at: string;
+}
+export interface PcDetail extends PcItem {
+  phone: string;
+  lines: PcLine[];
+  photos: Record<string, CompanyCamPhoto[]>;
+  message: string;
+  metrics: Record<string, PcMetric[]>;
+  guide: PcGuide;
+  close_reason: string;
+  log: { at: string; by: string; what: string }[];
+  can_send: boolean;
+}
+export interface PcLinePatch {
+  metrics?: Record<string, string | number>; source?: string;
+  cost_cents?: number; cost_note?: string; clear_cost?: boolean;
+  override_cents?: number; override_reason?: string; clear_override?: boolean;
+  excluded?: boolean; exclude_reason?: string;
+}
+export const propertyCareApi = {
+  crewState: (leadId: string) => request<PcCrewState>(`/api/company-cam/${leadId}/inspection`),
+  crewSave: (leadId: string, body: { services?: string[]; no_extra?: boolean; cant_reason?: string }) =>
+    request<PcCrewState>(`/api/company-cam/${leadId}/inspection`, { method: "PUT", body: JSON.stringify(body) }),
+  crewSubmit: (leadId: string) =>
+    request<PcCrewState>(`/api/company-cam/${leadId}/inspection/submit`, { method: "POST" }),
+  board: () => request<{ lanes: { key: PcLane; label: string }[]; items: PcItem[]; crew_on: boolean }>("/api/property-care"),
+  detail: (id: string) => request<PcDetail>(`/api/property-care/${id}`),
+  patch: (id: string, body: { lines?: Record<string, PcLinePatch>; message?: string; close_reason?: string; reopen?: boolean }) =>
+    request<PcDetail>(`/api/property-care/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  guide: () => request<{ guide: PcGuide; services: PcService[]; metrics: Record<string, PcMetric[]>; history: { at: string; by: string; version: number }[] }>("/api/property-care/price-guide"),
+  saveGuide: (guide: Partial<PcGuide>) =>
+    request<{ guide: PcGuide; history: { at: string; by: string; version: number }[] }>("/api/property-care/price-guide", { method: "PUT", body: JSON.stringify(guide) }),
+  calc: (service: string, metrics: Record<string, string | number>, cost_cents?: number) =>
+    request<PcLine>("/api/property-care/calc", { method: "POST", body: JSON.stringify({ service, metrics, cost_cents }) }),
+  crewSwitch: (on: boolean) =>
+    request<{ crew_on: boolean }>("/api/property-care/crew-switch", { method: "PUT", body: JSON.stringify({ on }) }),
+};

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Save, Plus, X, DollarSign, Ruler, Search } from "lucide-react";
 import { NewCustomerPricingCard } from "@/components/NewCustomerPricingCard";
 import { RepairPricesCard } from "@/components/RepairPricesCard";
+import { ATPriceGuideCard } from "@/components/ATPriceGuideCard";
 
 interface TierRates {
   essential: number;
@@ -321,6 +322,7 @@ export default function Pricing() {
           board"), editable by Alan with a confirmation step: the list is kept
           on the server (services/repair_prices.py), read through lib/repairs.ts. */}
       <RepairPricesCard />
+      <ATPriceGuideCard />
     </div>
   );
 }

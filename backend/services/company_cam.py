@@ -1018,6 +1018,9 @@ def job_pw_sections(job) -> list[dict]:
 
 def valid_section(key: str) -> bool:
     """A fence section, or a before/after section of a known washing service."""
+    from services.property_care import PHOTO_PREFIX, SERVICE_KEYS as PC_KEYS
+    if key.startswith(PHOTO_PREFIX) and key[len(PHOTO_PREFIX):] in PC_KEYS:
+        return True   # a Property Care inspection photo (2026-12-12)
     return key in SECTION_KEYS or key in PW_SECTION_KEYS or bool(PW_CUSTOM_SECTION_RE.match(key))
 
 

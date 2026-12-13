@@ -24,6 +24,7 @@ const Analytics = lazy(() => import("@/pages/Analytics"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const EditPdf = lazy(() => import("@/pages/EditPdf"));
 const Pricing = lazy(() => import("@/pages/Pricing"));
+const PropertyCareQuote = lazy(() => import("@/pages/PropertyCareQuote"));
 const CrewToday = lazy(() => import("@/pages/CrewToday"));
 const CrewSchedule = lazy(() => import("@/pages/CrewSchedule"));
 const PmHq = lazy(() => import("@/pages/PmHq"));
@@ -350,6 +351,7 @@ function AppLayout() {
               <Route path="/invoice-queue" element={<RequireView view="invoice_queue"><InvoiceQueue /></RequireView>} />
               <Route path="/revenue" element={<RevenueOnly><Money forced="revenue" /></RevenueOnly>} />
               <Route path="/pricing" element={<RequireView view="pricing"><Pricing /></RequireView>} />
+              <Route path="/property-care/:id" element={<RequireView view="leads"><PropertyCareQuote /></RequireView>} />
               <Route path="/design-lab" element={<StaffOnly><DesignLab /></StaffOnly>} />
               <Route path="/ab-sequence" element={<StaffOnly><AbSequence /></StaffOnly>} />
               <Route path="/follow-ups" element={<FollowUpsRedirect />} />

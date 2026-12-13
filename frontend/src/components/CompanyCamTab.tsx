@@ -35,6 +35,7 @@ import {
 import { shrinkPhoto } from "@/lib/shrinkPhoto";
 import { photoTakenAt, stampText } from "@/lib/photoTime";
 import PhotoViewer from "@/components/PhotoViewer";
+import PropertyInspectionPanel from "@/components/PropertyInspectionPanel";
 import { CrewRules, ForgotButton, LeaveBar, WhoWasHere, useJobVisits } from "@/components/JobCheckInOut";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -1911,6 +1912,13 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         {renderStep("stain_after")}
 
       {almostPanel}
+
+      {/* A&T extras the cleaner photographs (Property Care, 2026-12-12). */}
+      {!job.no_cleaning ? (
+        <PropertyInspectionPanel leadId={leadId} photos={photos} manager={manager}
+          queuedCount={(section) => queued.filter((x) => x.section === section).length}
+          upload={(section, files) => upload(section, files)} reload={load} />
+      ) : null}
 
       {heardPanel}
 
