@@ -281,6 +281,8 @@ def build(db, since: str = HISTORY_START, until: str = "", today: date | None = 
             who = name_of(e["username"])
             base = {"who": who, "date": e.get("date") or "", "task": e.get("task") or "", "kind": kind or "not set"}
             if kind == "flat":
+                from services.crew_extras import line_pay  # two-part pay, 2026-12-13
+                pay = line_pay(db, j.lead_id, e)
                 labor_lines.append({**base, "hours": None, "rate": None, "cost": round(pay, 2), "tag": "confirmed",
                                     "note": "flat pay"})
                 labor_tags.append("confirmed")

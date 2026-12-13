@@ -169,13 +169,29 @@ def effective_order(entries: list[dict], e: dict) -> int:
     return min(leads) if leads else (e.get("order") or 0)
 
 
+from services.crew_extras import extra_earned, extra_of  # noqa: E402
+
+
 def _pay_of(x: dict) -> dict:
     kind = x.get("pay_type") if x.get("pay_type") in PAY_TYPES else ""
     try:
         amount = round(float(x.get("pay") or 0), 2)
     except (TypeError, ValueError):
         amount = 0.0
-    return {"pay_type": kind, "pay": amount if kind and kind != "included" else 0.0}
+    out = {"pay_type": kind, "pay": amount if kind and kind != "included" else 0.0}
+    # Two-part flat pay (Alan, 2026-12-13): "+$30 if you clean" on top of
+    # the part for going. Only on flat lines; travels with the pay.
+    if kind == "flat":
+        try:
+            extra = round(float(x.get("pay_extra") or 0), 2)
+        except (TypeError, ValueError):
+            extra = 0.0
+        if extra > 0:
+            out["pay_extra"] = extra
+            out["pay_extra_label"] = str(x.get("pay_extra_label") or "").strip()[:40]
+            if isinstance(x.get("pay_extra_done"), bool):
+                out["pay_extra_done"] = x["pay_extra_done"]
+    return out
 
 
 def _public_crew(entries: list[dict]) -> list[dict]:
@@ -1142,7 +1158,14 @@ def update_company_cam(
             if pay["pay"] < 0 or pay["pay"] > 5000:
                 raise HTTPException(400, "Pay has to be between $0 and $5,000")
             for hit in hits:  # one line, or (older screens) every line that person has on the job
+                # A screen that doesn't send the extra keeps the one already set
+                # (still flat); sending pay_extra 0 takes it off.
+                keep = ({k: hit[k] for k in ("pay_extra", "pay_extra_label", "pay_extra_done") if k in hit}
+                        if "pay_extra" not in body.crew_pay and pay["pay_type"] == "flat" else {})
+                for k in ("pay_extra", "pay_extra_label", "pay_extra_done"):
+                    hit.pop(k, None)
                 hit.update(pay)
+                hit.update(keep)
             job.crew_json = json.dumps(entries)
         neighbor_alert = neighbor_alert_flag
         if body.neighbor_status is not None:
@@ -2042,9 +2065,19 @@ def company_cam_jobs(q: str = "", user: dict = Depends(get_current_user)):
             jobs_by_lead = {j.lead_id: j for j in db.query(CompanyCamJob).filter(CompanyCamJob.lead_id.in_(list(mine))).all()} if mine else {}
             for lid, row in out.items():
                 for e in mine[lid]:
+                    extra, extra_label = extra_of(e)
                     rows.append({**row, "date": e["date"] or row.get("date", ""), "task": e["task"],
                                  "order": effective_order(_crew_entries(jobs_by_lead.get(lid)), e),
-                                 "pay_type": e["pay_type"], "pay": e["pay"]})
+                                 "pay_type": e["pay_type"], "pay": e["pay"],
+                                 **({"pay_extra": extra, "pay_extra_label": extra_label,
+                                     "pay_extra_earned": extra_earned(db, lid, e)} if extra else {})})
+            # Stops that aren't a customer (Alan, 2026-12-13: Inventory, $20).
+            from api.crew_tasks import tasks_between
+            for t in tasks_between(db, "0000-00-00", "9999-99-99", me):
+                rows.append({"lead_id": "", "name": t.title or "", "address": "", "date": t.work_date,
+                             "task": "other", "task_id": t.id, "task_note": t.note or "",
+                             "task_done": bool(t.done_at), "order": t.sort_order or 0,
+                             "pay_type": "flat" if (t.pay or 0) > 0 else "", "pay": round(float(t.pay or 0), 2)})
             # Their jobs to fix (Alan, 2026-11-02: a customer's trash-wood pickup never
             # showed on Jose's calendar; fix jobs only lived on PM HQ). An
             # open one on a day that went by, or with no day, shows today

@@ -157,20 +157,34 @@ def _crew_rows(db, start: str, end: str):
                 if lead_id not in names:
                     lead = db.query(Lead.contact_name).filter(Lead.id == lead_id).first()
                     names[lead_id] = ((lead[0] if lead else "") or "a job").strip()
-                yield names[lead_id], c
+                yield names[lead_id], {**c, "_lead_id": lead_id}
 
 
 def flat_pays(db, start: str, end: str, names: dict) -> dict:
     """{(username, day): {username, name, date, total, lines: [{job, task, pay}]}}
     for the flat-pay jobs on the crew list."""
+    from services.crew_extras import extra_earned, extra_of, line_pay
+    from api.crew_tasks import tasks_between
     out: dict = {}
+
+    def add(u: str, day: str, line: dict) -> None:
+        x = out.setdefault((u.lower(), day), {"username": u, "name": names.get(u.lower(), u), "date": day, "total": 0.0, "lines": []})
+        x["lines"].append(line)
+        x["total"] = round(x["total"] + line["pay"], 2)
     for job, c in _crew_rows(db, start, end):
         if (c.get("pay_type") or "") != "flat" or not float(c.get("pay") or 0):
             continue
-        u = str(c["username"])
-        x = out.setdefault((u.lower(), c["date"]), {"username": u, "name": names.get(u.lower(), u), "date": c["date"], "total": 0.0, "lines": []})
-        x["lines"].append({"job": job, "task": c.get("task") or "", "pay": round(float(c["pay"]), 2)})
-        x["total"] = round(x["total"] + float(c["pay"]), 2)
+        # Two-part pay (2026-12-13): the part for going, plus the extra once earned.
+        extra, label = extra_of(c)
+        line = {"job": job, "task": c.get("task") or "", "pay": line_pay(db, c["_lead_id"], c)}
+        if extra:
+            line.update({"base": round(float(c["pay"]), 2), "extra": extra, "extra_label": label,
+                         "extra_earned": extra_earned(db, c["_lead_id"], c)})
+        add(str(c["username"]), c["date"], line)
+    # Stops that aren't a customer (2026-12-13: Inventory, $20).
+    for t in tasks_between(db, start, end):
+        if (t.pay or 0) > 0:
+            add(t.username, t.work_date, {"job": t.title or "Task", "task": "other", "pay": round(float(t.pay), 2)})
     return out
 
 

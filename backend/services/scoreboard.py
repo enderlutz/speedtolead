@@ -203,7 +203,8 @@ def job_profits(db, since: str, until: str, values: dict[str, float]) -> list[di
         for e in _crew_entries(j):
             kind, pay = e.get("pay_type"), float(e.get("pay") or 0)
             if kind == "flat":
-                crew += pay
+                from services.crew_extras import line_pay  # two-part pay, 2026-12-13
+                crew += line_pay(db, j.lead_id, e)
             elif kind == "hourly":
                 key = (e["username"].lower(), e.get("date") or "")
                 h = hours.get(key)

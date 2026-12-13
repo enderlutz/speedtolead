@@ -936,7 +936,15 @@ function DailyCheckInCard() {
 
 type CamJob = { lead_id: string; name: string; address: string; date: string; task?: string; order?: number; pay_type?: "" | "flat" | "hourly" | "included"; pay?: number;
   /** A job to fix (2026-11-02): what to do there, and whether it's "any day, stop by". */
-  fix_id?: string; fix_note?: string; any_day?: boolean };
+  fix_id?: string; fix_note?: string; any_day?: boolean;
+  /** Two-part flat pay (2026-12-13): pay is for going, the extra once the work is done. */
+  pay_extra?: number; pay_extra_label?: string; pay_extra_earned?: boolean;
+  /** A stop that isn't a customer (2026-12-13: Inventory). */
+  task_id?: string; task_note?: string; task_done?: boolean };
+
+const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
+/** What a flat row can pay: the part for going plus any extra. */
+const flatOf = (j: CamJob) => j.pay_type === "flat" ? (j.pay || 0) + (j.pay_extra || 0) : 0;
 
 /** "$100" for a flat day, "$16/hr" hourly, "in the flat" for a day that's
  *  part of a flat on another day of the same job, "" when the office hasn't set it. */
@@ -947,7 +955,7 @@ function payLabel(j: CamJob): string {
   return j.pay_type === "hourly" ? `${n}/${tr("hr")}` : n;
 }
 
-const TASK_BG: Record<string, string> = { staining: "bg-cedar", cleaning: "bg-ink", pressure_washing: "bg-walnut", repairs: "bg-stone-600", fix: "bg-red-700", "": "bg-walnut/70" };
+const TASK_BG: Record<string, string> = { other: "bg-bronze", staining: "bg-cedar", cleaning: "bg-ink", pressure_washing: "bg-walnut", repairs: "bg-stone-600", fix: "bg-red-700", "": "bg-walnut/70" };
 const dayWords = (iso: string) => {
   if (!iso) return tr("Day not set yet");
   const [y, m, d] = iso.split("-").map(Number);
@@ -959,13 +967,13 @@ function nthOf(j: CamJob, sameDay: CamJob[]): string {
   const i = sameDay.indexOf(j) + 1;
   return isSpanish() ? `${i}º` : `${i}${i === 1 ? "st" : i === 2 ? "nd" : i === 3 ? "rd" : "th"}`;
 }
-const taskWord = (t: string | undefined) => t === "staining" ? tr("Staining") : t === "cleaning" ? tr("Fence cleaning") : t === "pressure_washing" ? tr("Pressure washing") : t === "repairs" ? tr("Fence repairs") : t === "fix" ? tr("Fix") : tr("Job");
+const taskWord = (t: string | undefined) => t === "staining" ? tr("Staining") : t === "cleaning" ? tr("Fence cleaning") : t === "pressure_washing" ? tr("Pressure washing") : t === "repairs" ? tr("Fence repairs") : t === "fix" ? tr("Fix") : t === "other" ? tr("Task") : tr("Job");
 /** One customer, one row (Alan, 2026-10-21): the same day's rows for a job
  *  fold into the first, every task on the badge. */
 function foldByJob(rows: CamJob[]): (CamJob & { tasks: string[] })[] {
   const out: (CamJob & { tasks: string[] })[] = [];
   for (const r of rows) {
-    const m = r.fix_id ? undefined : out.find((o) => !o.fix_id && o.lead_id === r.lead_id && o.date === r.date);
+    const m = r.fix_id || r.task_id ? undefined : out.find((o) => !o.fix_id && !o.task_id && o.lead_id === r.lead_id && o.date === r.date);
     if (m) { if (r.task && !m.tasks.includes(r.task)) m.tasks.push(r.task); } else out.push({ ...r, tasks: r.task ? [r.task] : [] });
   }
   return out;
@@ -992,8 +1000,41 @@ function FixRow({ j }: { j: CamJob }) {
   );
 }
 
+/** A stop that isn't a customer (Alan, 2026-12-13: "Inventory" as stop 1 on
+ *  Chris's day): the task, what to do, the pay, and Done. */
+function TaskRow({ j, nth }: { j: CamJob; nth: string }) {
+  const [done, setDone] = useState(!!j.task_done);
+  const [busy, setBusy] = useState(false);
+  const toggle = async () => {
+    setBusy(true);
+    try { const r = await api.crewTaskDone(j.task_id!); setDone(!!r.done_at); }
+    catch (e) { toast.error(errMessage(e, tr("Couldn't save"))); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className={cn("rounded-xl p-2.5 shadow-sm", PAPER, RING)}>
+      <span className="flex items-start gap-2">
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            {nth ? <span className="text-[14px] font-extrabold text-bronze">{nth}</span> : null}
+            <span className={cn("rounded-md px-2 py-0.5 text-[12px] font-bold uppercase tracking-wide text-white", TASK_BG.other)}>{tr("Task")}</span>
+          </span>
+          <span className="mt-0.5 block text-[16px] font-semibold leading-snug">{j.name}</span>
+          {j.task_note ? <span className="block text-[14px] leading-snug">{j.task_note}</span> : null}
+        </span>
+        {j.pay_type === "flat" && j.pay ? <span className="shrink-0 rounded-lg bg-gold/20 px-2 py-1 text-sm font-bold tabular-nums text-ink ring-1 ring-gold/40">{money(j.pay)}</span> : null}
+      </span>
+      <Button type="button" variant={done ? "outline" : "default"} disabled={busy} onClick={() => void toggle()}
+              className="mt-2 min-h-11 w-full text-sm font-semibold">
+        {done ? <><CheckCircle2 className="mr-1.5 h-4 w-4 text-emerald-600" />{tr("Done")}</> : tr("Mark done")}
+      </Button>
+    </div>
+  );
+}
+
 function CamJobRow({ j, nth, showDay }: { j: CamJob & { tasks?: string[] }; nth: string; showDay: boolean }) {
   if (j.fix_id) return <FixRow j={j} />;
+  if (j.task_id) return <TaskRow j={j} nth={nth} />;
   const tasks = j.tasks?.length ? j.tasks : [j.task || ""];
   // The task is a small pill over the name, so the name gets the whole line
   // on a phone (it used to read "Mich…" next to a wide badge).
@@ -1011,7 +1052,16 @@ function CamJobRow({ j, nth, showDay }: { j: CamJob & { tasks?: string[] }; nth:
         <span className="mt-0.5 line-clamp-2 text-[16px] font-semibold capitalize leading-snug">{(j.name || tr("Customer")).toLowerCase()}</span>
         {j.address ? <span className={cn("flex items-center gap-1 truncate text-[14px]", MUTED)}><MapPin className="h-3.5 w-3.5 shrink-0" />{j.address}</span> : null}
       </span>
-      {payLabel(j) ? <span className="shrink-0 rounded-lg bg-gold/20 px-2 py-1 text-sm font-bold tabular-nums text-ink ring-1 ring-gold/40">{payLabel(j)}</span> : null}
+      {j.pay_extra ? (
+        // Two lines (Alan, 2026-12-13): "Going $25" and "If you clean +$30".
+        <span className="shrink-0 space-y-1 text-right">
+          <span className="block rounded-lg bg-gold/20 px-2 py-1 text-sm font-bold tabular-nums text-ink ring-1 ring-gold/40">{tr("Going")} {payLabel(j)}</span>
+          <span className={cn("block rounded-lg px-2 py-1 text-sm font-bold tabular-nums ring-1",
+            j.pay_extra_earned ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : "bg-white text-ink ring-gold/40")}>
+            {j.pay_extra_earned ? "✓ " : ""}{tr(j.pay_extra_label || "If you finish")} +{money(j.pay_extra)}
+          </span>
+        </span>
+      ) : payLabel(j) ? <span className="shrink-0 rounded-lg bg-gold/20 px-2 py-1 text-sm font-bold tabular-nums text-ink ring-1 ring-gold/40">{payLabel(j)}</span> : null}
       <ChevronRight className={cn("h-5 w-5 shrink-0", MUTED)} />
     </Link>
   );
@@ -1026,7 +1076,7 @@ function CamJobs({ jobs, tab, today }: { jobs: CamJob[]; tab: "today" | "past"; 
   if (!shown.length) return null;
   // What the flat jobs on this tab add up to (Alan, 2026-10-17: they should
   // see the week's jobs and exactly what each one pays).
-  const flatTotal = shown.reduce((t, j) => t + (j.pay_type === "flat" ? j.pay || 0 : 0), 0);
+  const flatTotal = shown.reduce((t, j) => t + flatOf(j), 0);
   return (
     <div className="mb-4 space-y-2">
       {flatTotal > 0 ? (
@@ -1059,7 +1109,7 @@ function CamJobs({ jobs, tab, today }: { jobs: CamJob[]; tab: "today" | "past"; 
           </span>
         </div>
       ) : null}
-      {shown.map((j) => <CamJobRow key={`${j.lead_id}-${j.date}`} j={j} nth={nthOf(j, shown.filter((x) => x.date && x.date === j.date))} showDay={tab !== "today"} />)}
+      {shown.map((j) => <CamJobRow key={j.task_id || `${j.lead_id}-${j.date}`} j={j} nth={nthOf(j, shown.filter((x) => x.date && x.date === j.date))} showDay={tab !== "today"} />)}
     </div>
   );
 }
@@ -1076,7 +1126,7 @@ function CrewDays({ dates, camJobs, jobs, today, onSaved }: {
 }) {
   const inRange = foldByJob(camJobs.filter((j) => j.date && j.date >= dates[0] && j.date <= dates[dates.length - 1]));
   // Pay is per job, so a clean-and-wash day counts it once.
-  const flatTotal = inRange.reduce((t, j) => t + (j.pay_type === "flat" ? j.pay || 0 : 0), 0);
+  const flatTotal = inRange.reduce((t, j) => t + flatOf(j), 0);
   const unset = foldByJob(camJobs.filter((j) => !j.date));
   const last = dates.length - 1;
   return (
@@ -1096,7 +1146,7 @@ function CrewDays({ dates, camJobs, jobs, today, onSaved }: {
                                          i === 0 && "rounded-t-2xl", i === last && "rounded-b-2xl", d === today && TODAY_WASH)}>
               <DayStamp day={d} today={today} />
               <div className="min-w-0 space-y-2 py-1">
-                {mine.map((j) => <CamJobRow key={j.lead_id} j={j} nth={nthOf(j, mine)} showDay={false} />)}
+                {mine.map((j) => <CamJobRow key={j.task_id || j.fix_id || j.lead_id} j={j} nth={nthOf(j, mine)} showDay={false} />)}
                 {legacy.map((job) => <ListJobCard key={job.id} job={job} onSaved={onSaved} />)}
                 {!mine.length && !legacy.length ? <p className={cn("flex min-h-11 items-center px-1 text-[15px]", MUTED)}>{tr("Nothing on.")}</p> : null}
               </div>
@@ -1107,7 +1157,7 @@ function CrewDays({ dates, camJobs, jobs, today, onSaved }: {
       {unset.length ? (
         <div className="space-y-2">
           <p className={cn("px-1 text-sm font-bold uppercase tracking-wide", MUTED)}>{tr("Day not set yet")}</p>
-          {unset.map((j) => <CamJobRow key={j.lead_id} j={j} nth="" showDay={false} />)}
+          {unset.map((j) => <CamJobRow key={j.task_id || j.fix_id || j.lead_id} j={j} nth="" showDay={false} />)}
         </div>
       ) : null}
     </div>

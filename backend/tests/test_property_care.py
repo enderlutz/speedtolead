@@ -214,3 +214,32 @@ def test_alan_prices_it_and_edits_the_text(flow):
 def test_inspection_photo_sections_are_valid():
     from services.company_cam import valid_section
     assert valid_section("pc_driveway") and not valid_section("pc_nonsense")
+
+
+def test_cleaner_uploads_real_photos_and_it_reaches_the_board(flow, monkeypatch):
+    """Alan 2026-12-13: Chris ticks a box on the job page, uploads through the
+    same photo endpoint the page uses, and it lands on the Property care
+    board: In progress while he works, Needs pricing once he submits."""
+    from api import company_cam as api_cc
+    import services.supabase_storage as st
+    monkeypatch.setattr(st, "upload_image", lambda bucket, path, data, mime: f"https://x/{path}")
+    c, lead, db = flow["c"], flow["lead"], flow["db"]
+    c.app.include_router(api_cc.router, prefix="/api")
+    SystemConfig.set(db, pc.CREW_SWITCH, "on")
+    assert c.get(f"/api/company-cam/{lead}/inspection").json()["visible"] is True
+    c.put(f"/api/company-cam/{lead}/inspection", json={"services": ["driveway"]})
+    r = c.post(f"/api/company-cam/{lead}/photos", data={"section": "pc_driveway"},
+               files={"file": ("d.jpg", b"\xff\xd8fake", "image/jpeg")})
+    assert r.status_code == 200, r.text
+    assert c.get(f"/api/company-cam/{lead}").json()["photos"]["pc_driveway"]
+    st_ = c.get(f"/api/company-cam/{lead}/inspection").json()
+    assert st_["photo_counts"] == {"driveway": 1}
+    flow["who"]["u"] = ALAN
+    item = c.get("/api/property-care").json()["items"][0]
+    assert item["lane"] == "in_progress" and item["photo_counts"] == {"driveway": 1}
+    flow["who"]["u"] = CHRIS
+    assert c.post(f"/api/company-cam/{lead}/inspection/submit").status_code == 200
+    flow["who"]["u"] = ALAN
+    item = c.get("/api/property-care").json()["items"][0]
+    assert item["lane"] == "needs_pricing" and item["name"] == "Maria Lopez"
+    assert len(flow["sent"]) == 1 and "1 service to price" in flow["sent"][0]

@@ -437,9 +437,57 @@ def set_job(db, lead_id: str, color: str = "", package: str = "", sqft: float = 
     return {"name": lead.contact_name, "made_new_card": made, "changed": changed}
 
 
+def crew_task(db, worker: str, date: str, title: str = "", pay: float = -1, note: str = "",
+              order: int = 0, task_id: str = "", remove: bool = False) -> dict:
+    """A stop that isn't a customer's job on a worker's day (2026-12-13)."""
+    import uuid
+    from crew_task_models import CrewDayTask
+    names = _crew_names(db)
+    user = names.get((worker or "").strip().lower())
+    if not user:
+        raise ToolError("Unknown worker. Crew usernames: " + ", ".join(sorted(names.values())))
+    day = (date or "").strip()
+    try:
+        datetime.strptime(day, "%Y-%m-%d")
+    except ValueError:
+        raise ToolError("Use a date like 2026-11-12.")
+    t = None
+    if task_id:
+        t = db.query(CrewDayTask).filter(CrewDayTask.id == task_id).first()
+        if not t:
+            raise ToolError("No task with that id.")
+    if remove:
+        if not t:
+            raise ToolError("Give the task_id to remove.")
+        db.delete(t)
+        what = f"took {t.title} off {user} {t.work_date}"
+    else:
+        if t is None:
+            if not (title or "").strip():
+                raise ToolError("Say what the task is, e.g. Inventory.")
+            t = CrewDayTask(id=str(uuid.uuid4()), username=user, work_date=day, sort_order=0, title="", note="",
+                            pay=0.0, done_at="", created_at=datetime.now(timezone.utc).isoformat(), created_by=BY)
+            db.add(t)
+        t.username, t.work_date = user, day
+        if (title or "").strip():
+            t.title = title.strip()[:80]
+        if pay is not None and float(pay) >= 0:
+            if float(pay) > 5000:
+                raise ToolError("Pay has to be between $0 and $5,000.")
+            t.pay = round(float(pay), 2)
+        if (note or "").strip():
+            t.note = note.strip()[:500]
+        if order:
+            t.sort_order = int(order)
+        what = f"{user} {day}: {t.title} (flat ${t.pay or 0:g}, stop {t.sort_order or '?'})"
+    _log_change(db, "crew_task", "", what)
+    db.commit()
+    return {"ok": True, "task_id": t.id, "done": what}
+
+
 def set_crew(db, lead_id: str, worker: str, date: str, task: str, pay_type: str = "",
              pay: float = -1, note: str = "", order: int = 0, helper: bool = False,
-             remove: bool = False) -> dict:
+             remove: bool = False, pay_extra: float = -1, pay_extra_label: str = "") -> dict:
     """Put a worker on a job day (or change their pay / take them off)."""
     import copy
     from database import CompanyCamJob  # noqa: F401
@@ -486,7 +534,19 @@ def set_crew(db, lead_id: str, worker: str, date: str, task: str, pay_type: str 
             hit["pay"] = float(pay)
         if (note or "").strip():
             hit["note"] = note.strip()
-        what += f" ({hit.get('pay_type') or '?'} ${hit.get('pay') or 0:g})"
+        # Two-part flat pay (2026-12-13): pay = for going, pay_extra = once done.
+        if pay_extra is not None and float(pay_extra) >= 0:
+            if float(pay_extra) > 0 and hit.get("pay_type") != "flat":
+                raise ToolError("An extra only goes on flat pay.")
+            hit.pop("pay_extra_done", None)
+            if float(pay_extra) > 0:
+                hit["pay_extra"] = round(float(pay_extra), 2)
+                hit["pay_extra_label"] = (pay_extra_label or "").strip()[:40]
+            else:
+                hit.pop("pay_extra", None)
+                hit.pop("pay_extra_label", None)
+        what += f" ({hit.get('pay_type') or '?'} ${hit.get('pay') or 0:g}"
+        what += f" + ${hit['pay_extra']:g} once done)" if hit.get("pay_extra") else ")"
     job.crew_json = json.dumps(crew)
     job.updated_at = datetime.now(timezone.utc).isoformat()
     record_pay_changes(db, lead.id, before, crew, BY, source="claude_app")
@@ -970,8 +1030,19 @@ TOOLS = [
       "pay_type": _str("flat or hourly"), "pay": {"type": "number", "description": "Dollars (flat) or per hour"},
       "note": _str("Short crew note, e.g. arrival time"), "order": _int("Stop number that day"),
       "helper": {"type": "boolean", "description": "Helper on this job"},
-      "remove": {"type": "boolean", "description": "Take them off this job day"}},
+      "remove": {"type": "boolean", "description": "Take them off this job day"},
+      "pay_extra": {"type": "number", "description": "Flat only: extra dollars that count once the work is done "
+                    "(e.g. pay 25 for going + pay_extra 30 if you clean); 0 takes it off"},
+      "pay_extra_label": _str("Words for the extra, default 'If you clean' / 'If you stain'")},
      ["lead_id", "worker", "date", "task"]),
+    (crew_task, "crew_task",
+     "A crew stop that isn't a customer (e.g. Inventory, store run) on a worker's day, with flat pay and "
+     "its stop number; it shows on their My Schedule and counts on Crew hours. remove=true with task_id "
+     "takes it off. Confirm with Alan first.",
+     {"worker": _str("Crew username"), "date": _str("YYYY-MM-DD"), "title": _str("e.g. Inventory"),
+      "pay": {"type": "number", "description": "Flat dollars"}, "note": _str("What to do"),
+      "order": _int("Stop number that day"), "task_id": _str("To change or remove one"),
+      "remove": {"type": "boolean", "description": "Take it off"}}, ["worker", "date"]),
     (add_note, "add_note",
      "Add a dated note: where='lead' (customer notes), 'cleaning' or 'staining' (crew job notes).",
      {"lead_id": _str("From find_customer"), "note": _str("The note"), "where": _str("lead/cleaning/staining")},
@@ -1041,7 +1112,7 @@ TOOLS = [
      ["draft_id", "alan_said"]),
 ]
 
-_WRITES = {"send_text", "set_job", "set_crew", "add_note", "log_receipt", "mark_week_paid", "edit_bill", "set_va_callback", "teach_stella", "teach_david",
+_WRITES = {"send_text", "set_job", "set_crew", "crew_task", "add_note", "log_receipt", "mark_week_paid", "edit_bill", "set_va_callback", "teach_stella", "teach_david",
            "forget_david_rule", "david_day_off"}
 
 _BY_NAME = {name: fn for fn, name, *_ in TOOLS}
