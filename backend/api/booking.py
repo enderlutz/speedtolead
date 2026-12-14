@@ -1027,7 +1027,8 @@ def booking_page(token: str, request: Request, preview: int = 0):
             "total_or": (b.total_or_cents or 0) / 100 if b.tier_or else 0,
             "services_only": services_only(b),
             "color": b.color or "", "notes": b.notes or "", "sides": sides,
-            "feet": float(fd.get("linear_feet") or 0) or 0,
+            # Alan 2026-12-13: customers never see feet (the page never showed it; now it isn't even sent).
+            "feet": 0,
             "total": (b.total_cents or 0) / 100, "deposit": deposit_cents(b) / 100,
             "paid": ((paid.amount_cents or 0) / 100) if paid else 0,
             "paid_kind": paid.kind if paid else "",
