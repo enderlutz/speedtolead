@@ -7,7 +7,7 @@
 // /sales-board opens it there.
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Loader2, MapPin, RefreshCw, RotateCcw } from "lucide-react";
+import { Loader2, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { closerName, getCurrentUser, isNotLive, salesApi, type SalesBoardCard, type SalesBoardColumn, type SalesStage } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
@@ -78,14 +78,14 @@ export default function SalesBoard() {
       {/* Laptop: five side by side; the sixth (Campaign completed) sits to the right, one swipe away, never stacked under. */}
       <div className="grid gap-3 lg:flex lg:overflow-x-auto lg:pb-2">
         {cols.map((c) => (
-          <Column key={c.key} col={c} onChanged={load} className={cn("lg:w-[calc((100%-3rem)/5)] lg:shrink-0", pick === c.key ? "" : "hidden lg:flex")} />
+          <Column key={c.key} col={c} className={cn("lg:w-[calc((100%-3rem)/5)] lg:shrink-0", pick === c.key ? "" : "hidden lg:flex")} />
         ))}
       </div>
     </div>
   );
 }
 
-function Column({ col, className, onChanged }: { col: SalesBoardColumn; className?: string; onChanged: () => void }) {
+function Column({ col, className }: { col: SalesBoardColumn; className?: string }) {
   return (
     <div className={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border border-t-4 bg-card", TOP[col.key], className)}>
       <div className="border-b p-3">
@@ -95,7 +95,7 @@ function Column({ col, className, onChanged }: { col: SalesBoardColumn; classNam
       </div>
       <div className="space-y-2 p-2 lg:max-h-[70vh] lg:overflow-y-auto">
         {!col.leads.length ? <p className="p-4 text-center text-sm text-muted-foreground">Nobody here.</p> : null}
-        {col.leads.map((l) => <BoardCard key={l.lead_id} card={l} onChanged={onChanged} />)}
+        {col.leads.map((l) => <BoardCard key={l.lead_id} card={l} />)}
         {col.count > col.leads.length ? (
           <p className="p-2 text-center text-sm text-muted-foreground">+{col.count - col.leads.length} more not shown</p>
         ) : null}
@@ -104,15 +104,8 @@ function Column({ col, className, onChanged }: { col: SalesBoardColumn; classNam
   );
 }
 
-function BoardCard({ card: l, onChanged }: { card: SalesBoardCard; onChanged: () => void }) {
+function BoardCard({ card: l }: { card: SalesBoardCard }) {
   const age = since(l.stage_at);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
-  // Alan 2026-12-13: the system moves a final no to Closed lost on its own; if it got one wrong, put them back.
-  const putBack = () => {
-    setBusy(true); setErr("");
-    salesApi.putBack(l.lead_id).then(onChanged).catch((e) => setErr(errMessage(e, "Couldn't put them back"))).finally(() => setBusy(false));
-  };
   return (
     <div className="rounded-lg border bg-background transition hover:border-gold hover:shadow-sm">
     <Link to={`/leads/${l.lead_id}`} className="block min-h-11 p-3">
@@ -129,13 +122,8 @@ function BoardCard({ card: l, onChanged }: { card: SalesBoardCard; onChanged: ()
       {l.lost_words ? <p className="text-sm font-semibold text-rose-700 dark:text-rose-300">{l.auto_lost ? "Moved on its own: " : ""}{l.lost_words}</p> : null}
     </Link>
     {l.auto_lost ? (
-      <div className="border-t px-3 py-1.5">
-        <button type="button" disabled={busy} onClick={putBack}
-          className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground disabled:opacity-60">
-          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}Put back (follow-ups start again)
-        </button>
-        {err ? <p className="pb-1 text-sm text-red-700 dark:text-red-300">{err}</p> : null}
-      </div>
+      // Alan 2026-12-14: no Put back on the card, a stray tap must not restart texts.
+      <p className="border-t px-3 py-2 text-sm text-muted-foreground">Wrong? Open the customer to put them back.</p>
     ) : null}
     </div>
   );

@@ -454,10 +454,24 @@ def followup_track_preview(lead_id: str, n: int = Query(..., ge=1), user: dict =
         db.close()
 
 
+@router.get("/leads/{lead_id}/auto-lost")
+def auto_lost_info(lead_id: str, user: dict = Depends(require_staff)):
+    """The lead page's "moved to Closed lost on its own" note and its Put back."""
+    from services import auto_lost
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(404, "Lead not found")
+        return {"auto_lost": auto_lost.put_back_info(db, lead)}
+    finally:
+        db.close()
+
+
 @router.post("/leads/{lead_id}/put-back")
 def put_back_closed_lost(lead_id: str, user: dict = Depends(require_staff)):
     """Undo an automatic Closed lost: back to the stage it was on, follow-ups
-    resume at their next step (Alan 2026-12-13)."""
+    left paused for a person to resume (Alan 2026-12-13, 2026-12-14)."""
     from services import auto_lost
     db = get_db()
     try:
@@ -466,7 +480,7 @@ def put_back_closed_lost(lead_id: str, user: dict = Depends(require_staff)):
             raise HTTPException(404, "Lead not found")
         actor = (user or {}).get("sub") or "staff"
         if not auto_lost.put_back(db, lead, actor=actor):
-            raise HTTPException(409, "Only a customer the system moved to Closed lost on its own can be put back here.")
+            raise HTTPException(409, "Only a customer the system moved to Closed lost on its own can be put back here, and never one who texted STOP or whose number can't get texts.")
         return {"id": lead.id, "sales_stage": lead.sales_stage}
     finally:
         db.close()

@@ -101,7 +101,7 @@ def test_a_stop_text_closes_them_as_opted_out(db, on):
     assert lead.do_not_contact and _run(db, lead).status == "stopped"
 
 
-def test_put_back_restores_the_stage_and_the_follow_ups_once(db, on):
+def test_put_back_restores_the_stage_with_follow_ups_paused(db, on):
     lead = _lead(db)
     due = _run(db, lead).next_due_at
     auto_lost.from_objections(db, lead, [_tag()], check=FINAL)
@@ -111,7 +111,33 @@ def test_put_back_restores_the_stage_and_the_follow_ups_once(db, on):
     lead = db.get(Lead, lead.id)
     runs = db.query(FollowUpRun).filter(FollowUpRun.lead_id == lead.id).all()
     assert lead.sales_stage == "estimate_sent" and lead.closed_reason == ""
-    assert len(runs) == 1 and runs[0].status == "active" and runs[0].next_due_at == due   # no second run
+    # Alan 2026-12-14: a stray tap never starts texting again; a person resumes
+    assert len(runs) == 1 and runs[0].status == "paused" and runs[0].next_due_at == due   # no second run
+
+
+def test_put_back_never_for_a_stop_text_or_a_bad_number(db, on):
+    from fastapi import HTTPException
+    from api import sales_board as sb
+    from services import followup_engine as fe
+    lead = _lead(db)
+    fe.on_inbound_message(db, lead, "STOP")
+    info = sb.auto_lost_info(lead.id, user={"sub": "t", "role": "admin"})["auto_lost"]
+    assert info["reason"] == "opted_out" and info["can_put_back"] is False
+    with pytest.raises(HTTPException):
+        sb.put_back_closed_lost(lead.id, user={"sub": "alanbonner", "role": "admin"})
+    assert db.get(Lead, lead.id).sales_stage == "closed"
+    other = _lead(db, "Other")
+    assert auto_lost.on_send_failure(db, other, "Invalid phone number: not a mobile number")
+    assert not auto_lost.put_back(db, other, actor="alanbonner")
+
+
+def test_the_lead_page_gets_the_reason_and_their_words(db, on):
+    from api import sales_board as sb
+    lead = _lead(db)
+    assert sb.auto_lost_info(lead.id, user={"sub": "t", "role": "admin"})["auto_lost"] is None
+    auto_lost.from_objections(db, lead, [_tag()], check=FINAL)
+    info = sb.auto_lost_info(lead.id, user={"sub": "t", "role": "admin"})["auto_lost"]
+    assert info["words"] == "hired someone else" and info["can_put_back"] and info["from_stage"] == "estimate_sent"
 
 
 def test_put_back_is_only_for_automatic_closes(db, on):

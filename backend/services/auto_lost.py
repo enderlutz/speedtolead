@@ -21,7 +21,8 @@ Never touched: anyone with money on record (Alan: a paid customer who cancels
 stays Closed Won at what they paid), anyone not on the sales board, anyone
 already won/closed. Moving to Closed lost stops every follow-up (sales_stage
 .transition). Alan gets one text per close with the reason, the customer's
-words and the lead link; "Put back" on the lead undoes it.
+words and the lead link; "Put back" on the lead page undoes it, with the
+follow-ups left paused for a person to resume (never on the board card).
 """
 from __future__ import annotations
 
@@ -138,7 +139,7 @@ def _tell_alan(lead, reason: str, quote: str) -> None:
     words = f' They said: "{quote[:160]}"' if quote else ""
     link = f"{get_settings().frontend_url.rstrip('/')}/leads/{lead.id}"
     alert_alan(f"Moved to Closed lost: {name}, {REASON_WORDS.get(reason, reason)}.{words} "
-               f"Follow-ups stopped. Wrong? Open the lead and tap Put back: {link}")
+               f"Follow-ups stopped. Wrong? Open the lead and tap Put back (follow-ups stay paused until you resume them): {link}")
 
 
 def from_objections(db, lead, tags: list[dict], *, check=None) -> bool:
@@ -191,9 +192,38 @@ def on_duplicate(db, lead) -> bool:
     return close(db, lead, "duplicate", source="marked_duplicate", alert=False)
 
 
+# Never undone from a button (Alan 2026-12-14): a STOP and a number that
+# can't take texts stay closed; fixing those is a person's job on the lead.
+NO_PUT_BACK = ("opted_out", "invalid_contact")
+
+
+def put_back_info(db, lead) -> dict | None:
+    """What the lead page shows for an automatic Closed lost: the reason in
+    words, the customer's own words, the stage it came from and whether it
+    can be put back. None = not an automatic close."""
+    from database import SalesAuditLog
+    if lead is None or (lead.sales_stage or "") != "closed":
+        return None
+    row = (db.query(SalesAuditLog).filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event == "auto_lost")
+           .order_by(SalesAuditLog.at.desc()).first())
+    if row is None:
+        return None
+    try:
+        info = json.loads(row.reason or "{}")
+    except ValueError:
+        info = {}
+    reason = info.get("reason") or lead.closed_reason or ""
+    return {"reason": reason, "words": REASON_WORDS.get(reason, reason.replace("_", " ")),
+            "quote": info.get("quote") or "", "at": row.at or "",
+            "from_stage": row.from_value or "estimate_sent",
+            "can_put_back": reason not in NO_PUT_BACK}
+
+
 def put_back(db, lead, *, actor: str) -> bool:
-    """Undo the last automatic close: the stage it was on, and its follow-ups
-    resume at their next step (never a pile of missed ones)."""
+    """Undo the last automatic close: back to the stage it was on. Its
+    follow-ups come back PAUSED (Alan 2026-12-14: a stray tap must not start
+    texting someone who said no); a person resumes them on the lead's
+    follow-up panel. STOP and can't-text closes are never put back here."""
     from database import FollowUpRun, SalesAuditLog
     from services import sales_stage as ss
     if lead is None or (lead.sales_stage or "") != "closed":
@@ -206,6 +236,8 @@ def put_back(db, lead, *, actor: str) -> bool:
         info = json.loads(row.reason or "{}")
     except ValueError:
         info = {}
+    if (info.get("reason") or lead.closed_reason or "") in NO_PUT_BACK:
+        return False
     frm = row.from_value or "estimate_sent"
     if not ss.transition(db, lead, frm, actor=actor, reason="put back after automatic Closed lost",
                          override=True, commit=False):
@@ -219,8 +251,8 @@ def put_back(db, lead, *, actor: str) -> bool:
         due = clock.parse_iso(r.get("next_due_at") or "")
         if due is not None and due.tzinfo is None:
             due = due.replace(tzinfo=timezone.utc)
-        run.status = "active"
-        run.paused_reason = ""
+        run.status = "paused"
+        run.paused_reason = "put back after automatic Closed lost: a person resumes it"
         run.completed_at = ""
         run.next_due_at = (due if due is not None and due > soon else soon).isoformat()
     ss.audit(db, lead.id, actor=actor, event="auto_lost_undone", from_value="closed", to_value=frm,

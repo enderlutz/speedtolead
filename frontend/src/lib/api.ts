@@ -7393,6 +7393,10 @@ export interface PiggyBank {
   age_unknown: number;
 }
 
+export type AutoLostInfo = {
+  reason: string; words: string; quote: string; at: string; from_stage: string; can_put_back: boolean;
+};
+
 export const salesApi = {
   sequenceBBlueprint: () => request<SequenceBBlueprint>("/api/followups/sequence-b-blueprint"),
   piggyBank: () => request<PiggyBank>("/api/project-examples/candidates"),
@@ -7484,6 +7488,8 @@ export const salesApi = {
   followupTrack: () => request<FollowupTrack>("/api/sales-board/followup-track"),
   followupTrackPreview: (leadId: string, n: number) =>
     request<FollowupTrackPreview>(`/api/sales-board/followup-track/${encodeURIComponent(leadId)}/preview?n=${n}`),
+  autoLost: (leadId: string) =>
+    request<{ auto_lost: AutoLostInfo | null }>(`/api/leads/${encodeURIComponent(leadId)}/auto-lost`),
   putBack: (leadId: string) =>
     request<{ id: string; sales_stage: string }>(`/api/leads/${encodeURIComponent(leadId)}/put-back`, { method: "POST" }),
   setSalesStage: (leadId: string, to: SalesStage, reason = "") =>

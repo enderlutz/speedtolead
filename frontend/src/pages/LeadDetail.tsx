@@ -12,6 +12,7 @@ const CALL_SCRIPT_ON = false;
 // "Request Alan's Approval" on the send panel, archived 2026-10-14.
 const APPROVAL_REQUEST_ON = false;
 import FollowUpStatusPanel from "@/components/FollowUpStatusPanel";
+import AutoLostNote from "@/components/AutoLostNote";
 import { cn, formatCurrency, formatMonthly, formatDate, formatDateTime, timeAgo, errMessage, errName } from "@/lib/utils";
 import { ACCENT, accentForName, initials, type Accent } from "@/lib/accents";
 import { fireConfetti } from "@/lib/confetti";
@@ -1568,6 +1569,9 @@ export default function LeadDetail() {
           <ReadyToCloseButton leadId={lead.id} />
         </div>
       </div>
+
+      {/* Closed lost on its own: the reason, their words, and the only Put back (Alan 2026-12-14). */}
+      <AutoLostNote leadId={lead.id} name={lead.contact_name} />
 
       {showCalendarGlimpse && (
         <CalendarGlimpse
