@@ -73,7 +73,32 @@ def _signatures(db, lead_ids: list[str]) -> dict[str, float]:
     vals = {k: v[1] for k, v in out.items()}
     vals.update({k: v for k, (v, _pkg) in _package_values(db, lead_ids).items()})
     vals.update(_sold_values(db, lead_ids))
+    for lid, v in _paid_in_full_values(db, [i for i in lead_ids if not vals.get(i)]).items():
+        vals[lid] = v
     return vals
+
+
+def _paid_in_full_values(db, lead_ids: list[str]) -> dict[str, float]:
+    """lead id -> money actually received, for a lead with no estimate or sale
+    of its own whose balance is paid (Alan 2026-12-14, Teila: a job
+    set up in GHL had no value on the board). Only once the balance is in, so
+    a lone $250 deposit never shows as the job's value."""
+    from database import CustomerPayment
+    rows = []
+    for i in range(0, len(lead_ids), 500):
+        rows += (db.query(CustomerPayment)
+                 .filter(CustomerPayment.lead_id.in_(lead_ids[i:i + 500]),
+                         CustomerPayment.kind.in_(("deposit", "balance", "extra")),
+                         (CustomerPayment.status == "") | (CustomerPayment.status.is_(None)))
+                 .all())
+    cents: dict[str, int] = {}
+    balance_paid: set[str] = set()
+    for p in rows:
+        net = (p.amount_cents or 0) - (p.refunded_cents or 0)
+        cents[p.lead_id] = cents.get(p.lead_id, 0) + net
+        if p.kind == "balance" and net > 0:
+            balance_paid.add(p.lead_id)
+    return {lid: round(c / 100, 2) for lid, c in cents.items() if lid in balance_paid and c > 0}
 
 
 def _sold_values(db, lead_ids: list[str]) -> dict[str, float]:
