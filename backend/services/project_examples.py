@@ -288,7 +288,7 @@ def _photos(row) -> list[str]:
     return [url for _, url in _photo_refs(row)]
 
 
-def after_photo_refs(db, row) -> list[str]:
+def after_photo_refs(db, row, after_ids: set[str] | None = None) -> list[str]:
     """The refs of an example's AFTER photos only (Alan 2026-12-10: the text
     carries the finished fence, not the before-and-after). A job photo is an
     after photo when its section is stain_after; a hand-typed link can't be
@@ -299,7 +299,9 @@ def after_photo_refs(db, row) -> list[str]:
         return []
     ids = [r[len(JOB_PHOTO):] for r in refs if r.startswith(JOB_PHOTO)]
     done: set[str] = set()
-    if ids and db is not None:
+    if ids and after_ids is not None:        # looked up already, for many jobs in one trip
+        done = {i for i in ids if i in after_ids}
+    elif ids and db is not None:
         try:
             from database import CompanyCamPhoto
             done = {pid for (pid,) in db.query(CompanyCamPhoto.id).filter(
@@ -308,6 +310,24 @@ def after_photo_refs(db, row) -> list[str]:
             done = set()
     out = [r for r in refs if r.startswith(JOB_PHOTO) and r[len(JOB_PHOTO):] in done]
     return out or [refs[-1]]
+
+
+def _after_ids(db, rows) -> set[str] | None:
+    """Which of these jobs' photos are after photos, in one trip (the follow-up
+    track was slow: one database trip per job). None = couldn't tell: each
+    job asks on its own."""
+    ids = sorted({ref[len(JOB_PHOTO):] for r in rows for ref in photo_refs_all(r) if ref.startswith(JOB_PHOTO)})
+    if not ids or db is None:
+        return set() if not ids else None
+    try:
+        from database import CompanyCamPhoto
+        out: set[str] = set()
+        for i in range(0, len(ids), 500):
+            out |= {pid for (pid,) in db.query(CompanyCamPhoto.id).filter(
+                CompanyCamPhoto.id.in_(ids[i:i + 500]), CompanyCamPhoto.section == "stain_after").all()}
+        return out
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def photo_refs_all(row) -> list[str]:
@@ -779,8 +799,10 @@ def great_idea_pool(db, now=None, *, ai_budget: int = 5) -> list[dict]:
     now = now or datetime.now(timezone.utc)
     out = []
     budget = [max(0, int(ai_budget))]
-    for r in db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all():
-        refs = after_photo_refs(db, r)
+    rows = db.query(ProjectExample).filter(ProjectExample.approved_for_public.is_(True)).all()
+    after_ids = _after_ids(db, rows)
+    for r in rows:
+        refs = after_photo_refs(db, r, after_ids)
         urls = dict(_photo_refs(r))
         item = {"id": r.id, "lead_id": r.lead_id or "", "color": (r.stain_color or "").split("·")[0].strip(),
                 "package": (r.package or "").lower(), "wood": r.wood_type or "", "bucket": r.fence_age or ""}

@@ -162,7 +162,14 @@ def _media(asset: str, db) -> list[dict]:
         try:
             from services import project_examples as pe
             out = []
-            for j in [j for j in pe.great_idea_pool(db, ai_budget=0) if not j["skipped"]][:2]:
+            # one build per request, not one per wording (the track was slow)
+            info = getattr(db, "info", None)
+            pool = info.get("_great_idea_pool") if isinstance(info, dict) else None
+            if pool is None:
+                pool = pe.great_idea_pool(db, ai_budget=0)
+                if isinstance(info, dict):
+                    info["_great_idea_pool"] = pool
+            for j in [j for j in pool if not j["skipped"]][:2]:
                 ref = j["photo_ref"]
                 url = ref if ref.startswith("https://") else (
                     f"/api/public/example-photo/{ref[len(pe.JOB_PHOTO):]}.jpg" if ref.startswith(pe.JOB_PHOTO) else "")

@@ -38,14 +38,18 @@ const until = (sec: number) => {
 type Clock = { now: number; builtAt: number; open: boolean };
 const leftNow = (sec: number, c: Clock) => Math.max(0, sec - (c.open ? Math.max(0, (c.now - c.builtAt) / 1000) : 0));
 
+// The last track we loaded (Alan, 2026-12-13: "loading kind of slow"): opening
+// the tab again shows it at once while a fresh copy loads behind it.
+let lastTrack: { data: FollowupTrack; at: number } | null = null;
+
 export default function FollowUpTrack() {
-  const [data, setData] = useState<FollowupTrack | null>(null);
+  const [data, setData] = useState<FollowupTrack | null>(() => lastTrack?.data ?? null);
   const [err, setErr] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
 
-  const [loadedAt, setLoadedAt] = useState(() => Date.now());
+  const [loadedAt, setLoadedAt] = useState(() => lastTrack?.at ?? Date.now());
   const load = useCallback(() => {
-    salesApi.followupTrack().then((d) => { setData(d); setLoadedAt(Date.now()); setErr(""); }).catch((e) => setErr(errMessage(e, "Couldn't load the follow-up track")));
+    salesApi.followupTrack().then((d) => { const at = Date.now(); lastTrack = { data: d, at }; setData(d); setLoadedAt(at); setErr(""); }).catch((e) => setErr(errMessage(e, "Couldn't load the follow-up track")));
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 120_000); return () => clearInterval(t); }, [load]);
   // Ticks the call timers between reloads.
