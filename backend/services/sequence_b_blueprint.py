@@ -205,9 +205,11 @@ ASSETS: dict[str, dict] = {
                             "needs": "anniversary cake picture, Alan's OK of #27 first"},
     "process_video": {"file": "Sterling-VSL-V2.mp4", "for": "#6",
                       "path": "/difference/sterling-difference-v2.mp4", "page": "/difference",
-                      "version": "sterling-vsl-v2", "bytes": 22_438_567, "duration_s": 32.7,
-                      "format": "video/mp4 H.264+AAC 1080x1920 30fps",
-                      "sha256": "a8950ad55644d9c7067e49486a64da6b96f4e7ec3d56ce5bdf6894a9e4203359",
+                      "version": "sterling-vsl-v2", "bytes": 8_116_229, "duration_s": 32.7,
+                      # 2026-12-14: the 22 MB 1080p original stalled before playing on
+                      # phones (Alan); same edit re-encoded to 720p ~2 Mbps, fast-start.
+                      "format": "video/mp4 H.264+AAC 720x1280 30fps",
+                      "sha256": "485410a4f3ea22cb21be7b966cd3706bd34f989f66028729bcb485f05d524e58",
                       "thumbnail": "/difference/preview.jpg",
                       "needs": "page built 2026-12-05; goes live when pushed and checked on an iPhone and an "
                                "Android, then sequence_b_video_url is set. Crew in the clips and the voice "

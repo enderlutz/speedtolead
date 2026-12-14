@@ -891,7 +891,7 @@ def _call_owner(db, lead: Lead, run: FollowUpRun, ref: dict, due: datetime) -> t
 
 def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
                       anchor: Optional[datetime] = None, agent: str = "",
-                      email_failed: bool = False) -> tuple[str, Optional[tuple]]:
+                      email_failed: bool = False, run_id: str = "") -> tuple[str, Optional[tuple]]:
     """(blocked_reason, (subject, body, picture URLs, extra)). `extra` may hold
     "send_kind" (the touch goes out as a text although the step is an email:
     #4's text version) and "html" (#4's letter). Renders a Sequence B blueprint slot
@@ -908,6 +908,17 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         facts = live.lead_facts(db, lead, anchor=anchor, agent=agent, now=_now_dt())
         if email_failed:
             facts.email_failed = True          # a CONFIRMED email failure: #4's text version
+        if int(ref.get("slot") or 0) == 6 and facts.video_url:
+            # #6 (Alan 2026-12-14): every send carries this customer's own code
+            # (/difference?v=...) so the page can record whether THEY opened and
+            # watched it. Kenneth Johnson's 12/14 text went out as the bare page,
+            # so nobody could tell. A failed code = the step waits, never the bare link.
+            from api import video_page
+            coded = video_page.make_link(db, facts.video_url, lead_id=lead.id,
+                                         run_id=run_id or "", slot=6)
+            if not coded:
+                return "blueprint:video_link_not_coded", None
+            facts.video_url = coded
         touches = bp.preview(int(ref["slot"]), facts, live.offer_snapshot(db))
     except Exception as e:  # noqa: BLE001
         return f"blueprint_render_failed:{str(e)[:120]}", None
@@ -1203,7 +1214,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                 # #7 asks "did you get a chance to watch the video?": only when #6 sent it.
                 why, bp_out = "blueprint:video_not_sent", None
             else:
-                why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent)
+                why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent,
+                                                 run_id=str(getattr(run, "id", "") or ""))
                 if bp_out is not None and video_at is not None and not _was_yesterday(video_at, due):
                     bp_out = (bp_out[0], bp_out[1].replace("we sent you yesterday", "we sent you"),
                               *bp_out[2:])
@@ -1420,7 +1432,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
 def _send_letter_text(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref: dict, base: dict) -> None:
     """#4's text version, once, after GHL refused the email outright. Never
     after a timeout or an unknown answer (that email may have gone out)."""
-    why, out = _blueprint_render(db, lead, step, ref, "email", anchor=_run_anchor(run), email_failed=True)
+    why, out = _blueprint_render(db, lead, step, ref, "email", anchor=_run_anchor(run), email_failed=True,
+                                 run_id=str(getattr(run, "id", "") or ""))
     if why or out is None:
         _family_event(db, run, "step_blocked", {**base, "reason": f"letter_text:{why or 'no_wording'}"},
                       outcome="blocked_unapproved", key=f"{run.id}:{step.position}:backup_blocked")

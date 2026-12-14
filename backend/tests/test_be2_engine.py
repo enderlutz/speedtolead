@@ -1356,9 +1356,12 @@ def test_six_texts_the_live_video_page_link(db, clock, sends):
     clock.now = _due(db, run, 5) + timedelta(minutes=1)
     _tick(db, run)
     assert len(sends) == 1 and sends[0][0] == "sms"
-    assert sends[0][2] == ("Hey Test! I wanted to give you a behind-the-scenes look at what goes into "
-                           "restoring a fence here at Sterling! Here's a quick 30-second video:"
-                           "\n\nhttps://estimate.sterlingfencetx.com/difference")
+    # The same words, ending in this customer's own code (2026-12-14), never the bare page.
+    import re
+    assert re.fullmatch(r"Hey Test! I wanted to give you a behind-the-scenes look at what goes into "
+                        r"restoring a fence here at Sterling! Here's a quick 30-second video:"
+                        r"\n\nhttps://estimate\.sterlingfencetx\.com/difference\?v=[A-Za-z0-9_-]{8,}",
+                        sends[0][2])
 
 
 def test_six_waits_without_the_video_link(db, clock, sends):
@@ -1555,3 +1558,26 @@ def test_nine_without_the_photo_sends_the_same_words_once(db, clock, sends, monk
     assert texts == [(NINE_TEST, None)]
     _tick(db, run)                                                             # a second tick sends nothing more
     assert len(texts) == 1
+
+
+def test_six_sends_this_customers_own_video_code_never_the_bare_page(db, clock, sends):
+    # Alan 2026-12-14: a 12/14 #6 text went out as the bare /difference page, so nobody could
+    # tell whether that customer opened it. Every #6 send now carries its own ?v= code.
+    from database import VideoLink
+    _seed_blueprint(db, approve=(5,))
+    _live(db)
+    db.add(SystemConfig(key="sequence_b_video_url", value="https://estimate.sterlingfencetx.com/difference",
+                        updated_at=""))
+    db.commit()
+    lead = _lead(db)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 5
+    db.commit()
+    clock.now = _due(db, run, 5) + timedelta(minutes=1)
+    _tick(db, run)
+    texts = [s[2] for s in sends if s[0] == "sms"]
+    assert len(texts) == 1
+    links = db.query(VideoLink).filter(VideoLink.lead_id == lead.id).all()
+    assert len(links) == 1 and links[0].run_id == run.id and links[0].slot == 6
+    assert f"https://estimate.sterlingfencetx.com/difference?v={links[0].code}" in texts[0]
+    assert lead.id not in texts[0]
