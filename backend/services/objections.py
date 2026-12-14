@@ -273,6 +273,7 @@ def scan_lead(db, lead_id: str, *, only_after: datetime | None = None, classify=
         for r in db.query(LeadObjection).filter(LeadObjection.lead_id == lead_id).all()
     }
     found = 0
+    lost_tags: list[dict] = []
     for t in tags:
         cat, src, sid = t.get("category"), t.get("source"), str(t.get("source_id") or "")
         if cat not in CATEGORIES:
@@ -299,13 +300,24 @@ def scan_lead(db, lead_id: str, *, only_after: datetime | None = None, classify=
         ))
         removed.add((sid, line, cat))
         found += 1
+        lost_tags.append({"category": cat, "confidence": t.get("confidence") or "high",
+                          "said_at": said, "quote": str(t.get("quote") or "")})
 
     for mid_ in new_texts:
         db.merge(ObjectionScan(source_key=f"text:{mid_}", lead_id=lead_id, scanned_at=now, kind=kind))
     for cid in new_calls:
         db.merge(ObjectionScan(source_key=f"call:{cid}", lead_id=lead_id, scanned_at=now, kind=kind))
     db.commit()
-    return {"ok": True, "scanned": len(new_texts) + len(new_calls), "found": found}
+    closed = False
+    if kind == "live" and lost_tags:
+        # Alan 2026-12-13: a final no moves them to Closed lost on its own (services/auto_lost.py)
+        try:
+            from services import auto_lost
+            closed = auto_lost.from_objections(db, lead, lost_tags)
+        except Exception:  # noqa: BLE001 - never breaks the scan
+            db.rollback()
+            logger.exception("auto_lost failed for %s", lead_id)
+    return {"ok": True, "scanned": len(new_texts) + len(new_calls), "found": found, "closed_lost": closed}
 
 
 def leads_due(db, since: datetime, limit: int) -> list[str]:

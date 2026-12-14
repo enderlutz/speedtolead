@@ -53,8 +53,9 @@ ALLOWED: dict[str, set[str]] = {
 }
 CLOSED_REASONS = (
     "lost_declined", "hired_competitor", "diy", "not_interested", "expired_365",
-    "opted_out", "invalid_contact", "duplicate", "spam", "cancelled_after_sale",
-)  # suggested list; any documented reason is accepted (owner approves the final list)
+    "opted_out", "invalid_contact", "duplicate", "spam",
+)  # no "cancelled after sale": a paid customer who cancels stays Closed Won at what they paid (Alan 2026-12-13).
+# Suggested list; any documented reason is accepted (owner approves the final list).
 B_CUTOFF_HOUR_CT = 20          # end of day 0 = 8 PM Houston
 B_MIN_AGE = timedelta(hours=6)  # ...or six hours after the estimate went out  # clock-check: allow (a duration, not a tz offset)
 TOTAL_OPP_EVENT = "total_opportunity"

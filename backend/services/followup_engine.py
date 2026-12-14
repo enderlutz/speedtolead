@@ -1757,6 +1757,12 @@ def on_inbound_message(db, lead, body: str, *, message_id: str = "") -> dict:
             r.paused_reason = "opt_out_detected"
             _log_event(db, r.id, "paused", {"reason": "opt_out_detected", "trigger_message": text_[:200]})
         db.commit()
+        try:                                   # Alan 2026-12-13: a STOP also moves them to Closed lost
+            from services import auto_lost
+            auto_lost.on_stop_keyword(db, lead, text_)
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.warning(f"auto_lost on STOP failed for {lead.id}: {e}")
         logger.info(f"on_inbound_message: STOP from lead {lead.id}; {stopped} run(s) stopped")
         return {"action": "opted_out", "runs_stopped": stopped}
 
@@ -2090,6 +2096,12 @@ def on_delivery_status(ghl_message_id: str, status: str, error: str = "") -> Non
         })
         lead.last_send_failure = f"Async delivery failure on {payload.get('method')}: {error[:120]}"
         db.commit()
+        try:                                   # a number that can't take texts -> Closed lost (Alan 2026-12-13)
+            from services import auto_lost
+            auto_lost.on_send_failure(db, lead, error)
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.warning(f"auto_lost on delivery failure failed for {lead.id}: {e}")
 
         publish_thought(
             source="followup",

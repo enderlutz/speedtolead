@@ -83,13 +83,23 @@ def _sold_values(db, lead_ids: list[str]) -> dict[str, float]:
     from services import sale_lifecycle as sl
     latest: dict[str, object] = {}
     for i in range(0, len(lead_ids), 500):
-        for sale in (db.query(Sale).filter(Sale.lead_id.in_(lead_ids[i:i + 500]),
-                                           Sale.status != "cancelled").all()):
+        for sale in db.query(Sale).filter(Sale.lead_id.in_(lead_ids[i:i + 500])).all():
             cur = latest.get(sale.lead_id)
-            if cur is None or (sale.project_seq or 0) >= (cur.project_seq or 0):
+            # a live sale wins over a cancelled one; then the newest project
+            key = (sale.status != "cancelled", sale.project_seq or 0)
+            if cur is None or key >= (cur.status != "cancelled", cur.project_seq or 0):
                 latest[sale.lead_id] = sale
-    return {lid: round(sl.deal_value_cents(s) / 100, 2) for lid, s in latest.items()
-            if sl.deal_value_cents(s) > 0}
+    out: dict[str, float] = {}
+    for lid, s in latest.items():
+        if s.status == "cancelled":
+            # Alan 2026-12-13: the deposit isn't refundable and a cancelled job
+            # stays Closed Won at what they actually paid, as it gets updated.
+            cents = sl.financials(db, s)["net_collected_cents"]
+        else:
+            cents = sl.deal_value_cents(s)
+        if cents > 0:
+            out[lid] = round(cents / 100, 2)
+    return out
 
 
 def _package_values(db, lead_ids: list[str]) -> dict[str, tuple[float, str]]:
@@ -162,6 +172,14 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Dep
             by_stage[l.sales_stage].append(l)
         sigs = _signatures(db, [l.id for l in leads])
 
+        from database import SalesAuditLog
+        from services import auto_lost
+        closed_ids = [l.id for l in by_stage.get("closed", [])]
+        auto_ids: set[str] = set()
+        for i in range(0, len(closed_ids), 500):
+            auto_ids |= {lid for (lid,) in db.query(SalesAuditLog.lead_id).filter(
+                SalesAuditLog.lead_id.in_(closed_ids[i:i + 500]), SalesAuditLog.event == "auto_lost").all()}
+
         columns = []
         for stage in ss.STAGES:
             rows = sorted(by_stage[stage], key=lambda l: l.sales_stage_at or "", reverse=True)
@@ -177,6 +195,9 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Dep
                 "days_in_stage": _days_in_stage(l.sales_stage_at or "", now),
                 "sales_stage_at": l.sales_stage_at or "",
                 "closed_reason": (l.closed_reason or "") if stage == "closed" else "",
+                # Closed lost on its own (Alan 2026-12-13): the reason in words + "Put back"
+                "lost_words": auto_lost.REASON_WORDS.get(l.closed_reason or "", (l.closed_reason or "").replace("_", " ")) if stage == "closed" else "",
+                "auto_lost": l.id in auto_ids,
                 "signature_value": round(sigs.get(l.id, 0.0), 2),
                 "next_followup": steps.get(l.id),
             } for l in shown]
@@ -404,6 +425,24 @@ def followup_track_preview(lead_id: str, n: int = Query(..., ge=1), user: dict =
             out.append({"channel": t.send_kind, "version": t.variant.key, "text": t.rendered.text,
                         "photos": photos[:1], "blocked": t.blocked})
         return {"lead_id": lead_id, "n": n, "as_of": at.isoformat(), "messages": out}
+    finally:
+        db.close()
+
+
+@router.post("/leads/{lead_id}/put-back")
+def put_back_closed_lost(lead_id: str, user: dict = Depends(require_staff)):
+    """Undo an automatic Closed lost: back to the stage it was on, follow-ups
+    resume at their next step (Alan 2026-12-13)."""
+    from services import auto_lost
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(404, "Lead not found")
+        actor = (user or {}).get("sub") or "staff"
+        if not auto_lost.put_back(db, lead, actor=actor):
+            raise HTTPException(409, "Only a customer the system moved to Closed lost on its own can be put back here.")
+        return {"id": lead.id, "sales_stage": lead.sales_stage}
     finally:
         db.close()
 

@@ -1173,15 +1173,15 @@ def cancel_sale(db, sale, *, actor: str, reason: str, commit: bool = True) -> di
     sale.updated_at = now
     _audit(db, sale.lead_id, actor=actor, event="sale_cancelled", to_value=sale.sale_key, reason=reason)
     lead = db.query(Lead).filter(Lead.id == sale.lead_id).first()
-    if lead is not None and (lead.sales_stage or "") == "won" and not lead_sales(db, lead.id):
-        from services import sales_stage
-        sales_stage.transition(db, lead, "closed", actor=actor, reason="cancelled_after_sale", override=True,
-                               commit=False)
     fin = financials(db, sale)
-    if fin["net_collected_cents"] > 0:
-        review(db, "cancelled_with_money", f"cancelled_money:{sale.sale_key}", lead_id=sale.lead_id,
-               sale_id=sale.id, detail={"net_collected_cents": fin["net_collected_cents"],
-                                        "note": "Cancelled job still holds money: refund or keep, decide."})
+    # Alan 2026-12-13: the $250 deposit isn't refundable; a customer who paid
+    # and cancels stays Closed Won, at what they actually paid. Only a job
+    # with no money kept (all refunded) leaves Closed Won.
+    if (lead is not None and (lead.sales_stage or "") == "won" and not lead_sales(db, lead.id)
+            and fin["net_collected_cents"] <= 0):
+        from services import sales_stage
+        sales_stage.transition(db, lead, "closed", actor=actor, reason="lost_declined", override=True,
+                               commit=False)
     if commit:
         db.commit()
     return {"result": "cancelled", **fin}

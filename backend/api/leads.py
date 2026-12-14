@@ -763,14 +763,51 @@ def map_backfill_status(user: dict = Depends(require_staff)):
     return dict(_map_backfill)
 
 
+_DEPOSIT_CENTS = 40000      # more than this paid = the whole job was paid, not just the $250
+
+
+def _done_signals(db, ids) -> tuple[set, dict, dict]:
+    """(leads with after photos, lead -> booked day, lead -> money paid in cents).
+    Money is the largest single source (QuickBooks, Stripe/hand-marked, sale
+    payments), never the sum, so one payment seen twice can't look like two."""
+    from database import Booking, CompanyCamPhoto, CustomerPayment, QuickbooksInvoice, SalePayment
+    from services.sale_lifecycle import COUNTED
+    ids = list(ids)
+    after: set = set()
+    booked: dict = {}
+    by_src: dict = {}
+
+    def add(src, lid, cents):
+        if lid:
+            by_src.setdefault(lid, {}).setdefault(src, 0)
+            by_src[lid][src] += int(cents or 0)
+    for i in range(0, len(ids), 500):
+        chunk = ids[i:i + 500]
+        after |= {r[0] for r in db.query(CompanyCamPhoto.lead_id).filter(
+            CompanyCamPhoto.lead_id.in_(chunk), CompanyCamPhoto.section == "stain_after").distinct()}
+        for b in db.query(Booking.lead_id, Booking.date).filter(Booking.lead_id.in_(chunk), Booking.status != "cancelled"):
+            booked[b[0]] = max(booked.get(b[0], ""), b[1] or "")
+        for lid, amt in db.query(QuickbooksInvoice.lead_id, QuickbooksInvoice.amount_paid).filter(
+                QuickbooksInvoice.lead_id.in_(chunk), QuickbooksInvoice.amount_paid > 0):
+            add("qb", lid, round(float(amt or 0) * 100))
+        for lid, c in db.query(CustomerPayment.lead_id, CustomerPayment.amount_cents).filter(
+                CustomerPayment.lead_id.in_(chunk), CustomerPayment.amount_cents > 0):
+            add("cp", lid, c)
+        for lid, c, r in db.query(SalePayment.lead_id, SalePayment.amount_cents, SalePayment.refunded_cents).filter(
+                SalePayment.lead_id.in_(chunk), SalePayment.status.in_(COUNTED)):
+            add("sp", lid, int(c or 0) - min(int(r or 0), int(c or 0)))
+    return after, booked, {lid: max(v.values()) for lid, v in by_src.items()}
+
+
 @router.get("/closed-jobs-map")
 def closed_jobs_map(user: dict = Depends(require_staff)):
     """Closed jobs map (Alan, 2026-12-08): only customers who paid — the $250
     or the whole job — from any money source (sale_lifecycle.paid_lead_ids).
-    Each pin says where the job stands:
-      done        a job marked completed, or its last date has passed
-      scheduled   a job on the calendar today or later
-      unscheduled paid, no job on the calendar yet
+    Each pin says where the job stands (Alan, 2026-12-13: "paid needs a day
+    doesn't make sense, those are completed jobs"):
+      done   a job marked completed or its last date passed; after photos in;
+             or the whole job paid (more than the deposit) with no day still ahead
+      paid   paid, the job not done yet (a day ahead, or no day yet)
     Coords come from the lead, then the job; a few missing ones are geocoded
     per request (capped) and cached on the lead."""
     from zoneinfo import ZoneInfo
@@ -788,6 +825,7 @@ def closed_jobs_map(user: dict = Depends(require_staff)):
             for j in (db.query(ScheduledJob)
                       .filter(ScheduledJob.lead_id.in_(ids), ScheduledJob.status != "cancelled").all()):
                 jobs_by_lead.setdefault(j.lead_id, []).append(j)
+        after, booked, paid_cents = _done_signals(db, ids)
         geocoded = 0
         missing = 0
         out = []
@@ -795,12 +833,16 @@ def closed_jobs_map(user: dict = Depends(require_staff)):
             jobs = jobs_by_lead.get(lead.id, [])
             dates = sorted(((j.internal_job_date or j.job_date) or "") for j in jobs)
             last = dates[-1] if dates else ""
-            if any((j.status or "") == "completed" for j in jobs) or (last and last < today):
+            booked_day = booked.get(lead.id, "")
+            ahead = (last and last >= today) or (booked_day and booked_day >= today)
+            if (any((j.status or "") == "completed" for j in jobs) or (last and last < today)
+                    or lead.id in after
+                    or (not ahead and paid_cents.get(lead.id, 0) > _DEPOSIT_CENTS)):
                 group = "done"
-            elif last:
-                group = "scheduled"
             else:
-                group = "unscheduled"
+                group = "paid"
+            if not last and booked_day:
+                dates, last = [booked_day], booked_day
             lat, lng = lead.lat, lead.lng
             if not _in_home_region(lat, lng):
                 jl = next((j for j in jobs if _in_home_region(j.lat, j.lng)), None)
@@ -827,7 +869,7 @@ def closed_jobs_map(user: dict = Depends(require_staff)):
                 "lat": lat,
                 "lng": lng,
                 "group": group,
-                "job_date": (upcoming[0] if upcoming and group == "scheduled" else last),
+                "job_date": (upcoming[0] if upcoming and group == "paid" else last),
             })
         return {"jobs": out, "paid_total": len(leads), "no_location": missing,
                 "maps_api_key": map_key or ""}

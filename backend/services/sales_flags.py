@@ -64,6 +64,11 @@ ESTIMATE_SEND_SALES_BOARD = "estimate_send_sales_board_on"
 # and makes its Sterling Sales / New Lead card (services/first_text.py).
 # GHL only pings /webhook/ghl/form-fill. Off = the ping is ignored.
 DASHBOARD_FIRST_TEXT = "dashboard_first_text_on"
+# 2026-12-13 (Alan): a final no (hired someone else, doing it themselves, a
+# clear no, asked us to stop), a number that can't take texts, or a marked
+# duplicate moves the customer to Closed lost on its own and stops the
+# follow-ups (services/auto_lost.py). Off = nothing moves on its own.
+AUTO_CLOSED_LOST = "auto_closed_lost_on"
 
 # Numeric settings (system_config), not switches.
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
@@ -88,6 +93,7 @@ _DEFAULTS = {
     PROJECT_EXAMPLES: "false",
     PROJECT_EXAMPLES_PRICE_BAND: "false",
     ESTIMATE_SEND_SALES_BOARD: "false",
+    AUTO_CLOSED_LOST: "false",
 }
 
 

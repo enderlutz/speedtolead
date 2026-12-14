@@ -3103,7 +3103,7 @@ export const api = {
   getClosedJobsMap: () =>
     request<{
       jobs: { id: string; contact_name: string; address: string; lat: number; lng: number;
-              group: "done" | "scheduled" | "unscheduled"; job_date: string }[];
+              group: "done" | "paid"; job_date: string }[];
       paid_total: number; no_location: number; maps_api_key: string;
     }>(`/api/closed-jobs-map`),
   startLeadMapBackfill: (force?: boolean) =>
@@ -7276,6 +7276,9 @@ export interface SalesBoardCard {
   stage_at: string;
   owner: string;
   note: string;
+  /** Closed lost: why, in words; auto = the system moved them on its own (can be put back). */
+  lost_words?: string;
+  auto_lost?: boolean;
 }
 // Sales board > Follow-up track: the customers enrolled in Sequence B, on
 // the follow-up (1..27) their enrollment says. Read-only.
@@ -7337,6 +7340,8 @@ function normBoard(r: unknown): SalesBoardColumn[] {
       stage_at: str(l.stage_at ?? l.sales_stage_at),
       owner: str(l.owner ?? l.deal_owner ?? l.claimed_by),
       note: str(l.note ?? l.reason),
+      lost_words: str(l.lost_words),
+      auto_lost: l.auto_lost === true,
     }));
     return {
       key, label: str(c.label) || label,
@@ -7479,6 +7484,8 @@ export const salesApi = {
   followupTrack: () => request<FollowupTrack>("/api/sales-board/followup-track"),
   followupTrackPreview: (leadId: string, n: number) =>
     request<FollowupTrackPreview>(`/api/sales-board/followup-track/${encodeURIComponent(leadId)}/preview?n=${n}`),
+  putBack: (leadId: string) =>
+    request<{ id: string; sales_stage: string }>(`/api/leads/${encodeURIComponent(leadId)}/put-back`, { method: "POST" }),
   setSalesStage: (leadId: string, to: SalesStage, reason = "") =>
     request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/sales-stage`, { method: "POST", body: JSON.stringify({ to, reason }) }),
 };

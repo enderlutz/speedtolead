@@ -439,8 +439,10 @@ def test_cancellation_of_a_won_job_is_authorized_and_audited_and_keeps_history(d
     sb.cancel_sale(sale.id, sb.CancelSaleBody(reason="customer moving"), user=ALAN)
     s = _sales(db, lead)[0]
     assert s.status == "cancelled" and s.original_value_cents == 250000 and s.cancelled_by == "alanbonner"
-    assert db.get(Lead, lead.id).sales_stage == "closed" and db.get(Lead, lead.id).closed_reason == "cancelled_after_sale"
-    assert _reviews(db, "cancelled_with_money")                       # the $250 needs a decision
+    # Alan 2026-12-13: the $250 isn't refundable; they stay Closed Won at what they paid
+    assert db.get(Lead, lead.id).sales_stage == "won"
+    from api import sales_board as board
+    assert board._sold_values(db, [lead.id]) == {lead.id: 250.0}
     assert db.query(SalePayment).count() == 1                          # payment history kept
 
 

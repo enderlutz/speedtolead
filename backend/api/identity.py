@@ -230,6 +230,12 @@ def mark_same_person(body: SamePersonBody, user: dict = Depends(require_admin)):
         duplicate.duplicate_of = canonical.id
         duplicate.updated_at = clock.now_iso()
         db.commit()
+        try:                                   # the copy leaves the sales board (Alan 2026-12-13)
+            from services import auto_lost
+            auto_lost.on_duplicate(db, duplicate)
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.warning(f"auto_lost on duplicate failed for {duplicate.id}: {e}")
         logger.info(
             f"identity: {duplicate.id} marked a duplicate of {canonical.id} "
             f"by {user.get('sub', '')}"

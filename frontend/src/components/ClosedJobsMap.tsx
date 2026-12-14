@@ -16,8 +16,8 @@ type Group = Job["group"];
 
 const HOUSTON = { lat: 29.7604, lng: -95.3698 };
 const GROUPS: { key: Group; label: string; color: string }[] = [
-  { key: "unscheduled", label: "Paid — needs a day", color: "#ec4899" },
-  { key: "scheduled", label: "Paid — on the calendar", color: "#4f46e5" },
+  // Alan 2026-12-13: two colors. Paid and the job still ahead, or the job done.
+  { key: "paid", label: "Paid — not done yet", color: "#4f46e5" },
   { key: "done", label: "Job done", color: "#16a34a" },
 ];
 const COLOR = Object.fromEntries(GROUPS.map((g) => [g.key, g.color])) as Record<Group, string>;
@@ -100,7 +100,7 @@ export default function ClosedJobsMap() {
   }, [status, data, hidden, navigate]);
 
   const counts = useMemo(() => {
-    const c: Record<Group, number> = { unscheduled: 0, scheduled: 0, done: 0 };
+    const c: Record<Group, number> = { paid: 0, done: 0 };
     for (const j of data?.jobs || []) c[j.group]++;
     return c;
   }, [data]);
