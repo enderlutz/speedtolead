@@ -75,7 +75,21 @@ def _signatures(db, lead_ids: list[str]) -> dict[str, float]:
     vals.update(_sold_values(db, lead_ids))
     for lid, v in _paid_in_full_values(db, [i for i in lead_ids if not vals.get(i)]).items():
         vals[lid] = v
+    vals.update(_won_values(db, lead_ids))
     return vals
+
+
+def _won_values(db, lead_ids: list[str]) -> dict[str, float]:
+    """lead id -> the stored won value (Alan 2026-12-14): the agreed price of a
+    paid job moved in from GHL, the same number as its GHL Closed Won card.
+    Wins over the estimate's Signature price, which is not what they paid."""
+    out: dict[str, float] = {}
+    for i in range(0, len(lead_ids), 500):
+        for lid, v in (db.query(Lead.id, Lead.won_value)
+                       .filter(Lead.id.in_(lead_ids[i:i + 500]), Lead.won_value > 0)
+                       .all()):
+            out[lid] = float(v)
+    return out
 
 
 def _paid_in_full_values(db, lead_ids: list[str]) -> dict[str, float]:

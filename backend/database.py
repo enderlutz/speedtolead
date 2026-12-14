@@ -296,6 +296,11 @@ class Lead(Base):
     claimed_by = Column(Text, default="")       # claim lock: who is working it now
     claimed_at = Column(Text, default="")
     meta_lead_id = Column(Text, default="")     # Meta lead-form id (CAPI key)
+    # The job's real value once won, when the dashboard has no sale of its own
+    # for it (Alan 2026-12-14: the 192 paid jobs moved in from GHL showed their
+    # estimate price, not what was agreed and paid). Same number as the GHL
+    # Closed Won card. NULL = work it out from the sale / estimate as before.
+    won_value = Column(Float, nullable=True)
     # Phase 2A/2B (2026-12-02, _PHASE2_COLUMNS). Lead owner = deal_owner,
     # task owner = task_follow_ups.assigned_to, closing credit = closed_by.
     closed_by = Column(Text, default="")
@@ -6443,6 +6448,7 @@ _SALES_SPRINT_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("claimed_by", "TEXT DEFAULT ''"),
         ("claimed_at", "TEXT DEFAULT ''"),
         ("meta_lead_id", "TEXT DEFAULT ''"),
+        ("won_value", "{real}"),
     ),
     "users": (                                           # M2
         ("closer", "BOOLEAN DEFAULT {false}"),

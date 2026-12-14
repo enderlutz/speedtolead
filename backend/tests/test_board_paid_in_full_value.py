@@ -43,3 +43,21 @@ def test_refunds_and_disputes_left_out(db):
     _pay(db, lead, "balance", 50000, refunded_cents=10000)
     _pay(db, lead, "extra", 9999, status="disputed")
     assert sb._signatures(db, [lead.id])[lead.id] == 650.0
+
+
+def test_stored_won_value_beats_the_estimate_price(db):
+    """Jobs moved in from GHL (Alan 2026-12-14): the card shows the agreed price
+    stored on the lead, the same as GHL, not the estimate's Signature price."""
+    lead = _lead(db)
+    _pay(db, lead, "deposit", 25000)
+    _pay(db, lead, "balance", 34000)
+    lead.won_value = 900.0
+    db.commit()
+    assert sb._signatures(db, [lead.id])[lead.id] == 900.0
+
+
+def test_no_stored_won_value_keeps_the_old_rules(db):
+    lead = _lead(db)
+    lead.won_value = None
+    db.commit()
+    assert lead.id not in sb._signatures(db, [lead.id])
