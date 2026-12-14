@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, BookOpen, CheckCircle2, ChevronDown, Clock, ExternalLink, Hourglass, Image as ImageIcon, ImageOff, ListChecks, Loader2, Mail, MapPin, MessageSquare, Phone, PlayCircle, Quote, RefreshCw, UserRound, Users, Voicemail, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { getCurrentUser, salesApi, type BlueprintMedia, type FollowupGuide, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn } from "@/lib/api";
+import { getCurrentUser, salesApi, type BlueprintMedia, type FollowupGuide, type FollowupTrack, type FollowupTrackCard, type FollowupTrackColumn, type FollowupTrackPreview } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
 type Pick = number | "calls";
@@ -347,7 +347,8 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
   const left = leftNow(l.open_seconds_left ?? 0, clock);
   const chip = "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[13px] font-bold";
   return (
-    <Link to={`/leads/${l.id}`} className="block min-h-11 rounded-xl border bg-card p-3 transition hover:border-gold hover:shadow-sm">
+    <div className="rounded-xl border bg-card transition hover:border-gold hover:shadow-sm">
+    <Link to={`/leads/${l.id}`} className="block min-h-11 p-3">
       <div className="flex items-start justify-between gap-2">
         <span className="min-w-0 truncate text-[16px] font-bold">{l.name || "Customer"}</span>
         {admin && l.signature_value > 0 ? <span className="shrink-0 text-[15px] font-bold tabular-nums">{money(l.signature_value)}</span> : null}
@@ -396,5 +397,49 @@ function TrackCard({ col, card: l, showStep, clock }: { col: FollowupTrackColumn
         {l.next ? <span className="text-[13px] text-muted-foreground">Next: #{l.next} on {l.next_due}</span> : null}
       </div>
     </Link>
+    {col.number === 3 ? <TextPreview leadId={l.id} n={col.number} /> : null}
+    </div>
+  );
+}
+
+// Alan, 2026-12-13: "under each customer ... something really small where you
+// can click on it and it shows the text message they'll be getting, with the
+// photo." Loads only when opened; reads only.
+function TextPreview({ leadId, n }: { leadId: string; n: number }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<FollowupTrackPreview | null>(null);
+  const [err, setErr] = useState("");
+  const toggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !data) {
+      setErr("");
+      salesApi.followupTrackPreview(leadId, n).then(setData).catch((e) => setErr(errMessage(e, "Could not build their text")));
+    }
+  };
+  return (
+    <div className="border-t px-3 pb-2">
+      <button type="button" onClick={toggle} className="flex min-h-11 w-full items-center gap-1.5 text-[13px] font-semibold text-muted-foreground hover:text-foreground">
+        <MessageSquare className="h-4 w-4" />See their text
+        <ChevronDown className={cn("ml-auto h-4 w-4 transition", open && "rotate-180")} />
+      </button>
+      {open ? (
+        err ? <p className="pb-1 text-[13px] text-red-700 dark:text-red-300">{err}</p>
+        : !data ? <p className="flex items-center gap-1.5 pb-1 text-[13px] text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Building their text…</p>
+        : data.messages.length === 0 ? <p className="pb-1 text-[13px] text-muted-foreground">No text on this follow-up.</p>
+        : (
+          <div className="space-y-2 pb-1">
+            {data.messages.map((m, i) => (
+              <div key={i} className="space-y-1.5">
+                {m.photos[0] ? <img src={m.photos[0]} alt="The finished fence photo they get" loading="lazy" className="max-h-40 w-auto max-w-full rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/15" /> : null}
+                <p className="whitespace-pre-wrap rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-[14px] leading-snug dark:bg-white/10">{m.text}</p>
+                {m.blocked ? <p className="flex items-center gap-1 text-[13px] font-semibold text-amber-800 dark:text-amber-200"><AlertTriangle className="h-4 w-4" />Won't send as it stands: {m.blocked}</p> : null}
+              </div>
+            ))}
+            <p className="text-[12px] text-muted-foreground">As it would go out now. A newer finished job can change the photo before it sends.</p>
+          </div>
+        )
+      ) : null}
+    </div>
   );
 }

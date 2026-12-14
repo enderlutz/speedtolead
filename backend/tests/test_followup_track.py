@@ -121,3 +121,19 @@ def test_timed_call_window_survives_the_engine_moving_on(db, monkeypatch):
     db.commit()
     c = sb.followup_track(user={"sub": "t"})["columns"][1]["cards"][0]     # estimate noon, call 1 PM, text 3 PM
     assert c["call_state"] == "open" and c["open_seconds_left"] == 60 * 60 and c["text_at_label"] == "Wed Dec 9, 3:00 PM"
+
+
+def test_card_shows_the_exact_follow_up_3_text_without_sending(db, monkeypatch):
+    # Alan 2026-12-13: a small toggle under each follow-up 3 customer shows the text they'll get.
+    monkeypatch.setattr(clock, "now_utc", lambda: NOW)
+    from services import followup_engine as fe
+    sent = []
+    monkeypatch.setattr(fe, "_family_send", lambda *a, **k: sent.append(a) or (True, "x", "t", ""))
+    lead = _lead(db, "Pat Preview")
+    _enroll(db, lead, 3, NOW + timedelta(hours=5))
+    out = sb.followup_track_preview(lead.id, n=3, user={"sub": "t"})
+    assert out["as_of"] == (NOW + timedelta(hours=5)).isoformat()
+    [m] = out["messages"]
+    # no finished job with a photo in this test db -> the safe text-only ask, no picture
+    assert m["version"] == "text_only" and m["photos"] == [] and m["text"].startswith("Hey Pat!")
+    assert sent == []

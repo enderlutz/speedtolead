@@ -7305,6 +7305,11 @@ export interface FollowupGuide {
     /** The real picture, video or link that goes with the words. */
     media: BlueprintMedia[] }[];
 }
+/** The exact text one customer gets on a follow-up (and its picture). */
+export interface FollowupTrackPreview {
+  lead_id: string; n: number; as_of: string;
+  messages: { channel: string; version: string; text: string; photos: string[]; blocked: string }[];
+}
 export interface FollowupTrack {
   columns: FollowupTrackColumn[]; total: number; calls_today: { lilly: number; alan: number };
   hot: { from: number; to: number; count: number }; note: string; generated_at: string;
@@ -7472,6 +7477,8 @@ export const salesApi = {
   // BE3: sales board
   salesBoard: async (): Promise<SalesBoardColumn[]> => normBoard(await request<unknown>("/api/sales-board")),
   followupTrack: () => request<FollowupTrack>("/api/sales-board/followup-track"),
+  followupTrackPreview: (leadId: string, n: number) =>
+    request<FollowupTrackPreview>(`/api/sales-board/followup-track/${encodeURIComponent(leadId)}/preview?n=${n}`),
   setSalesStage: (leadId: string, to: SalesStage, reason = "") =>
     request<Record<string, unknown>>(`/api/leads/${encodeURIComponent(leadId)}/sales-stage`, { method: "POST", body: JSON.stringify({ to, reason }) }),
 };

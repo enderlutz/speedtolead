@@ -374,6 +374,40 @@ def followup_track(user: dict = Depends(require_staff)):
         db.close()
 
 
+@router.get("/sales-board/followup-track/{lead_id}/preview")
+def followup_track_preview(lead_id: str, n: int = Query(..., ge=1), user: dict = Depends(require_staff)):
+    """The exact text (and picture) this customer gets on follow-up n, built the
+    way the engine builds it at the send moment (Alan, 2026-12-13: "under each
+    customer ... click on it and it shows the text message they'll be getting,
+    with the photo"). Reads only; sends nothing. A finished job newer than today
+    can still change which picture goes by the time it sends."""
+    from services import sequence_b_blueprint as bp
+    from services import sequence_b_live as live
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if lead is None:
+            raise HTTPException(404, "No such customer")
+        now = clock.now_utc()
+        run = (db.query(FollowUpRun)
+               .filter(FollowUpRun.lead_id == lead_id, FollowUpRun.family == "B",
+                       FollowUpRun.status.in_(("active", "deferred"))).first())
+        due = _aware(getattr(run, "next_due_at", None)) if run is not None else None
+        at = due if due is not None and due > now else now
+        facts = live.lead_facts(db, lead, now=at)
+        m = facts.project_match or {}
+        out = []
+        for t in bp.preview(n, facts, live.offer_snapshot(db)):
+            if t.send_kind not in ("sms", "mms", "email", "backup_sms"):
+                continue
+            photos = list(m.get("photos") or []) if t.variant.key in bp.GREAT_IDEA_KEYS else []
+            out.append({"channel": t.send_kind, "version": t.variant.key, "text": t.rendered.text,
+                        "photos": photos[:1], "blocked": t.blocked})
+        return {"lead_id": lead_id, "n": n, "as_of": at.isoformat(), "messages": out}
+    finally:
+        db.close()
+
+
 class SalesStageBody(BaseModel):
     to: str
     reason: str = ""
