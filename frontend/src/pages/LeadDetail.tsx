@@ -13,6 +13,7 @@ const CALL_SCRIPT_ON = false;
 const APPROVAL_REQUEST_ON = false;
 import FollowUpStatusPanel from "@/components/FollowUpStatusPanel";
 import AutoLostNote from "@/components/AutoLostNote";
+import CameInNote from "@/components/CameInNote";
 import { cn, formatCurrency, formatMonthly, formatDate, formatDateTime, timeAgo, errMessage, errName } from "@/lib/utils";
 import { ACCENT, accentForName, initials, type Accent } from "@/lib/accents";
 import { fireConfetti } from "@/lib/confetti";
@@ -1475,7 +1476,7 @@ export default function LeadDetail() {
           {initials(lead.contact_name || "")}
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="font-heading text-lg sm:text-2xl font-bold tracking-tight truncate">{lead.contact_name || "Unknown Lead"}</h1>
+          <h1 className="font-heading text-lg sm:text-2xl font-bold tracking-tight truncate">{lead.contact_name || prettyPhone(lead.contact_phone || "") || "Unknown Lead"}</h1>
           {/* Hear the name + address before dialing (2026-11-11). */}
           <ListenButton leadId={lead.id} className="mt-1" />          {/* New-customer pricing (Alan, 2026-11-04): so nobody quotes the
               old number on the phone. The estimate already includes it. */}
@@ -1577,6 +1578,7 @@ export default function LeadDetail() {
 
       {/* Closed lost on its own: the reason, their words, and the only Put back (Alan 2026-12-14). */}
       <AutoLostNote leadId={lead.id} name={lead.contact_name} />
+      <CameInNote lead={lead} />
 
       {showCalendarGlimpse && (
         <CalendarGlimpse

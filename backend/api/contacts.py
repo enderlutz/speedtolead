@@ -565,13 +565,16 @@ def _call_tallies(
     # rather than being dropped or double-counted.
     orphan_recordings: dict[str, int] = {}
 
-    for lid, ghl_call_id, is_vm in (
-        db.query(CallRecording.lead_id, CallRecording.ghl_call_id, CallRecording.is_voicemail)
+    for lid, ghl_call_id, is_vm, way in (
+        db.query(CallRecording.lead_id, CallRecording.ghl_call_id, CallRecording.is_voicemail,
+                 CallRecording.call_direction)
         .filter(CallRecording.lead_id.in_(lead_ids)).all()
     ):
         if not lid:
             continue
-        if is_vm:
+        if is_vm and (way or "") == "inbound":
+            pass                    # one they left us, not one of ours
+        elif is_vm:
             voicemails[lid] = voicemails.get(lid, 0) + 1
         else:
             talked[lid] = talked.get(lid, 0) + 1

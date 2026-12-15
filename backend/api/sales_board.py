@@ -230,7 +230,7 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), full: str = "",
             steps = _next_steps(db, [l.id for l in shown])
             cards = [{
                 "id": l.id,
-                "name": l.contact_name or "",
+                "name": l.contact_name or l.contact_phone or "",
                 "address": l.address or "",
                 "owner": l.deal_owner or l.claimed_by or "",
                 "sales_owner": l.sales_owner or "ghl",
@@ -390,7 +390,7 @@ def followup_track(user: dict = Depends(require_staff)):
             in_hot = HOT_FROM <= cur <= HOT_TO
             hot += 1 if in_hot else 0
             cols[cur].append({
-                "id": l.id, "name": l.contact_name or "", "address": l.address or "",
+                "id": l.id, "name": l.contact_name or l.contact_phone or "", "address": l.address or "",
                 "day": max(0, (today - anchor.astimezone(clock.CENTRAL).date()).days),
                 "estimate_sent_at": anchor.isoformat(),
                 "signature_value": round(sigs.get(l.id, 0.0), 2),

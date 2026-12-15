@@ -182,8 +182,8 @@ export function StripeLinksCard({ leadId, startInvoice = false, onChanged }: { l
         <span className="min-w-0 flex-1 text-xs">
           <span className="block text-sm font-semibold">{askReview ? "Ask for a Google review" : "Don't ask for a Google review"}</span>
           <span className="block text-muted-foreground">{askReview
-            ? "After they pay and give 4 or 5 stars, they see this screen. Untick if they already left one."
-            : "They skip this screen: stars, then the referral. For new links made here."}</span>
+            ? "10 minutes after they pay online, we text them a thank you, their receipt, and their fence photos with the Google review link. Untick if they already left one."
+            : "10 minutes after they pay online, we text them a thank you and their receipt. No review ask."}</span>
         </span>
         <ReviewPicture on={askReview} />
       </label>

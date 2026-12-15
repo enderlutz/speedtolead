@@ -167,6 +167,19 @@ def want_contact(db, contact_id: str, *, again: bool = True) -> str:
     return ""
 
 
+def not_a_lead_yet(db, contact_id: str, location_id: str = "") -> bool:
+    """Somebody who texted or called and isn't a lead: read what they said and
+    make them one (services/inbound_lead.py). Does nothing for a real lead or
+    with the switch off."""
+    if not contact_id:
+        return False
+    from services import inbound_lead
+    row = db.query(Lead.pipeline_version).filter(Lead.ghl_contact_id == contact_id).first()
+    if (row is not None and (row[0] or "") != "contact") or not inbound_lead.is_on(db):
+        return False
+    return inbound_lead.soon(contact_id, location_id)
+
+
 def pull(lead_id: str, *, force: bool = False) -> dict:
     """Texts first (a voicemail is only a text-side record), then calls,
     which hands any new recording to the transcriber."""
@@ -195,9 +208,15 @@ def pull(lead_id: str, *, force: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             db.rollback()
             logger.warning("fast sync: calls failed for %s: %s", lead_id, e)
-        return out
     finally:
         db.close()
+    if out["messages"]:
+        try:
+            from services.inbound_lead import texts_in
+            texts_in(lead_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("fast sync: filling in from texts failed for %s: %s", lead_id, e)
+    return out
 
 
 def _midnight_ms() -> int:
@@ -231,6 +250,7 @@ def find_changed() -> int:
                 newest = max(newest, int(c.get("lastMessageDate") or 0))
                 if want_contact(db, c.get("contactId") or ""):
                     n += 1
+                not_a_lead_yet(db, c.get("contactId") or "", loc)
             _cursor_ms[loc] = newest
         return n
     finally:
@@ -413,6 +433,13 @@ def minute(db) -> dict:
     except Exception as e:  # noqa: BLE001
         db.rollback()
         logger.warning(f"fast_sync: first texts failed: {e}")
+    thanked = 0
+    try:
+        from services import paid_thanks
+        thanked = paid_thanks.send_due(db)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"fast_sync: thank-you texts failed: {e}")
     missed = 0
     try:
         from services.first_text import sweep_missed
@@ -421,4 +448,4 @@ def minute(db) -> dict:
         db.rollback()
         logger.warning(f"fast_sync: missed-ping sweep failed: {e}")
     return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted,
-            "first_texts": first, "missed_pings": missed}
+            "first_texts": first, "thank_yous": thanked, "missed_pings": missed}

@@ -633,6 +633,17 @@ def poll_ghl_call_recordings(lookback_days: int = 60, max_leads: int = 160) -> d
         db.close()
 
 
+CUSTOMER_VM_DAYS = 14      # don't go back through years of old voicemails
+
+
+def _recent(stamp, days: int) -> bool:
+    try:
+        d = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        return datetime.now(timezone.utc) - d <= timedelta(days=days)
+    except (TypeError, ValueError):
+        return False
+
+
 def _ingest_calls_for_lead(db, lead) -> dict:
     """Fetch one lead's conversations + their messages, persist new
     TYPE_CALL completed-status messages as CallRecording rows, and
@@ -686,7 +697,11 @@ def _ingest_calls_for_lead(db, lead) -> dict:
             # Skip incomplete calls — no recording to download.
             call_meta = (msg.get("meta") or {}).get("call") or {}
             call_status = (call_meta.get("status") or "").lower()
-            if call_status != "completed":
+            # A voicemail the customer left us is marked "voicemail", not
+            # "completed", so none of them ever came in (Alan, 2026-12-15).
+            left_vm = (call_status == "voicemail" and (msg.get("direction") or "") == "inbound"
+                       and _recent(msg.get("dateAdded"), CUSTOMER_VM_DAYS))
+            if call_status != "completed" and not left_vm:
                 stats["skipped_incomplete"] += 1
                 continue
 
@@ -719,6 +734,7 @@ def _ingest_calls_for_lead(db, lead) -> dict:
                 caller_name="",  # T4.D will resolve userId → User.name later
                 recorded_by=str(msg.get("userId") or ""),   # the GHL login that made the call
                 status="pending",
+                is_voicemail=left_vm,
                 created_at=msg.get("dateAdded") or _now(),
             )
             db.add(recording)
@@ -854,11 +870,20 @@ def process_recording_pipeline(recording_id: str, transcribe_only: bool = False)
         # it just is not a conversation. See services/voicemail.py.
         from services.voicemail import looks_like_voicemail
 
-        recording.is_voicemail = looks_like_voicemail(result["full_text"])
+        customer_vm = bool(recording.is_voicemail) and (recording.call_direction or "") == "inbound"
+        recording.is_voicemail = customer_vm or looks_like_voicemail(result["full_text"])
         recording.status = "transcribed"
         recording.transcribed_at = _now()
         db.commit()
         logger.info(f"Transcript saved for recording {recording_id}")
+
+        # Somebody who isn't a lead yet, or a lead with blanks: use what they
+        # just told us (services/inbound_lead.py). Never raises.
+        if not transcribe_only:
+            from services import inbound_lead
+            inbound_lead.from_call(recording_id)
+        if customer_vm:
+            return      # nothing to coach: we never talked
 
         if transcribe_only:
             # Stop here. The recording keeps status "transcribed", which is

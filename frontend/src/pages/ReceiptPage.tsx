@@ -81,9 +81,10 @@ export default function ReceiptPage() {
         <p>{[paidOn, how && `by ${how}`].filter(Boolean).join(" ")}</p>
       </div>
       <div className="mt-4 grid gap-2 print:hidden">
-        <button type="button" onClick={() => window.print()} className="flex h-14 items-center justify-center gap-2 rounded-xl text-[17px] font-bold text-[#15130F] shadow" style={{ background: GOLD }}>
-          <Download className="h-5 w-5" /> Download or save receipt
-        </button>
+        {/* A real PDF file (Alan, 2026-12-15), not the print screen. */}
+        <a href={`${BASE}/api/pay/${encodeURIComponent(token || "")}/receipt.pdf`} download className="flex h-14 items-center justify-center gap-2 rounded-xl text-[17px] font-bold text-[#15130F] shadow" style={{ background: GOLD }}>
+          <Download className="h-5 w-5" /> Save receipt (PDF)
+        </a>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={share} className="flex h-12 items-center justify-center gap-2 rounded-xl bg-white text-[16px] font-bold ring-1 ring-[#15130F]/15">
             <Share2 className="h-5 w-5" /> {copied ? "Link copied" : "Share"}
@@ -92,7 +93,7 @@ export default function ReceiptPage() {
             <MessageSquare className="h-5 w-5" /> Text it
           </a>
         </div>
-        <p className="text-center text-[14px] text-[#15130F]/70">"Download" opens your phone's print screen. Tap Share there to save it as a PDF to Files, or email it.</p>
+        <p className="text-center text-[14px] text-[#15130F]/70">It saves to your phone's Files (look in Downloads). <button type="button" onClick={() => window.print()} className="min-h-[44px] underline">Print it</button></p>
       </div>
       <p className="mt-6 text-center text-[14px] text-[#15130F]/75">Sterling Fence Staining · Houston · 346-589-7877</p>
     </Page>

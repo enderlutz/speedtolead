@@ -133,7 +133,7 @@ def _log_notification(lead_id: str, channel: str, recipient: str, event: str, de
         logger.error(f"Failed to log notification: {e}")
 
 
-def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", came_back: str = ""):
+def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", came_back: str = "", how: str = ""):
     """Notify Alan (SMS) and Olga (WhatsApp) about a new lead, and pin a
     dashboard hyperlink to the GHL contact's notes so the team can jump
     from GHL to our system in one click.
@@ -147,7 +147,7 @@ def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", came_back
     if they don't need to."""
     import json as _json
     settings = get_settings()
-    name = lead.get("contact_name", "Unknown")
+    name = lead.get("contact_name", "Unknown") or lead.get("contact_phone") or "Unknown"
     address = lead.get("address", "No address")
     location = lead.get("location_label", "")
     phone = lead.get("contact_phone", "") or ""
@@ -183,6 +183,8 @@ def notify_new_lead(lead: dict, board_label: str = "Sterling Leads A", came_back
         alan_msg = f"New lead {name}. Customer profile has been added to the dashboard ❗"
         if came_back:   # a repeat form fill (services/first_text.py)
             alan_msg = f"Came back ❗ {name} filled a form again ({came_back})."
+        elif how:       # they texted or called, no form (services/inbound_lead.py)
+            alan_msg = f"New lead \u2757 {name}{', ' + address if address else ''} {how}"
         ok = send_sms(settings.owner_ghl_contact_id, alan_msg)
         _log_notification(lead_id, "ghl_sms", "alan", "new_lead", alan_msg if ok else f"FAILED: {alan_msg}")
 

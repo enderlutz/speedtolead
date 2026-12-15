@@ -452,6 +452,9 @@ async def ghl_message_webhook(request: Request):
             # Pull the whole thread + any call right away (services/fast_sync.py).
             from services import fast_sync
             fast_sync.want(lead.id, again=True)
+        if direction == "inbound":
+            from services import fast_sync
+            fast_sync.not_a_lead_yet(db, contact_id)
 
         if lead and direction == "inbound":
             log_event(lead_id, "customer_replied", f"Customer reply: {body_text[:100]}")
@@ -529,6 +532,7 @@ async def ghl_activity_webhook(request: Request):
     db = get_db()
     try:
         lead_id = fast_sync.want_contact(db, str(cid))
+        fast_sync.not_a_lead_yet(db, str(cid))     # texted or called, no form
     finally:
         db.close()
     if not lead_id:

@@ -262,7 +262,7 @@ def sales_audit(db, start: str = "", end: str = "", limit: int = 50, cursor: str
                                  "va": caller_of(first_live, staff, transcripts.get(first_live.id, "")),
                                  "seconds": first_live.duration_seconds} if first_live else None),
             "calls": {"total": len(lc), "live_60s_plus": len(live),
-                      "voicemail": sum(1 for c in lc if c.is_voicemail), "by_va": dict(by_va),
+                      "voicemail": sum(1 for c in lc if c.is_voicemail and c.call_direction != "inbound"), "by_va": dict(by_va),
                       "transcribed": sum(1 for c in lc if transcripts.get(c.id))},
             "texts": {"outbound": len(out_txt), "inbound": len(in_txt),
                       "first_customer_reply_minutes": _mins(came, _ts(in_txt[0].created_at)) if in_txt else None},

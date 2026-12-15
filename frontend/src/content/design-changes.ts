@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-15", title: "A thank-you text with the receipt, 10 minutes after they pay",
+    what: "When a customer pays an invoice online, they get one text about 10 minutes later. If \"Ask for a Google review\" was ticked: a thank you, their receipt, and the page with their fence photos and the Google review button. If it wasn't ticked, or they already tapped the Google button: a thank you and their receipt. Not for the $250 deposit, not for check or cash marked by hand, and not if someone already texted them that receipt. The receipt page's gold button now saves a real PDF file to their phone instead of opening the print screen." },
   { date: "2026-12-15", title: "A mistyped email never stops a payment",
     what: "An email with a typo (\"name@gmailcom\") used to make the pay page refuse to open, so the customer couldn't pay. Obvious typos are now fixed on their own: a missing dot, \".con\", \"gmial\". If the email on file can't work at all, the pay page still opens and asks them to type their email for the receipt. On the lead page, saving an email says \"Fixed a typo and saved\", or \"That email doesn't look right\" when only the customer can tell us." },
   { date: "2026-12-15", title: "The behind-the-scenes video starts by itself",

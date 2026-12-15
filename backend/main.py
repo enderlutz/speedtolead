@@ -1053,6 +1053,8 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api")
+from api import team_device  # noqa: E402
+app.include_router(team_device.router, prefix="/api")
 app.include_router(permissions.router, prefix="/api")
 app.include_router(estimator.router, prefix="/api")
 app.include_router(webhooks.router)
@@ -1117,6 +1119,8 @@ app.include_router(internal.router, prefix="/api")
 app.include_router(fence_scope.router, prefix="/api")
 app.include_router(proposal_preview.router, prefix="/api")
 app.include_router(stripe_pay.router, prefix="/api")
+from api import receipt_pdf  # noqa: E402 - the receipt as a PDF file
+app.include_router(receipt_pdf.router, prefix="/api")
 app.include_router(invoice_queue.router, prefix="/api")
 app.include_router(proposal_live.router, prefix="/api")
 app.include_router(booking.router, prefix="/api")

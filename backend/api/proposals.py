@@ -100,8 +100,10 @@ def team_viewer(request: Request) -> str:
             return str(claims.get("name") or claims.get("sub") or "Team")
         except (JWTError, Exception):
             pass
-    device = request.headers.get("x-team-device", "")
-    if device:
+    # The cookie is the one our dashboard leaves on this address (api/team_device.py).
+    for device in (request.headers.get("x-team-device", ""), request.cookies.get("at_team", "")):
+        if not device:
+            continue
         try:
             claims = jwt.decode(device, secret, algorithms=["HS256"], options={"verify_exp": False})
             # Only a dashboard login copy, never another kind of signed token.

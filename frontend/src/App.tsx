@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, useLocation, Navigate, useSearchParams } from "react-router-dom";
 import { Toaster } from "sonner";
 import { api, isAuthenticated, getCurrentUser, hasPerm, canSeeRevenue, setToken, getDivision } from "@/lib/api";
+import { rememberTeamDevice } from "@/lib/teamDevice";
 import Sidebar, { MobileHeader } from "@/components/Sidebar";
 import ThemeSwitch from "@/components/ThemeSwitch";
 import { applyTheme, savedTheme } from "@/lib/theme";
@@ -234,6 +235,9 @@ function AppLayout() {
     location.pathname.startsWith("/r/") ||
     location.pathname.startsWith("/receipt/") ||
     location.pathname.startsWith("/legal/");
+
+  // Our own opens of a customer page never count as the customer's.
+  useEffect(() => { if (!isPublic && isAuthenticated()) rememberTeamDevice(); }, [isPublic]);
 
   // Dark mode is for staff screens only; customer pages always stay light.
   useEffect(() => { applyTheme(isPublic ? "light" : savedTheme()); }, [isPublic]);

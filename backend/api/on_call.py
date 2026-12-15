@@ -316,7 +316,8 @@ def _why(db, rows: list[dict], now: datetime) -> None:
         texts.setdefault(m.lead_id, m)
     for r in rows:
         came = oc._parse(r["came_in"])
-        tries = [c for c in calls.get(r["lead_id"], []) if (d := oc._parse(c.created_at or "")) and (not came or d >= came)]
+        tries = [c for c in calls.get(r["lead_id"], []) if (d := oc._parse(c.created_at or "")) and (not came or d >= came)
+                 and not (c.is_voicemail and c.call_direction == "inbound")]      # they left it, we didn't call
         talks = [c for c in tries if not c.is_voicemail and (c.duration_seconds or 0) >= 30
                  and not _NO_TALK.search(reviews.get(c.id, ""))]
         txt = texts.get(r["lead_id"])
@@ -375,14 +376,12 @@ def not_a_lead(lead_id: str, user: dict = Depends(require_staff)):
         lead = db.query(Lead).filter(Lead.id == lead_id).first()
         if not lead:
             raise HTTPException(404, "Lead not found")
-        lead.status = "archived"
-        lead.updated_at = oc._iso(oc.now_utc())
-        db.commit()
-        from services.activity_log import log_event
-        log_event(lead_id, "not_a_lead", f"Marked not a lead by {user.get('name') or user.get('sub')}")
-        return {"ok": True}
     finally:
         db.close()
+    # Off the Sales board's New lead too (2026-12-15: it used to stay there).
+    from services import inbound_lead
+    inbound_lead.take_off(lead_id, "a person said so", by=str(user.get("name") or user.get("sub") or "staff"))
+    return {"ok": True}
 
 
 # ── The schedule ────────────────────────────────────────────────────────

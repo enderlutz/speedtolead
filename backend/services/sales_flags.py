@@ -69,6 +69,14 @@ DASHBOARD_FIRST_TEXT = "dashboard_first_text_on"
 # duplicate moves the customer to Closed lost on its own and stops the
 # follow-ups (services/auto_lost.py). Off = nothing moves on its own.
 AUTO_CLOSED_LOST = "auto_closed_lost_on"
+# 2026-12-15 (Alan): somebody who texts, calls or leaves a voicemail without
+# filling a form becomes a New Lead on their own, with what they told us
+# already filled in (services/inbound_lead.py). Off = form leads only.
+INBOUND_NEW_LEADS = "inbound_new_leads_on"
+# 2026-12-15 (Alan): ten minutes after a customer pays online, a thank-you
+# text with their receipt, plus their fence photos and the Google review link
+# when the invoice asks for one (services/paid_thanks.py). Off = no text.
+PAID_THANKS_TEXT = "paid_thanks_text_on"
 
 # Numeric settings (system_config), not switches.
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
@@ -94,6 +102,8 @@ _DEFAULTS = {
     PROJECT_EXAMPLES_PRICE_BAND: "false",
     ESTIMATE_SEND_SALES_BOARD: "false",
     AUTO_CLOSED_LOST: "false",
+    INBOUND_NEW_LEADS: "false",
+    PAID_THANKS_TEXT: "false",
 }
 
 

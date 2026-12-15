@@ -206,9 +206,10 @@ def handle_form_fill(contact_id: str, location_id: str = "", *, kind: str = "",
         db.close()
 
 
-def _make_lead(db, contact: dict, location_id: str, shadow=None):
+def _make_lead(db, contact: dict, location_id: str, shadow=None, answers: dict | None = None):
     """The poller's new-lead build (services/poller.py), from the contact
-    alone: GHL makes no card any more."""
+    alone: GHL makes no card any more. `answers` = what they told us in a text
+    or a call (services/inbound_lead.py); a form answer wins over it."""
     from config import get_settings
     from database import Estimate, Lead
     from services.estimator import calculate_estimate, determine_kanban_column
@@ -228,6 +229,9 @@ def _make_lead(db, contact: dict, location_id: str, shadow=None):
         from services.geocoder import extract_zip
         postal = extract_zip(full_address)
     form_data = resolve_custom_fields(contact.get("customFields") or [], location_id)
+    for k, v in (answers or {}).items():
+        if not form_data.get(k):
+            form_data[k] = v
     added = contact.get("dateAdded") or ""
     ghl_created = str(added).replace("Z", "+00:00") if added else _iso(_now())
     lead_id = shadow.id if shadow is not None else str(uuid.uuid4())
@@ -274,6 +278,22 @@ def _make_lead(db, contact: dict, location_id: str, shadow=None):
     return lead
 
 
+def price_again(lead, est, form_data: dict) -> None:
+    """Re-price an estimate nobody has touched yet, after more answers came in."""
+    from services.estimator import calculate_estimate, determine_kanban_column
+    from services.new_pricing import multiplier
+    low, high, breakdown, meta = calculate_estimate(lead.service_type, form_data, lead.zip_code or "", multiplier(lead))
+    est.inputs = json.dumps({**form_data, **{f"_{k}": v for k, v in meta.items()}})
+    est.breakdown, est.tiers = json.dumps(breakdown), json.dumps(meta.get("tiers", {}))
+    est.estimate_low, est.estimate_high = low, high
+    est.approval_status = meta.get("approval_status", "red")
+    est.approval_reason = meta.get("approval_reason", "")
+    lead.kanban_column = determine_kanban_column({**form_data, "address": lead.address}, est.approval_status,
+                                                 lead.zip_code or "", est.approval_reason)
+    lead.status = "estimated" if low > 0 else lead.status
+    lead.priority = meta.get("priority") or lead.priority
+
+
 def _record_fill(db, lead, contact: dict, now: datetime) -> None:
     """Keep every fill on the lead (form_data.form_fills), so a repeat fill
     shows on the lead the way GHL's second card used to."""
@@ -288,7 +308,7 @@ def _record_fill(db, lead, contact: dict, now: datetime) -> None:
     lead.form_data = json.dumps(fd)
 
 
-def _ensure_card(db, lead) -> str:
+def _ensure_card(db, lead, why: str = "form fill") -> str:
     """One Sterling Sales card per person. A card they already have stays
     where it is (a second form never pulls a priced lead back to New Lead)."""
     from services import ghl
@@ -311,7 +331,7 @@ def _ensure_card(db, lead) -> str:
         lead.sales_stage = "new_lead"
         lead.sales_stage_at = _iso(_now())
         audit(db, lead.id, actor="first_text", event="stage", from_value="", to_value="new_lead",
-              reason="form fill")
+              reason=why)
     return opp
 
 
@@ -412,7 +432,7 @@ def _queue_text(db, lead, contact: dict, now: datetime, kind: str = "") -> str:
 
 
 def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool,
-           came_back: str = "") -> None:
+           came_back: str = "", how: str = "", talked: bool = False) -> None:
     """Alerts and the on-call clock, as the poller does for a new card. The
     "new lead - needs estimate" tag and Alan's detailed text stay in GHL."""
     from database import Lead, get_db
@@ -428,9 +448,9 @@ def _after(lead_id: str, contact_id: str, location_id: str, is_new: bool,
         ("dashboard note", lambda: __import__("services.notifications", fromlist=["x"])
          .pin_dashboard_link_note(lead_id, contact_id, location_id or None)),
         ("new-lead alert", lambda: __import__("services.notifications", fromlist=["x"])
-         .notify_new_lead(d, board_label="Sales board (Sterling Sales)", came_back=came_back)),
+         .notify_new_lead(d, board_label="Sales board (Sterling Sales)", came_back=came_back, how=how)),
     ]
-    if not d.get("added_by"):
+    if not d.get("added_by") and not talked:
         steps.append(("on-call clock", lambda: __import__("services.on_call", fromlist=["x"])
                       .start_clock(lead_id)))
     if is_new:

@@ -48,7 +48,7 @@ function trainingBlocks(path: string, method: string): string | null {
 
 // --- Auth helpers ---
 
-function getToken(): string | null {
+export function getToken(): string | null {
   if (typeof document === "undefined") return null;
   const match = document.cookie.match(/(?:^|;\s*)at_auth=([^;]*)/);
   return match ? decodeURIComponent(match[1]) : null;
