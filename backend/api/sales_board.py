@@ -187,8 +187,11 @@ def _text_only(db, lead, anchor, opens) -> bool:
 
 
 @router.get("/sales-board")
-def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Depends(require_staff)):
-    """owner: 'dashboard' | 'ghl' filters who follows the lead up; any other
+def sales_board(owner: str = Query(""), brand: str = Query(""), full: str = "",
+                user: dict = Depends(require_staff)):
+    """full: stages (comma separated) to send every card for; the rest stop at
+    CARD_LIMIT (the "Show more" button at the bottom of a column).
+    owner: 'dashboard' | 'ghl' filters who follows the lead up; any other
     value filters the closer (deal_owner, else claimed_by). brand: sterling |
     sterling_b | brick."""
     db = get_db()
@@ -219,10 +222,11 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), user: dict = Dep
             auto_ids |= {lid for (lid,) in db.query(SalesAuditLog.lead_id).filter(
                 SalesAuditLog.lead_id.in_(closed_ids[i:i + 500]), SalesAuditLog.event == "auto_lost").all()}
 
+        full_stages = {s.strip() for s in (full or "").split(",") if s.strip()}
         columns = []
         for stage in ss.STAGES:
             rows = sorted(by_stage[stage], key=lambda l: l.sales_stage_at or "", reverse=True)
-            shown = rows[:CARD_LIMIT]
+            shown = rows if stage in full_stages else rows[:CARD_LIMIT]
             steps = _next_steps(db, [l.id for l in shown])
             cards = [{
                 "id": l.id,

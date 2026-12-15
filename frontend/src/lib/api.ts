@@ -7484,7 +7484,9 @@ export const salesApi = {
   setSalesFlag: async (key: SalesFlagKey, on: boolean): Promise<Record<string, boolean>> =>
     normFlags(await request<unknown>("/api/sales-flags", { method: "POST", body: JSON.stringify({ key, on }) })),
   // BE3: sales board
-  salesBoard: async (): Promise<SalesBoardColumn[]> => normBoard(await request<unknown>("/api/sales-board")),
+  /** `full` = the stages to send every card for; the others stop at the newest 50. */
+  salesBoard: async (full: SalesStage[] = []): Promise<SalesBoardColumn[]> =>
+    normBoard(await request<unknown>(`/api/sales-board${full.length ? `?full=${full.join(",")}` : ""}`)),
   followupTrack: () => request<FollowupTrack>("/api/sales-board/followup-track"),
   followupTrackPreview: (leadId: string, n: number) =>
     request<FollowupTrackPreview>(`/api/sales-board/followup-track/${encodeURIComponent(leadId)}/preview?n=${n}`),

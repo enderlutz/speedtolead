@@ -5,9 +5,9 @@
 // on a laptop all five side by side. Tapping a card opens the lead.
 // Reads GET /api/sales-board. Lives as the third tab of Opportunities;
 // /sales-board opens it there.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Loader2, MapPin, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, MapPin, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { closerName, getCurrentUser, isNotLive, salesApi, type SalesBoardCard, type SalesBoardColumn, type SalesStage } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
@@ -20,6 +20,9 @@ const TOP: Record<SalesStage, string> = {
   closed: "border-t-rose-500",
   campaign_completed: "border-t-slate-500",
 };
+
+/** Cards a column shows before "Show more" is tapped (the server sends this many). */
+const FIRST_CARDS = 50;
 
 const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
 
@@ -40,11 +43,20 @@ export default function SalesBoard() {
   });
   useEffect(() => { try { sessionStorage.setItem("salesboard:col", pick); } catch { /* private mode */ } }, [pick]);
 
+  // Columns opened all the way; they stay open through the one-minute refresh.
+  const [opened, setOpened] = useState<SalesStage[]>([]);
+  const toggle = (key: SalesStage) => setOpened((o) => (o.includes(key) ? o.filter((k) => k !== key) : [...o, key]));
+
+  const turn = useRef(0);
   const load = useCallback(() => {
-    salesApi.salesBoard()
-      .then((c) => { setCols(c); setState("ok"); })
-      .catch((e) => { setState(isNotLive(e) ? "not_live" : "error"); setErr(errMessage(e, "Couldn't load the board")); });
-  }, []);
+    const mine = ++turn.current;   // a slower, older answer never closes a column just opened
+    salesApi.salesBoard(opened)
+      .then((c) => { if (mine === turn.current) { setCols(c); setState("ok"); } })
+      .catch((e) => {
+        if (mine !== turn.current) return;
+        setState(isNotLive(e) ? "not_live" : "error"); setErr(errMessage(e, "Couldn't load the board"));
+      });
+  }, [opened]);
   useEffect(() => {
     load();
     const t = setInterval(load, 60_000);
@@ -78,14 +90,16 @@ export default function SalesBoard() {
       {/* Laptop: five side by side; the sixth (Campaign completed) sits to the right, one swipe away, never stacked under. */}
       <div className="grid gap-3 lg:flex lg:overflow-x-auto lg:pb-2">
         {cols.map((c) => (
-          <Column key={c.key} col={c} className={cn("lg:w-[calc((100%-3rem)/5)] lg:shrink-0", pick === c.key ? "" : "hidden lg:flex")} />
+          <Column key={c.key} col={c} open={opened.includes(c.key)} onToggle={() => toggle(c.key)} className={cn("lg:w-[calc((100%-3rem)/5)] lg:shrink-0", pick === c.key ? "" : "hidden lg:flex")} />
         ))}
       </div>
     </div>
   );
 }
 
-function Column({ col, className }: { col: SalesBoardColumn; className?: string }) {
+function Column({ col, open, onToggle, className }: { col: SalesBoardColumn; open: boolean; onToggle: () => void; className?: string }) {
+  const shown = open ? col.leads : col.leads.slice(0, FIRST_CARDS);
+  const hidden = col.count - shown.length;
   return (
     <div className={cn("flex min-w-0 flex-col overflow-hidden rounded-xl border border-t-4 bg-card", TOP[col.key], className)}>
       <div className="border-b p-3">
@@ -95,9 +109,13 @@ function Column({ col, className }: { col: SalesBoardColumn; className?: string 
       </div>
       <div className="space-y-2 p-2 lg:max-h-[70vh] lg:overflow-y-auto">
         {!col.leads.length ? <p className="p-4 text-center text-sm text-muted-foreground">Nobody here.</p> : null}
-        {col.leads.map((l) => <BoardCard key={l.lead_id} card={l} />)}
-        {col.count > col.leads.length ? (
-          <p className="p-2 text-center text-sm text-muted-foreground">+{col.count - col.leads.length} more not shown</p>
+        {shown.map((l) => <BoardCard key={l.lead_id} card={l} />)}
+        {hidden > 0 || (open && col.count > FIRST_CARDS) ? (
+          <Button variant="outline" className="min-h-11 w-full text-[15px]" onClick={onToggle} disabled={open && hidden > 0} aria-expanded={open}>
+            {open && hidden > 0 ? <><Loader2 className="mr-1 h-4 w-4 animate-spin" /> Opening…</>
+              : open ? <><ChevronUp className="mr-1 h-4 w-4" /> Show less</>
+              : <><ChevronDown className="mr-1 h-4 w-4" /> Show {hidden} more</>}
+          </Button>
         ) : null}
       </div>
     </div>
