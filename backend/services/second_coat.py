@@ -65,9 +65,9 @@ def localize(text: str, now: Optional[datetime] = None) -> str:
                 .replace("Through Christmas we include a free second coat when you book by Friday, December 25.", "")
                 .replace("a second coat of stain for free if you book by Christmas, Friday, December 25",
                          "no free second coat promotion"))
-    if active is JANUARY:
-        text = text.replace("Through Christmas we include a free second coat when you book by Friday, December 25.",
+    text = text.replace("Through Christmas we include a free second coat when you book by Friday, December 25.",
                         f"Book by {active['weekday_date']} and get a free second coat.")
+    if active is JANUARY:
         for old, new in (
             ("by New Year's, Thursday, December 31", "by Sunday, January 31"),
             ("by Christmas, Friday, December 25", "by Sunday, January 31"),
