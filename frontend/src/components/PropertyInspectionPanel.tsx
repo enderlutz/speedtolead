@@ -4,8 +4,13 @@
 // sizes, no selling, and nothing about a bonus (Alan, 2026-12-12: not until
 // he's seen it work). The crew only see this once the office switches it on;
 // the office sees it always, to try it.
+//
+// Works on a weak signal (Alan, 2026-12-14): ticks and Submit are saved on the
+// phone and go up by themselves (lib/inspectionOutbox), a photo counts the
+// moment it's saved on the phone, and Submit can be tapped while photos are
+// still sending: it goes once they're in, so the cleaner can leave.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, Check, CheckCircle2, Home, ImagePlus, Loader2, Trash2 } from "lucide-react";
+import { Camera, Check, CheckCircle2, CloudUpload, Home, ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Panel } from "@/components/Panel";
@@ -13,6 +18,8 @@ import { ACCENT } from "@/lib/accents";
 import { api, propertyCareApi, type CompanyCamPhoto, type PcCrewState } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 import { tr } from "@/lib/i18n";
+import type { PendingPhoto } from "@/lib/photoQueue";
+import { applyBody, cacheState, cachedState, onOutbox, queueSave, queueSubmit, waiting } from "@/lib/inspectionOutbox";
 
 const SECTION = (key: string) => `pc_${key}`;
 
@@ -36,10 +43,11 @@ function Thumb({ leadId, photo, onDelete }: { leadId: string; photo: CompanyCamP
   );
 }
 
-export default function PropertyInspectionPanel({ leadId, photos, queuedCount, upload, reload, manager, cleaningDone = false }: {
+export default function PropertyInspectionPanel({ leadId, photos, queuedFor, upload, reload, manager, cleaningDone = false }: {
   leadId: string;
   photos: Record<string, CompanyCamPhoto[]>;
-  queuedCount: (section: string) => number;
+  /** Photos saved on the phone, still going up. */
+  queuedFor: (section: string) => PendingPhoto[];
   upload: (section: string, files: FileList | File[] | null) => Promise<void>;
   reload: () => Promise<void> | void;
   manager: boolean;
@@ -47,25 +55,39 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
   cleaningDone?: boolean;
 }) {
   const [st, setSt] = useState<PcCrewState | null>(null);
-  const [busy, setBusy] = useState(false);
   const [cant, setCant] = useState(false);
+  // Submit tapped, waiting on the phone for the photos / the signal.
+  const [submitWaiting, setSubmitWaiting] = useState(() => waiting(leadId).submit);
   // null = follow the job (open until the after-cleaning photos are in);
   // a tap on the header sets it by hand.
   const [openByHand, setOpenByHand] = useState<boolean | null>(null);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
 
+  // Ticks still waiting on the phone are laid over whatever the server says.
   const load = useCallback(async () => {
-    try { setSt(await propertyCareApi.crewState(leadId)); } catch { setSt(null); }
+    let base: PcCrewState | null = null;
+    try { base = await propertyCareApi.crewState(leadId); cacheState(leadId, base); }
+    catch { base = cachedState(leadId); }   // no signal: the boxes as last seen
+    setSt(base ? applyBody(base, waiting(leadId).body) : null);
   }, [leadId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => onOutbox((ev) => {
+    if (ev.leadId !== leadId) return;
+    if (ev.kind === "state") setSt(ev.st);
+    if (ev.kind === "submitted") { setSt(ev.st); setSubmitWaiting(false); toast.success(tr("Inspection sent. Thank you!")); }
+    if (ev.kind === "error") { setSubmitWaiting(false); toast.error(ev.message || tr("Couldn't send")); void load(); }
+    if (ev.kind === "changed") setSubmitWaiting(waiting(leadId).submit);
+  }), [leadId, load]);
 
   if (!st || !st.visible) return null;
 
-  const save = async (body: { services?: string[]; no_extra?: boolean; cant_reason?: string }) => {
-    try { setSt(await propertyCareApi.crewSave(leadId, body)); }
-    catch (e) { toast.error(errMessage(e, tr("Couldn't save"))); }
+  // Shows at once and goes up by itself, signal or not.
+  const save = (body: { services?: string[]; no_extra?: boolean; cant_reason?: string }) => {
+    setSt((cur) => (cur ? applyBody(cur, body) : cur));
+    queueSave(leadId, body);
   };
-  const count = (key: string) => (photos[SECTION(key)] || []).length;
+  // A photo saved on the phone counts: it will get there.
+  const count = (key: string) => (photos[SECTION(key)] || []).length + queuedFor(SECTION(key)).length;
   const toggle = (key: string) => {
     const on = st.picked.includes(key);
     if (on && count(key) && !confirm(tr("Untick this? Its photos stay on the job."))) return;
@@ -76,17 +98,16 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
     void save({ no_extra: !st.no_extra });
   };
   const missing = st.picked.filter((k) => !count(k));
-  const sending = st.picked.some((k) => queuedCount(SECTION(k)) > 0);
-  const canSubmit = (st.picked.length > 0 || st.no_extra || !!st.cant_reason.trim()) && !missing.length && !sending;
+  const sending = st.picked.some((k) => queuedFor(SECTION(k)).length > 0);
+  const canSubmit = (st.picked.length > 0 || st.no_extra || !!st.cant_reason.trim()) && !missing.length;
   const submitted = st.status === "submitted";
 
-  const submit = async () => {
-    setBusy(true);
-    try {
-      setSt(await propertyCareApi.crewSubmit(leadId));
-      toast.success(tr("Inspection sent. Thank you!"));
-    } catch (e) { toast.error(errMessage(e, tr("Couldn't send"))); }
-    finally { setBusy(false); }
+  const submit = () => {
+    setSubmitWaiting(true);
+    queueSubmit(leadId);
+    if (sending || !navigator.onLine) {
+      toast.success(tr("Saved on the phone. It sends by itself when the photos are in. You can leave."), { duration: 8000 });
+    }
   };
 
   return (
@@ -110,7 +131,8 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
           const on = st.picked.includes(s.key);
           const sec = SECTION(s.key);
           const list = photos[sec] || [];
-          const q = queuedCount(sec);
+          const waitingPics = queuedFor(sec);
+          const q = waitingPics.length;
           return (
             <div key={s.key} className={cn("rounded-2xl border p-2.5", on ? "border-bronze/60 bg-gold/10" : "border-border bg-card")}>
               <label className="flex min-h-11 cursor-pointer items-start gap-3">
@@ -121,15 +143,23 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
                 </span>
                 {on ? (
                   <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-sm font-bold",
-                    list.length ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700")}>
-                    {list.length ? `${list.length} 📷` : tr("Photo needed")}
+                    list.length + q ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700")}>
+                    {list.length + q ? `${list.length + q} 📷` : tr("Photo needed")}
                   </span>
                 ) : null}
               </label>
               {on ? (
                 <div className="mt-2 space-y-2">
-                  {list.length ? (
+                  {list.length + q ? (
                     <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                      {waitingPics.map((p) => (
+                        <div key={p.id} className="relative">
+                          <img src={p.url} alt="" className="aspect-square w-full rounded-lg object-cover opacity-80" />
+                          <span className="absolute bottom-1 right-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white">
+                            <CloudUpload className="h-4 w-4" />
+                          </span>
+                        </div>
+                      ))}
                       {list.map((p) => (
                         <Thumb key={p.id} leadId={leadId} photo={p} onDelete={async () => {
                           if (!confirm(tr("Delete this photo?"))) return;
@@ -142,6 +172,7 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
                   {q ? (
                     <p className="flex items-center gap-1.5 text-sm font-semibold">
                       <Loader2 className="h-4 w-4 animate-spin" />{tr("Photos saved, sending")} ({q})
+                      <span className="font-normal text-muted-foreground">{tr("· safe on the phone")}</span>
                     </p>
                   ) : null}
                   <input ref={(el) => { inputs.current[`${sec}:cam`] = el; }} data-pc={sec} type="file" accept="image/*" capture="environment" hidden
@@ -187,11 +218,18 @@ export default function PropertyInspectionPanel({ leadId, photos, queuedCount, u
         {missing.length ? (
           <p className="text-sm font-semibold text-red-700">{tr("Add a photo for:")} {missing.map((k) => tr(st.services.find((s) => s.key === k)?.label || k)).join(", ")}</p>
         ) : null}
-        <Button type="button" size="lg" disabled={!canSubmit || busy} onClick={() => void submit()}
-                className="min-h-12 w-full text-base font-bold">
-          {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <CheckCircle2 className="mr-2 h-4 w-4" />}
-          {submitted ? tr("Send the changes") : tr("Submit inspection")}
-        </Button>
+        {submitWaiting ? (
+          <div className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-emerald-50 px-3 text-center text-[15px] font-bold text-emerald-800 ring-1 ring-emerald-200">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+            {tr("Submitted. It sends by itself when there's signal. You can leave.")}
+          </div>
+        ) : (
+          <Button type="button" size="lg" disabled={!canSubmit} onClick={submit}
+                  className="min-h-12 w-full text-base font-bold">
+            <CheckCircle2 className="mr-2 h-4 w-4" />
+            {submitted ? tr("Send the changes") : tr("Submit inspection")}
+          </Button>
+        )}
       </div>
     </Panel>
   );

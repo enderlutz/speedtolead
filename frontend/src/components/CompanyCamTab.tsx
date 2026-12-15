@@ -1768,7 +1768,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
       {!pwMode && !job.no_cleaning ? (
         <PropertyInspectionPanel leadId={leadId} photos={photos} manager={manager}
           cleaningDone={(photos["clean_after"] || []).length > 0}
-          queuedCount={(section) => queued.filter((x) => x.section === section).length}
+          queuedFor={(section) => queued.filter((x) => x.section === section)}
           upload={(section, files) => upload(section, files)} reload={load} />
       ) : null}
 

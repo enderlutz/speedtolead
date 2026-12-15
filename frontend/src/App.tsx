@@ -57,6 +57,7 @@ import CallSession from "@/components/training/CallSession";
 import TrainingSummaryModal from "@/components/training/TrainingSummaryModal";
 import { TrainingModeProvider } from "@/lib/training_mode_context";
 import { startPhotoQueue } from "@/lib/photoQueue";
+import { startInspectionOutbox } from "@/lib/inspectionOutbox";
 const JobSops = lazy(() => import("@/pages/JobSops"));
 const InvoiceQueue = lazy(() => import("@/pages/InvoiceQueue"));
 // Money (2026-10-27): revenue, where the money went, accounting and payroll
@@ -389,7 +390,7 @@ function AppLayout() {
 
 export default function App() {
   // Crew photos still waiting on the phone go up as soon as the app opens.
-  useEffect(() => { startPhotoQueue(); }, []);
+  useEffect(() => { startPhotoQueue(); startInspectionOutbox(); }, []);
   return (
     <BrowserRouter>
       <TrainingModeProvider>
