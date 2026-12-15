@@ -56,12 +56,24 @@ NEW_YEARS_2026 = {
     "scope": "Every fence staining package, Essential (clear) too (Alan, 2026-12-10). The second coat is really extra: we normally put on one coat.",
     "eligible": [],
     "starts_at": _houston_midnight(2026, 12, 22),
-    "ends_at": _houston_midnight(2027, 1, 1),       # through Dec 31, Houston
+    "ends_at": _houston_midnight(2026, 12, 30),       # January extension takes over
     "clauses": {
         "vm_initial": "We also have a New Year's special going on right now, which I've included in your estimate.",
     },
 }
 
+
+JANUARY_2027 = {
+    **NEW_YEARS_2026,
+    "promo_id": "second-coat-january-2027",
+    "name": "January second coat special",
+    "conditions": "Book by Sunday, January 31, 2027 ($250 deposit).",
+    "starts_at": _houston_midnight(2026, 12, 30),
+    "ends_at": _houston_midnight(2027, 2, 1),
+    "clauses": {
+        "vm_initial": "Book by Sunday, January 31 and we’ll include a second coat of stain for free.",
+    },
+}
 
 # January example from the approved #12 script (2026-12-05). PLANNED ONLY:
 # never saved or approved here, never live; the owner approves the real
