@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-14", title: "Follow-up 7: Klarna, Pay in 4 + FREE second coat (no more video check-in call)",
+    what: "On day 4 (96 hours after the estimate, during open hours) the customer gets one picture text from Alan instead of Lilly's \"did you get a chance to watch the video?\" call: the \"Stain now. Pay in 4.\" Klarna brush picture with \"Hey Michael, it's Alan with Sterling! \u{1F44B} Did you know you can get your second coat FREE and pay in 4 interest-free payments with Klarna? Just choose your package and select Klarna at checkout. Book by December 25 to claim your FREE second coat \u{1F447}\" and their own estimate link. The date is the one their estimate's countdown shows that day (December 31 from Dec 22). No name on file: \"Hey there\". It's skipped, and shows on their timeline, when no free second coat is running, their estimate's price has ended or they already booked; the next follow-ups go as usual. No call task, voicemail or backup text for #7 any more." },
   { date: "2026-12-13", title: "Follow-up track: customers sit on the follow-up that's coming, with a countdown",
     what: "On Sales board > Follow-up track, a customer moves to the next follow-up as soon as one is done (Alex got #3, so he's on #4) with a timer: \"Follow-up 4 in 18 h 2 min · Mon 12:02 PM\", or \"going out now\". A call day that's still going stays on the call until it's made. Each column is in order: closest to going on top, farthest at the bottom." },
   { date: "2026-12-13", title: "Follow-up 3: \"I have a great idea for your fence\", shorter and true to the job",

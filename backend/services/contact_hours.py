@@ -37,7 +37,7 @@ SUNDAY_ROUTINE_START = time(11, 0)
 
 DEFERRED_CALL_DELAY = timedelta(hours=1)  # opening + 1 h for a call moved to the next day
 
-# Full-day call follow-ups (#7, #12; owner 2026-12-05): the task opens at the
+# Full-day call follow-ups (#12; owner 2026-12-05; #7 was one until 2026-12-14): the task opens at the
 # day's opening, one team reminder in the afternoon, the backup text 15 min
 # before closing, the daily report at closing. PROPOSED times, to confirm
 # before anything is switched on. #2 keeps its own 15 / 30 min rule.

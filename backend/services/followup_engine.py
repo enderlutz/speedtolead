@@ -900,8 +900,8 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
     backup text one after another."""
     if not _blueprint_current(ref):
         return "blueprint_changed", None
-    if kind == "mms" and int(ref.get("slot") or 0) not in (5, 8, 9):
-        return "picture_text_not_wired", None     # #5, #8 and #9 are the picture steps wired (2026-12-10)
+    if kind == "mms" and int(ref.get("slot") or 0) not in (5, 7, 8, 9):
+        return "picture_text_not_wired", None     # #5, #8, #9 (2026-12-10) and #7 (2026-12-14) are wired
     from services import sequence_b_blueprint as bp
     from services import sequence_b_live as live
     try:
@@ -936,9 +936,10 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         if not photos:
             return "blueprint:matched_project_without_picture", None
         return "", (first.variant.subject, first.rendered.text, photos, {})
-    if first.send_kind == "mms" and first.variant.key in ("testimonial", "inspector", "samples"):
+    if first.send_kind == "mms" and first.variant.key in ("testimonial", "inspector", "samples", "klarna"):
         # #5: Majdi's review graphic. #8: Alan's fence-inspector photo. #9: Alan with the stain
-        # samples. All served by the public site.
+        # samples. #7: the Klarna brush picture. All served by the public site, words + picture
+        # in ONE message.
         from services import project_examples
         asset = first.variant.asset
         base = project_examples._public_base()
@@ -1209,16 +1210,9 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                     caller, agent = "", ""
             else:
                 caller, agent = "", ""
-            video_at = _slot_sent_at(run, 6) if int(bp_ref.get("slot") or 0) == 7 else None
-            if int(bp_ref.get("slot") or 0) == 7 and video_at is None:
-                # #7 asks "did you get a chance to watch the video?": only when #6 sent it.
-                why, bp_out = "blueprint:video_not_sent", None
-            else:
-                why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent,
-                                                 run_id=str(getattr(run, "id", "") or ""))
-                if bp_out is not None and video_at is not None and not _was_yesterday(video_at, due):
-                    bp_out = (bp_out[0], bp_out[1].replace("we sent you yesterday", "we sent you"),
-                              *bp_out[2:])
+            # #7 no longer depends on #6 (2026-12-14: the Klarna picture text replaced the video call).
+            why, bp_out = _blueprint_render(db, lead, step, bp_ref, kind, anchor=_run_anchor(run), agent=agent,
+                                             run_id=str(getattr(run, "id", "") or ""))
             if why == "blueprint_changed":
                 # The saved steps are from an older blueprint (the minutes between a deploy and
                 # the steps' rebuild). Hold the step and look again shortly, never skip it:
@@ -1234,6 +1228,8 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                 if _claim_step(db, run, step, "step_blocked", {**base, "reason": why},
                                "blocked_unapproved") is None:
                     return
+                if int(bp_ref.get("slot") or 0) == 7:
+                    _flag_for_review(lead, step, why)
                 _family_advance(run, step, positions)
                 continue
 
@@ -1427,6 +1423,17 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         _family_advance(run, step, positions)
         _SENT_THIS_TICK.add(run_id)
         return
+
+
+def _flag_for_review(lead: Lead, step: FollowUpStep, why: str) -> None:
+    """#7 skipped (no live free second coat, or no sendable estimate link): put
+    it on the customer's timeline so the team sees why. Later follow-ups carry on."""
+    try:
+        from services.activity_log import log_event
+        log_event(lead.id, "followup_7_skipped",
+                  f"Follow-up 7 (Klarna + free second coat) skipped, needs a look: {why.replace('blueprint:', '')}"[:480])
+    except Exception as e:  # noqa: BLE001 - the flag never blocks the sequence
+        logger.warning(f"Follow-up: #7 review flag failed for lead {getattr(lead, 'id', '')}: {e}")
 
 
 def _send_letter_text(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref: dict, base: dict) -> None:

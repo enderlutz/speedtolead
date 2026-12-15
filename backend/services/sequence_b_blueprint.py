@@ -68,7 +68,12 @@ from services.followup_copy import Rendered, first_name, render
 #     finish day ("last Tuesday in League City"), fence ages read by AI from each whole conversation.
 #     Version A (about the same age) says the job's age ("Here's an 8-year-old fence ..."); version B
 #     says no age. No color samples text; no job at all = a short text-only ask.
-BLUEPRINT_VERSION = "sterling-b-2026-12-13.v20"
+# v21 (2026-12-14): #7 is no longer Lilly's "did you watch the video?" call. It is "Klarna — Pay in 4 +
+#     FREE Second Coat": one automated picture text on Day 4 (96 hours after the estimate, the same
+#     spacing as #6 and #8), Alan's approved words and his Klarna brush picture, the free second coat
+#     deadline read at send time from the same source as the estimate countdown, and the customer's own
+#     estimate link. No call task, no reminders, no voicemail, no backup text, no dependency on #6.
+BLUEPRINT_VERSION = "sterling-b-2026-12-14.v21"
 SEQUENCE_NAME = "Sterling Sequence B - post-estimate (2026-12-05)"
 
 # Clause keys a promotion must approve, one per place an offer is spoken.
@@ -235,6 +240,17 @@ ASSETS: dict[str, dict] = {
                             "owner_picked": "Alan 2026-12-10 (Alan with the stain samples)",
                             "permission": "Alan's own photo: supplied by Alan 2026-12-10",
                             "needs": "live on the site once pushed"},
+    # Follow-up #7 (Alan 2026-12-14): the approved "Stain now. Pay in 4." Klarna brush picture, as Alan
+    # sent it. Only the screenshot frame around it was cropped off and it was shrunk for MMS
+    # (1347x1348 -> 1000x1001 JPEG); nothing redrawn, no date on the picture.
+    "klarna_07_image": {"file": "sterling-klarna-07.jpg", "for": "#7",
+                        "path": "/followups/sterling-klarna-07.jpg",
+                        "version": "2026-12-14.v1", "bytes": 229_588, "format": "image/jpeg 1000x1001",
+                        "sha256": "39fe973e7143bef2bde9e1cb09842fc0421af3ae84badc11ea4675275a1314f7",
+                        "owner_approved": "Alan 2026-12-14 (brief: Sequence B follow-up #7 replacement)",
+                        "permission": "Sterling's own ad picture: supplied by Alan 2026-12-14",
+                        "needs": "live on the site once pushed; Alan checks it on his phone (the small "
+                                 "disclosure line at the bottom must be readable)"},
     "project_photos": {"file": "Content Piggy Bank (approved before/after jobs)", "for": "#3",
                        "needs": "approved jobs with age bracket; until then #3 uses its text versions"},
 }
@@ -473,25 +489,26 @@ SLOTS: tuple[Slot, ...] = (
                      "a fence here at Sterling! Here's a quick 30-second video:\n\n[video_url]",
                      "Verified video page live", asset="process_video"),
          )),
-    Slot(7, "Day 4, whole day", "Did they watch the video?", "call_task", "approved", offset=4 * D,
-         call_day=True,
-         notes="Owner 2026-12-10: the call only asks whether they got a chance to watch #6's video, nothing "
-               "else (no timing question, no offer). Asked only when #6's video text really went out; "
-               "otherwise #7 is skipped. Says yesterday only when #6 went out the day before (Houston). Lilly gets the whole 4th calendar day (owner 2026-12-05): task at "
-               "the day's opening, one afternoon reminder, backup text 15 min before closing if never called.",
+    Slot(7, "Day 4 +96h", "Klarna — Pay in 4 + FREE Second Coat", "mms", "approved", offset=96 * H,
+         notes="Owner 2026-12-14: replaces the Day 4 video check-in call (no call task, no reminders, no "
+               "voicemail, no backup text, no dependency on #6). One automated picture text: Alan's approved "
+               "words with the Klarna brush picture, in ONE message. 96 hours after the estimate (the same "
+               "spacing as #6 and #8), moved into contact hours. The deadline is read at send time, Houston "
+               "time, from the same place as the estimate's countdown, and the Promotion Manager must have the "
+               "matching approved free second coat promotion live; if not, #7 is skipped and flagged (the "
+               "next follow-ups carry on). The link is the customer's own latest estimate, only while its "
+               "price is still good; a missing, old-style or expired estimate = skipped and flagged. Anyone "
+               "already booked (held day), paid, won, closed or opted out never gets it.",
          variants=(
-             Variant("call", "call_script",
-                     "Hey [first_name]! It's [agent] with Sterling Fence Staining. I just wanted to see if you got a "
-                     "chance to watch the quick video we sent you yesterday?",
-                     "Call"),
-             Variant("voicemail", "voicemail",
-                     "Hey [first_name], it's [agent] with Sterling Fence Staining! Just wanted to see if you got a "
-                     "chance to watch the quick video we sent you yesterday. Feel free to call or text us anytime. "
-                     "Have a great day!",
-                     "Voicemail"),
-             Variant("backup", "backup_sms",
-                     "Hey [first_name]! Did you get a chance to watch the quick video we sent you yesterday?",
-                     "Backup text, if never reached that day"),
+             Variant("klarna", "mms",
+                     "Hey [first_name], it's Alan with Sterling! \U0001F44B\n\n"
+                     "Did you know you can get your second coat FREE and pay in 4 interest-free payments with "
+                     "Klarna?\n\n"
+                     "Just choose your package and select Klarna at checkout.\n\n"
+                     "Book by [promotion_deadline] to claim your FREE second coat \U0001F447\n\n"
+                     "[estimate_url]",
+                     "Free second coat promotion running and the customer's estimate link checked",
+                     asset="klarna_07_image"),
          )),
     Slot(8, "Day 5 +120h", "Thinking of you: the four-legged inspector", "mms", "approved", offset=120 * H,
          notes="Owner 2026-12-10 picked option C: Alan's own photo of a dog at a fence, no headline on the "
@@ -873,6 +890,10 @@ class LeadFacts:
     verified_family_name: str = ""          # #19: the nearby family's last name, with their OK (Lilly)
     cleared_holds: frozenset = frozenset()  # slot numbers whose LATER_HOLDS reason the owner cleared
     days_since_estimate: Optional[int] = None  # #12: Houston calendar days from the estimate to today
+    promotion_deadline: str = ""            # #7: "December 25", read at send time (Houston)
+    promotion_blocked: str = ""             # #7: why no free second coat deadline can be quoted
+    estimate_url: str = ""                  # #7: the customer's own latest estimate link (https)
+    estimate_blocked: str = ""              # #7: why that link can't be sent (none, expired, booked...)
 
 
 GREAT_IDEA_KEYS = ("age_match", "age_match_new", "project")
@@ -925,7 +946,7 @@ def choose(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[Variant]:
     if n == 6:
         return [variant(6, "video_link")]
     if n == 7:
-        return [variant(7, "call"), variant(7, "voicemail"), variant(7, "backup")]
+        return [variant(7, "klarna")]
     if n == 11:
         v = variant(11, "video_email")
         use_video = (v.approved and facts.owner_video_on and facts.assets_ready.get("owner_video")
@@ -980,7 +1001,8 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
                   "video_url": facts.video_url, "owner_video_url": facts.owner_video_url,
                   "verified_article_url": facts.article_url,
                   "upgrade_savings": facts.upgrade_savings,
-                  "verified_family_name": facts.verified_family_name}
+                  "verified_family_name": facts.verified_family_name,
+                  "promotion_deadline": facts.promotion_deadline, "estimate_url": facts.estimate_url}
         body = anniversary(v.body, facts.days_since_estimate)
         send_kind = v.channel
         blocked = ""
@@ -993,6 +1015,10 @@ def preview(n: int, facts: LeadFacts, offer: Optional[dict]) -> list[TouchPrevie
         rendered = render(body, values, clauses, channel=send_kind)
         if blocked:
             pass
+        elif n == 7 and facts.promotion_blocked:
+            blocked = f"no free second coat promotion to quote: {facts.promotion_blocked}"
+        elif n == 7 and facts.estimate_blocked:
+            blocked = f"estimate link not sendable: {facts.estimate_blocked}"
         elif rendered.blocked:
             blocked = rendered.blocked
         elif not v.approved:
@@ -1156,7 +1182,8 @@ SITE = "https://estimate.sterlingfencetx.com"
 EXAMPLE_VALUES = {"first_name": "Michael", "city": "Cypress", "verified_project_city": "League City",
                   "relative_finish_day": "last Tuesday", "project_age_fence": "an 8-year-old fence",
                   "video_url": f"{SITE}/difference", "owner_video_url": f"{SITE}/owner-message",
-                  "upgrade_savings": "600", "verified_family_name": "Johnson"}
+                  "upgrade_savings": "600", "verified_family_name": "Johnson",
+                  "promotion_deadline": "December 25", "estimate_url": f"{SITE}/p/Ab12Cd34Ef56Gh78"}
 
 
 def _media(asset: str) -> list[dict]:
@@ -1171,6 +1198,8 @@ def _media(asset: str) -> list[dict]:
         return [{"type": "image", "url": a.get("path", ""), "label": "Majdi Radaideh's review"}]
     if asset == "fence_inspector_photo" and a.get("path"):
         return [{"type": "image", "url": a["path"], "label": "The fence inspector"}]
+    if asset == "klarna_07_image" and a.get("path"):
+        return [{"type": "image", "url": a["path"], "label": "Stain now. Pay in 4. (Klarna)"}]
     if asset == "stain_samples_photo" and a.get("path"):
         return [{"type": "image", "url": a["path"], "label": "Alan with the stain samples"}]
     if asset in ("process_video", "owner_video"):
@@ -1192,6 +1221,10 @@ def example_versions(n: int, offer_clauses: Optional[dict] = None) -> list[dict]
     agent = {"alan": "Alan"}.get(s.assignee, "Lilly")
     values = dict(EXAMPLE_VALUES, agent=agent,
                   verified_article_url=(ASSETS.get("article_protect_investment") or {}).get("url", ""))
+    if n == 7:
+        # #7 shows today's real deadline (the same one the estimate countdown shows).
+        from services import second_coat
+        values["promotion_deadline"] = second_coat.deadline_words() or "(no free second coat running today)"
     clauses = offer_clauses or {}
     out = []
     offer_split = s.kind == "call_task" and any("[offer:" in x.body for x in s.variants)
@@ -1253,8 +1286,12 @@ OPEN_ITEMS: tuple[str, ...] = (
     "#9: cleaning crews carry the physical stain samples to every cleaning; check the picture text on "
     "Alan's phone once the site is pushed",
     "Day 0 and Day 2 have two planned touches: spacing / collision rule to approve",
-    "#7 / #12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
+    "#12: Lilly's whole-day call (task at opening, reminder 4 PM weekdays / 3 PM weekends, backup text "
     "15 min before closing if never called): reminder times to confirm",
+    "#7: Alan checks the Klarna picture text on his phone once the site is pushed (the small California "
+    "disclosure line at the bottom of the picture must be readable). From Dec 30 the deadline only moves to "
+    "January 31 once the January extension (PR #2) is live AND the January promotion is approved in the "
+    "Promotion Manager; until then #7 says December 31 through Dec 31 and is skipped after that",
     "#12: no offer has #12 call wording yet (Christmas and New Year's: none), so Lilly's call has no "
     "offer part",
     "#13: pick one past job's before + after (same job) and confirm the homeowner is OK with it",

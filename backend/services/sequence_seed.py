@@ -192,3 +192,49 @@ def seed_sterling_sequences(db, *, b_texts: list[str] | None = None) -> dict:
         out[family] = {"id": seq_id, "created": True, "steps": len(rows)}
         logger.info(f"Seeded {name} ({len(rows)} draft steps, all disabled)")
     return out
+
+
+def rebuild_sequence_b_steps(db, *, dry_run: bool = True) -> list[dict]:
+    """Bring the saved Sequence B steps in line with the blueprint after a
+    blueprint change (until this runs the engine HOLDS every B step as
+    "blueprint_changed", it never skips or sends old words). Same positions,
+    same enabled/approved switches, same runs, anchors and history: only each
+    step's pointer, kind, timing and label change. A step whose kind changes
+    (2026-12-14: #7 call -> picture text) changes in place, so a run that
+    already passed it never gets it again and a run before it gets the new one.
+    Returns one row per changed step; dry_run=True changes nothing."""
+    from database import FollowUpSequence, FollowUpStep
+    seq = db.query(FollowUpSequence).filter(FollowUpSequence.name == SEQ_B_NAME).first()
+    if seq is None:
+        return []
+    want = {i: r for i, r in enumerate(_blueprint_b_rows())}
+    changes: list[dict] = []
+    for st in (db.query(FollowUpStep).filter(FollowUpStep.sequence_id == seq.id)
+               .order_by(FollowUpStep.position).all()):
+        r = want.get(st.position)
+        if r is None:
+            continue
+        new = {"variants": r["variants"], "kind": r["kind"], "day_offset": float(r["day_offset"]),
+               "delay_hours": round(r["day_offset"] * 24, 2), "message_template": r["template"],
+               "channel": "email" if r["kind"] == "email" else "sms"}
+        def same(a, b) -> bool:
+            if isinstance(b, float):
+                try:
+                    return a is not None and abs(float(a) - b) < 1e-6   # Numeric columns come back as Decimal
+                except (TypeError, ValueError):
+                    return False
+            return a == b
+        diff = {k: (getattr(st, k), v) for k, v in new.items() if not same(getattr(st, k), v)}
+        if not diff:
+            continue
+        changes.append({"position": st.position, "slot": st.position + 1,
+                        "changed": sorted(diff), "kind": [st.kind, r["kind"]]})
+        if not dry_run:
+            for k, v in new.items():
+                setattr(st, k, v)
+            st.updated_at = _now()
+    if not dry_run and changes:
+        seq.description = seq_b_description()
+        seq.updated_at = _now()
+        db.commit()
+    return changes

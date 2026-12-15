@@ -17,6 +17,8 @@ Rules:
   [agent]                 the real person; missing -> blocked (never invented)
   [video_url] / [verified_article_url]
                           a verified live link; missing -> blocked
+  [promotion_deadline]    #7: the free second coat's last day ("December 25"), read at send time; missing -> blocked
+  [estimate_url]          #7: the customer's own estimate link (https); missing -> blocked
   [offer:<key>]           the promotion's approved clause; missing -> blocked
                           (variant selection picks the no-offer wording first)
 
@@ -104,7 +106,8 @@ def render(template: str, values: dict, offer_clauses: Optional[dict] = None, *,
                 r.dropped.append(opt)
 
     for req in ("agent", "video_url", "owner_video_url", "verified_article_url", "upgrade_savings",
-                "verified_family_name", "verified_project_city", "relative_finish_day", "project_age_fence"):
+                "verified_family_name", "verified_project_city", "relative_finish_day", "project_age_fence",
+                "promotion_deadline", "estimate_url"):
         if f"[{req}]" in text:
             val = (values.get(req) or "").strip()
             if not val:

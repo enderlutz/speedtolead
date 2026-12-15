@@ -128,7 +128,7 @@ def active(db, now: Optional[datetime] = None, project_type: str = "") -> Option
     now = now or datetime.now(timezone.utc)
     rows = db.query(SalesPromotion).filter(SalesPromotion.status.in_(LIVE_STATUSES)).all()
     # #14's inventory upgrade is its own promotion, never the seasonal offer
-    # that #7/#9/#12 speak (no stacking unless the owner approves it).
+    # that #7 (the free second coat deadline) and #12 speak (no stacking unless the owner approves it).
     live = [r for r in rows if is_live(r, now, project_type)
             and not (r.promo_id or "").startswith("inventory-upgrade")]
     if not live:

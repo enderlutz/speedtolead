@@ -21,6 +21,8 @@ def assets_ready(db) -> dict:
            "testimonial_graphic": bool(tg.get("review_verified") and tg.get("permission"))}
     fi = bp.ASSETS["fence_inspector_photo"]
     out["fence_inspector_photo"] = bool(fi.get("path") and fi.get("sha256") and fi.get("permission"))
+    k7 = bp.ASSETS["klarna_07_image"]
+    out["klarna_07_image"] = bool(k7.get("path") and k7.get("sha256") and k7.get("owner_approved"))
     ss = bp.ASSETS["stain_samples_photo"]
     out["stain_samples_photo"] = bool(ss.get("path") and ss.get("sha256") and ss.get("permission"))
     try:
@@ -132,7 +134,16 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
                                                  exclude_lead=getattr(lead, "id", ""))
     except Exception:  # noqa: BLE001 - no match = the plain color text
         match = None
+    deadline, promo_why = promotion_deadline(db, now)
+    try:
+        est_url, est_why = estimate_link(db, lead, now)
+    except Exception as e:  # noqa: BLE001 - a failed lookup never sends a guessed link
+        est_url, est_why = "", f"estimate lookup failed: {str(e)[:80]}"
     return bp.LeadFacts(
+        promotion_deadline=deadline,
+        promotion_blocked=promo_why,
+        estimate_url=est_url,
+        estimate_blocked=est_why,
         walkthrough=walked,
         color_explained=color,
         color_liked=liked,
@@ -147,6 +158,83 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
         article_url=article_url(),
         days_since_estimate=_days_since(anchor, now),
     )
+
+
+# #7 (Alan 2026-12-14): the free second coat deadline comes from the estimate's
+# own countdown (services/second_coat.py) and must match an approved promotion
+# live in the Promotion Manager. Which promotion goes with which countdown:
+PROMO_FOR_DEAL = {"Christmas": "christmas-2026", "New Year's": "new-years-2026",
+                  "January 31": "second-coat-january-2027"}
+
+
+def promotion_deadline(db, now=None) -> tuple[str, str]:
+    """("December 25", "") when the free second coat runs today (Houston) in BOTH
+    the estimate countdown and the Promotion Manager, and they agree on which
+    one; else ("", why). Read at send time, never stored at enrollment, never
+    rolled forward to a date nobody approved."""
+    from services import promotions, second_coat
+    deal = second_coat.deal(now)
+    if deal is None:
+        return "", "the estimate countdown has no free second coat today"
+    try:
+        promo = promotions.active(db, now)
+    except Exception:  # noqa: BLE001 - an unreadable Promotion Manager = no offer
+        promo = None
+    if not promo:
+        return "", "no approved promotion is live in the Promotion Manager"
+    if "second coat" not in (promo.get("benefit") or "").lower():
+        return "", f"the live promotion ({promo.get('name') or promo.get('promo_id')}) is not the free second coat"
+    want = PROMO_FOR_DEAL.get(deal.get("occasion", ""))
+    if not want or promo.get("promo_id") != want:
+        return "", (f"the Promotion Manager has '{promo.get('promo_id')}' but the estimate countdown says "
+                    f"book by {deal.get('weekday_date')}")
+    words = second_coat.deadline_words(now)
+    return (words, "") if words else ("", "the estimate countdown has no free second coat today")
+
+
+def booked(db, lead) -> bool:
+    """A held day or a job on the calendar (paid or not): #7's "book by" ask
+    never goes to someone already booked."""
+    from database import Booking, ScheduledJob
+    lid = getattr(lead, "id", "")
+    if not lid:
+        return False
+    if db.query(Booking.token).filter(Booking.lead_id == lid, Booking.status != "cancelled").first():
+        return True
+    return db.query(ScheduledJob.id).filter(
+        ScheduledJob.lead_id == lid,
+        ScheduledJob.status.notin_(("cancelled", "canceled"))).first() is not None
+
+
+def estimate_link(db, lead, now=None) -> tuple[str, str]:
+    """(url, "") for the customer's own latest estimate (/p/<token>) when it
+    can be sent today: it is this lead's, its estimate is this lead's, it is
+    the interactive page (packages + Klarna checkout) and its price is still
+    good. Else ("", why). Never makes a new estimate or a new page."""
+    from database import Estimate, Proposal
+    from sqlalchemy.orm import defer
+    lid = getattr(lead, "id", "")
+    if not lid:
+        return "", "no lead"
+    if booked(db, lead):
+        return "", "already booked (held day or job on the calendar)"
+    p = (db.query(Proposal).options(defer(Proposal.pdf_data)).filter(Proposal.lead_id == lid)
+         .order_by(Proposal.created_at.desc()).first())
+    if p is None or not (p.token or "").strip():
+        return "", "no estimate sent"
+    est = db.query(Estimate).filter(Estimate.id == p.estimate_id).first()
+    if est is None or (est.lead_id or "") != lid:
+        return "", "the latest estimate doesn't belong to this customer"
+    if (p.proposal_version or "") != "interactive":
+        return "", "the estimate is the old PDF page (no packages to pick, no Klarna checkout)"
+    from api.proposal_live import expired
+    if expired(p, now):
+        return "", "the estimate's price has expired"
+    from config import proposal_link
+    url = proposal_link(p.token, getattr(lead, "division", None))
+    if not url.startswith("https://"):
+        return "", "the estimate link is not https"
+    return url, ""
 
 
 def _days_since(anchor, now=None) -> Optional[int]:

@@ -1376,39 +1376,126 @@ def test_six_waits_without_the_video_link(db, clock, sends):
     assert sends == []
 
 
-# ── #7: "did you get a chance to watch the video?" (2026-12-10) ─────────
+# ── #7: Klarna, Pay in 4 + FREE second coat picture text (2026-12-14) ────
 
-def _to_seven(db, clock, *, video_sent: bool):
-    from database import SystemConfig
-    if video_sent:
-        SystemConfig.set(db, "sequence_b_video_url", "https://estimate.sterlingfencetx.com/difference")
-        db.commit()
-    _seed_blueprint(db, approve=(5, 6))
+KLARNA_URL = "https://estimate.example.com/followups/sterling-klarna-07.jpg"
+
+
+def _seven_setup(db, monkeypatch, *, promo=True, estimate="interactive", booked=False, expired=False,
+                 name="Test Person"):
+    """A lead at #7 with (by default) Alan's Christmas promotion approved and an
+    interactive estimate sent on T0."""
+    import config
+    from database import Booking, Estimate, Proposal
+    from services import ghl, project_examples, promotions
+    monkeypatch.setattr(project_examples, "_public_base", lambda: "https://estimate.example.com")
+    monkeypatch.setattr(config, "proposal_bases", lambda: ["https://estimate.example.com"])
+    flags = []
+    import services.activity_log as al
+    monkeypatch.setattr(al, "log_event", lambda lead_id, kind, detail, metadata=None: flags.append((lead_id, kind, detail)))
+    texts = []
+    monkeypatch.setattr(ghl, "send_sms", lambda cid, message, location_id=None, **kw:
+                        texts.append((message, kw.get("attachments"), kw.get("idempotency_key"))) or True)
+    if promo:
+        for d in (promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026):
+            row = promotions.create_version(db, dict(d), actor="alan")
+            promotions.approve(db, row, actor="alan", owner=True)
+    _seed_blueprint(db, approve=(6, 7))
     _live(db)
-    lead = _lead(db)
-    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
-    run.current_step = 5
+    lead = _lead(db, contact_name=name) if name != "Test Person" else _lead(db)
+    if estimate:
+        est = Estimate(id=str(uuid.uuid4()), lead_id=lead.id, created_at=T0.isoformat())
+        db.add(est)
+        sent = (T0 - timedelta(days=40)) if expired else T0
+        db.add(Proposal(id=str(uuid.uuid4()), token="Tok12345abcdEFGH", estimate_id=est.id, lead_id=lead.id,
+                        proposal_version=estimate, created_at=sent.isoformat()))
+    if booked:
+        db.add(Booking(token=str(uuid.uuid4()), lead_id=lead.id, date="2026-12-20", tier="signature",
+                       total_cents=150000, status="held"))
     db.commit()
-    clock.now = _due(db, run, 5) + timedelta(minutes=1)
-    _tick(db, run)                                   # #6: the video text (or blocked without a link)
-    db.refresh(run)
+    run = fe.enroll(db, lead, "B", classification=2, anchor_at=T0.isoformat(), mode="live")
+    run.current_step = 6
+    db.commit()
+    return lead, run, texts, flags
+
+
+def _tick_seven(db, clock, run):
     clock.now = _due(db, run, 6) + timedelta(minutes=1)
-    _tick(db, run)                                   # #7
-    return run
+    _tick(db, run)
+    db.refresh(run)
 
 
-def test_seven_asks_about_the_video_once_six_sent_it(db, clock, sends):
-    run = _to_seven(db, clock, video_sent=True)
+def test_seven_sends_one_picture_text_with_the_klarna_picture(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, flags = _seven_setup(db, monkeypatch)
+    _tick_seven(db, clock, run)                       # #6 never went out: #7 does not care (2026-12-14)
+    assert texts == [(
+        "Hey Test, it's Alan with Sterling! \U0001F44B\n\n"
+        "Did you know you can get your second coat FREE and pay in 4 interest-free payments with Klarna?\n\n"
+        "Just choose your package and select Klarna at checkout.\n\n"
+        "Book by December 25 to claim your FREE second coat \U0001F447\n\n"
+        "https://estimate.example.com/p/Tok12345abcdEFGH",
+        [KLARNA_URL], f"{run.id}:6")]                 # words + picture in ONE message
+    assert tasks["create"] == []                      # no call task for #7, ever
+    assert run.current_step == 7 and not flags
     ev = [e for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
-    assert ev and ev[0].outcome not in ("blocked_unapproved",)
-    assert "blueprint:video_not_sent" not in (ev[0].payload or "")
+    assert len(ev) == 1 and ev[0].outcome == "sent" and json.loads(ev[0].payload)["kind"] == "mms"
 
 
-def test_seven_is_skipped_when_the_video_never_went_out(db, clock, sends):
-    run = _to_seven(db, clock, video_sent=False)
-    ev = [e for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
-    assert ev and ev[0].outcome == "blocked_unapproved"
-    assert "video_not_sent" in ev[0].payload
+def test_seven_never_goes_twice(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, _ = _seven_setup(db, monkeypatch)
+    _tick_seven(db, clock, run)
+    run.current_step = 6                              # a retry / restart / migration replays the step
+    db.commit()
+    _tick(db, run)
+    _tick(db, run)
+    assert len(texts) == 1
+
+
+def test_seven_deadline_is_read_at_send_time(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, _ = _seven_setup(db, monkeypatch)
+    clock.now = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)     # Tue Dec 22, 9 AM Houston
+    run.anchor_at = (clock.now - timedelta(hours=96, minutes=1)).isoformat()
+    db.commit()
+    _tick(db, run)
+    assert len(texts) == 1 and "Book by December 31 to claim" in texts[0][0]
+
+
+def test_seven_skipped_and_flagged_without_a_live_promotion_and_8_still_goes(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, flags = _seven_setup(db, monkeypatch, promo=False)
+    _tick_seven(db, clock, run)
+    assert texts == [] and run.current_step == 7 and run.status == "active"
+    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
+    assert "no free second coat promotion to quote" in ev[0]["reason"]
+    assert flags and flags[0][1] == "followup_7_skipped"
+
+
+def test_seven_skipped_after_the_promotion_ends(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, flags = _seven_setup(db, monkeypatch)
+    clock.now = datetime(2027, 1, 4, 16, 0, tzinfo=timezone.utc)
+    run.anchor_at = (clock.now - timedelta(hours=96, minutes=1)).isoformat()
+    db.commit()
+    _tick(db, run)
+    assert texts == [] and flags                     # never an expired promotion, never an invented extension
+
+
+@pytest.mark.parametrize("kw,why", [({"estimate": ""}, "no estimate sent"),
+                                    ({"estimate": "pdf"}, "old PDF page"),
+                                    ({"expired": True}, "price has expired"),
+                                    ({"booked": True}, "already booked")])
+def test_seven_skipped_without_a_sendable_estimate(db, clock, sends, monkeypatch, tasks, kw, why):
+    lead, run, texts, flags = _seven_setup(db, monkeypatch, **kw)
+    _tick_seven(db, clock, run)
+    ev = [json.loads(e.payload) for e in _events(db, run.id) if e.idempotency_key == f"{run.id}:6"]
+    assert texts == [] and why in ev[0]["reason"], (kw, ev)
+    assert run.current_step == 7 and flags
+
+
+def test_seven_respects_opt_outs(db, clock, sends, monkeypatch, tasks):
+    lead, run, texts, _ = _seven_setup(db, monkeypatch)
+    lead.do_not_contact = True
+    db.commit()
+    _tick_seven(db, clock, run)
+    assert texts == []
 
 
 def test_seven_says_yesterday_only_when_true():

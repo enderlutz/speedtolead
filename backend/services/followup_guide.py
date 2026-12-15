@@ -56,12 +56,15 @@ GUIDE: dict[int, dict] = {
     6: {"what": "A 30-second video of how we restore a fence, on day 3.",
         "how": ["Sent automatically, with the video link.",
                 "If the video page isn't live, this one waits."]},
-    7: {"what": "A call to ask if they watched the video, on day 4 (Lilly, all day).",
-        "how": ["Lilly gets the task when we open and has the whole day to call.",
-                "Only ask about the video. Nothing else: no timing question, no offer.",
-                "No answer: leave the voicemail. Never reached them that day: the backup text goes out "
-                "15 minutes before we close.",
-                "If the video text never went out, this call is skipped."]},
+    7: {"what": "Klarna — Pay in 4 + FREE Second Coat: a picture text from Alan, on day 4.",
+        "how": ["Sent automatically. You don't call anyone for this one: there is no call task.",
+                "One picture text: Alan's Klarna picture and his words, with their own estimate link. "
+                "It says the free second coat deadline that their estimate shows that day.",
+                "If no free second coat is running, their estimate price has ended, there's no estimate, or "
+                "they already booked, it's skipped (it shows on their timeline) and the next follow-ups carry on.",
+                "If they ask about Klarna: they pick their package on the estimate and tap the pink Klarna "
+                "button. Klarna decides who is approved and which plans they see (4 payments or monthly). "
+                "The $250 deposit can't be paid with Klarna."]},
     8: {"what": "A fun photo text: the \"fence inspector\" dog, on day 5.",
         "how": ["Sent automatically. Same photo for everyone.",
                 "No question, no offer. Days 6 to 9 have nothing."]},

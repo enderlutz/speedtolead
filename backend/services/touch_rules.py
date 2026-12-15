@@ -3,7 +3,7 @@
 the engine does it. No database, no sends.
 
 Manual call, timed (#2: 2 open hours to call, one reminder halfway). Full-day calls
-(#7, #12; owner 2026-12-05) use day_call_decision below: same outcome rules,
+(#12; owner 2026-12-05; #7 was one until 2026-12-14) use day_call_decision below: same outcome rules,
 but the whole working day to call, one afternoon reminder, the backup text
 at the end-of-day cutoff.
 Outcome rules:
@@ -120,7 +120,7 @@ def email_decision(*, email_usable: bool, sms_allowed: bool, state: Optional[str
 
 def day_call_decision(*, now: datetime, times: dict, attempts: list[dict], call_allowed: bool,
                       sms_allowed: bool, reminded: bool = False, backup_sent: bool = False) -> Decision:
-    """Full-day call task (#7, #12). `times` = contact_hours.day_call_times()
+    """Full-day call task (#12). `times` = contact_hours.day_call_times()
     for the task's day. Answered / voicemail -> done; no answer + no
     voicemail -> text right away; in progress -> wait (even past the
     cutoff); unknown -> reconcile; never attempted -> one reminder in the

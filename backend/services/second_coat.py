@@ -58,3 +58,14 @@ def localize(text: str, now: Optional[datetime] = None) -> str:
     for old, new in _SWAPS:
         text = text.replace(old, new)
     return text
+
+
+def deadline_words(now: Optional[datetime] = None) -> str:
+    """The deal's last day as the #7 picture text says it ("December 25"),
+    "" when no deal runs today (Houston). Same source as the estimate's
+    countdown, so the text and the estimate always name the same day."""
+    d = deal(now)
+    if d is None:
+        return ""
+    last = d["last_day"]
+    return f"{last:%B} {last.day}"

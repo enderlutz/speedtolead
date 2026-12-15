@@ -58,23 +58,55 @@ def test_pending_and_placeholders_never_send():
     assert [bool(t.blocked) for t in bp.preview(12, facts(days_since_estimate=30), OFFER)] == [False, False, False]
 
 
-def test_offer_wording_rebuilds_the_approved_christmas_scripts_exactly():
-    f = facts(name="Michael")
-    call, vm, backup = text(7, f)                     # #7 is the video check, the same with or without an offer
-    assert call == ("Hey Michael! It's Amy with Sterling Fence Staining. I just wanted to see if you got a chance "
-                    "to watch the quick video we sent you yesterday?")
-    assert vm == ("Hey Michael, it's Amy with Sterling Fence Staining! Just wanted to see if you got a chance to "
-                  "watch the quick video we sent you yesterday. Feel free to call or text us anytime. Have a great day!")
-    assert backup == "Hey Michael! Did you get a chance to watch the quick video we sent you yesterday?"
-    assert "second coat" not in text(9, f)[0] and "Christmas" not in text(9, f)[0]    # #9 never speaks an offer
+SEVEN = ("Hey Michael, it's Alan with Sterling! \U0001F44B\n\n"
+         "Did you know you can get your second coat FREE and pay in 4 interest-free payments with Klarna?\n\n"
+         "Just choose your package and select Klarna at checkout.\n\n"
+         "Book by December 25 to claim your FREE second coat \U0001F447\n\n"
+         "https://estimate.sterlingfencetx.com/p/Tok12345abcd")
+
+
+def seven_facts(**kw):
+    base = dict(promotion_deadline="December 25", estimate_url="https://estimate.sterlingfencetx.com/p/Tok12345abcd",
+                assets_ready={"klarna_07_image": True})
+    base.update(kw)
+    return facts(**base)
+
+
+def test_seven_is_alans_klarna_picture_text_word_for_word():
+    """Alan 2026-12-14: #7 is one automated picture text, his exact words."""
+    t = bp.preview(7, seven_facts(), None)
+    assert len(t) == 1 and not t[0].blocked and t[0].send_kind == "mms"
+    assert t[0].rendered.text == SEVEN
+    assert t[0].variant.asset == "klarna_07_image"
+    assert "second coat" not in text(9, facts())[0] and "Christmas" not in text(9, facts())[0]  # #9 never speaks an offer
+
+
+def test_seven_without_a_first_name_says_hey_there():
+    t = bp.preview(7, seven_facts(name=""), None)[0]
+    assert not t.blocked and t.rendered.text.startswith("Hey there, it's Alan with Sterling! \U0001F44B")
+    junk = bp.preview(7, seven_facts(name="?? 123"), None)[0]
+    assert junk.rendered.text.startswith("Hey there, it's Alan")
+    for bad in ("undefined", "null", "None", "[", "{{"):
+        assert bad not in t.rendered.text
+
+
+def test_seven_skips_without_a_live_promotion_or_a_sendable_estimate():
+    no_promo = bp.preview(7, seven_facts(promotion_deadline="", promotion_blocked="the estimate countdown has "
+                                                                                    "no free second coat today"), None)[0]
+    assert no_promo.blocked.startswith("no free second coat promotion to quote")
+    for why in ("no estimate sent", "the estimate's price has expired", "already booked (held day or job on the calendar)"):
+        t = bp.preview(7, seven_facts(estimate_url="", estimate_blocked=why), None)[0]
+        assert t.blocked == f"estimate link not sendable: {why}"
+    http = bp.preview(7, seven_facts(estimate_url="http://localhost:5173/p/x"), None)[0]
+    assert http.blocked == "unverified_estimate_url"                         # never a non-https link
+    no_pic = bp.preview(7, seven_facts(assets_ready={}), None)[0]
+    assert no_pic.blocked == "asset not ready: klarna_07_image"               # no text-only version
 
 
 def test_no_offer_uses_the_no_offer_wording_never_a_stale_offer():
-    call, vm, backup = text(7, facts(), None)
-    assert "December" not in call + vm + backup and "second coat" not in call + vm + backup
-    assert "timeframe" not in call + vm + backup and "further down the road" not in call + vm + backup
     p9 = bp.preview(9, facts(), None)[0]
     assert not p9.blocked                                    # #9 goes out with no offer running (Alan 2026-12-10)
+    assert "December" not in p9.rendered.text
 
 
 # ── choosing the wording ─────────────────────────────────────────────────
@@ -280,9 +312,10 @@ def test_schedule_from_the_anchor():
     assert local(d[3]) == "Fri 16:40"
     assert local(d[4]) == "Sat 16:40"
     assert local(d[5]) == "Sun 11:00"                     # 7:40 PM Sat is closed -> Sunday opening
-    assert local(d[7]) == "Mon 08:00"                     # Day 4 = Mon: the whole day from opening
-    late = ct(2026, 12, 3, 17, 30)                        # time of day no longer matters for #7
-    assert local(bp.due_at(7, late)) == "Mon 08:00"
+    assert local(d[7]) == "Mon 16:40"                     # #7: 96 h after the estimate (Alan 2026-12-14)
+    late = ct(2026, 12, 3, 19, 0)                         # 7 PM Thu estimate -> #7 Mon 7 PM, inside hours
+    assert local(bp.due_at(7, late)) == "Mon 19:00"
+    assert local(bp.due_at(7, ct(2026, 12, 3, 19, 45))) == "Tue 08:00"   # after closing -> next opening
     assert local(d[9]) == "Sun 11:00"                     # Day 10 is Sunday: 10 AM target -> 11 AM opening
 
 
@@ -323,15 +356,18 @@ def test_call_outcomes():
     assert call(0, call_allowed=False, sms_allowed=False).action == "suppress"
 
 
-def test_7_and_12_are_full_day_calls_no_two_hour_grace():
-    for n in (7, 12):
-        s = bp.slot(n)
-        assert s.call_day and s.reminder is None and s.grace is None
+def test_12_is_a_full_day_call_and_7_is_no_call_at_all():
+    s = bp.slot(12)
+    assert s.call_day and s.reminder is None and s.grace is None
+    s7 = bp.slot(7)                                                    # Alan 2026-12-14: no call, no reminder,
+    assert s7.kind == "mms" and not s7.call_day and s7.reminder is None and s7.grace is None   # no backup text
+    assert {v.channel for v in s7.variants} == {"mms"}
+    assert bp.backup_text_at(7, ct(2026, 12, 7, 9, 0)) is None and bp.call_reminder_at(7, ct(2026, 12, 7, 9, 0)) is None
     s2 = bp.slot(2)                                                    # #2: 1 h wait, 2 h to call
     assert not s2.call_day and s2.offset == timedelta(hours=1) and s2.grace == timedelta(hours=2)
-    # Mon 3:30 PM estimate -> #7 Fri 8:00 (not Fri 3:30 PM), #12 Wed Jan 6 8:00
+    # Mon 3:30 PM estimate -> #7 Fri 3:30 PM, #12 Wed Jan 6 8:00
     a = ct(2026, 12, 7, 15, 30)
-    assert local(bp.due_at(7, a)) == "Fri 08:00" and local(bp.due_at(12, a)) == "Wed 08:00"
+    assert local(bp.due_at(7, a)) == "Fri 15:30" and local(bp.due_at(12, a)) == "Wed 08:00"
     assert local(bp.due_at(12, ct(2026, 12, 10, 18, 30))) == "Sat 10:00"            # Day 30 = Sat Jan 9
     assert local(bp.due_at(12, ct(2027, 2, 12, 10, 0))) == "Sun 11:00"              # Sun Mar 14, DST day
 
@@ -607,7 +643,12 @@ def test_blueprint_endpoint_renders_without_sending(monkeypatch):
     s7 = next(s for s in out["slots"] if s["number"] == 7)
     vs = {v["key"]: v for v in s7["versions"]}
     assert set(vs) == {v.key for v in bp.slot(7).variants}            # every version shown, not one customer's
-    assert "watch the quick video" in vs["call"]["text"] and "Michael" in vs["call"]["text"]
+    assert set(vs) == {"klarna"} and vs["klarna"]["channel"] == "mms"
+    assert vs["klarna"]["text"].startswith("Hey Michael, it's Alan with Sterling!")
+    assert "Klarna at checkout" in vs["klarna"]["text"] and "[" not in vs["klarna"]["text"]
+    assert vs["klarna"]["media"][0]["url"] == "/followups/sterling-klarna-07.jpg"
+    assert s7["kind"] == "mms" and s7["purpose"] == "Klarna \u2014 Pay in 4 + FREE Second Coat"
+    assert not any("watch" in v["text"] for v in s7["versions"])
     s9 = next(s for s in out["slots"] if s["number"] == 9)
     v9 = {v["key"]: v for v in s9["versions"]}
     assert set(v9) == {"samples", "text_only"} and v9["samples"]["text"] == NINE      # preview = what goes out
@@ -820,7 +861,8 @@ def test_endpoint_overview_and_engine_match(db):
     ov = out["overview"]
     assert [o["number"] for o in ov] == list(range(1, 28))
     by = {o["number"]: o for o in ov}
-    assert by[7]["channel"] == "Call (Lilly)" and by[7]["day"] == "Day 4, whole day"
+    assert by[7]["channel"] == "Picture text" and by[7]["day"] == "Day 4 +96h"
+    assert by[7]["purpose"] == "Klarna \u2014 Pay in 4 + FREE Second Coat"
     assert by[9]["day"] == "Day 10, 10 AM" and by[10]["channel"] == "Text"
     assert by[17]["channel"] == "Call (Alan)" and by[26]["channel"] == "Call (Lilly)"
     assert out["engine"]["saved"] is False
@@ -888,3 +930,71 @@ def test_greeting_name_comes_only_from_a_saved_label():
     assert _greeting_name(lead("Patrick Cullen", {})) == ""                       # never guessed
     assert _greeting_name(lead("Patrick Cullen", {"salutation": "none"})) == ""   # a person said no label
     assert _greeting_name(lead("Patrick", {"salutation": "Mr."})) == ""           # no last name
+
+
+# ── #7: the free second coat deadline and the step rebuild (2026-12-14) ──
+
+def _approve(db, *promos):
+    for d in promos:
+        row = promotions.create_version(db, dict(d), actor="alan")
+        promotions.approve(db, row, actor="alan", owner=True)
+    db.commit()
+
+
+def test_seven_deadline_matches_the_estimate_countdown_and_the_promotion_manager(db):
+    from services import sequence_b_live as live
+    _approve(db, promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026)
+    assert live.promotion_deadline(db, ct(2026, 12, 14, 9)) == ("December 25", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 21, 23, 59)) == ("December 25", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 22, 0, 1)) == ("December 31", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 31, 23, 0)) == ("December 31", "")
+    words, why = live.promotion_deadline(db, ct(2027, 1, 1, 9))
+    assert words == "" and "no free second coat" in why                   # never an expired promotion
+
+
+def test_seven_deadline_needs_an_approved_promotion(db):
+    from services import sequence_b_live as live
+    words, why = live.promotion_deadline(db, ct(2026, 12, 14, 9))
+    assert words == "" and "Promotion Manager" in why                     # countdown alone is not enough
+    row = promotions.create_version(db, dict(promotions.CHRISTMAS_2026), actor="alan")   # saved, not approved
+    db.commit()
+    assert live.promotion_deadline(db, ct(2026, 12, 14, 9))[0] == ""
+
+
+def test_seven_never_invents_the_january_extension(db):
+    """A January promotion in the Promotion Manager alone does not move the
+    date: the estimate countdown must say January 31 too (PR #2)."""
+    from services import sequence_b_live as live
+    january = {**promotions.NEW_YEARS_2026, "promo_id": "second-coat-january-2027",
+               "name": "January second coat special",
+               "starts_at": promotions._houston_midnight(2026, 12, 30),
+               "ends_at": promotions._houston_midnight(2027, 2, 1)}
+    _approve(db, promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026, january)
+    words, why = live.promotion_deadline(db, ct(2026, 12, 30, 9))
+    assert words == "" and "estimate countdown says" in why                # they disagree -> skip, flag
+    words, why = live.promotion_deadline(db, ct(2027, 1, 5, 9))
+    assert words == ""
+
+
+def test_rebuild_turns_7_into_the_picture_text_in_place(db):
+    from database import FollowUpStep
+    from services import sequence_seed as ss
+    out = ss.seed_sterling_sequences(db)
+    steps = {s.position: s for s in db.query(FollowUpStep).filter(FollowUpStep.sequence_id == out["B"]["id"])}
+    old = json.loads(steps[6].variants)
+    old["_blueprint"]["version"] = "sterling-b-2026-12-13.v20"
+    steps[6].variants, steps[6].kind = json.dumps(old), "call_task"
+    steps[6].enabled, steps[6].approved_at = True, "2026-12-10T23:41:27+00:00"
+    steps[0].variants = json.dumps({"_blueprint": {**old["_blueprint"], "slot": 1}})
+    db.commit()
+    plan = ss.rebuild_sequence_b_steps(db)                           # dry run: nothing changes
+    assert [p["slot"] for p in plan] == [1, 7] and plan[1]["kind"] == ["call_task", "mms"]
+    db.refresh(steps[6])
+    assert steps[6].kind == "call_task"
+    ss.rebuild_sequence_b_steps(db, dry_run=False)
+    db.refresh(steps[6])
+    assert steps[6].kind == "mms" and steps[6].position == 6
+    assert steps[6].enabled and steps[6].approved_at == "2026-12-10T23:41:27+00:00"   # switches kept
+    assert json.loads(steps[6].variants)["_blueprint"] == {"version": bp.BLUEPRINT_VERSION,
+                                                           "fingerprint": bp.fingerprint(), "slot": 7}
+    assert ss.rebuild_sequence_b_steps(db) == []                     # nothing left to change

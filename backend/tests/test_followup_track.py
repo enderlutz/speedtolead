@@ -40,18 +40,19 @@ def test_nobody_enrolled_means_an_empty_track(db, monkeypatch):
 def test_only_enrolled_customers_on_their_follow_up(db, monkeypatch):
     monkeypatch.setattr(clock, "now_utc", lambda: NOW)
     _lead(db, "Not Enrolled")
-    _enroll(db, _lead(db, "Call Due"), 7, NOW - timedelta(hours=5))            # #7 call came due this morning
+    # #12 is the whole-day call (#7 stopped being one 2026-12-14: it's the Klarna picture text).
+    _enroll(db, _lead(db, "Call Due"), 12, NOW - timedelta(hours=5))           # #12 call came due this morning
     _enroll(db, _lead(db, "Waiting"), 9, NOW + timedelta(days=3))              # #8 done: on #9, counting down
-    _enroll(db, _lead(db, "Test Run"), 7, NOW - timedelta(hours=5), test_mode=True)
-    _enroll(db, _lead(db, "Stopped"), 7, NOW - timedelta(hours=5), status="stopped")
-    _enroll(db, _lead(db, "Paid", deposit_status="paid"), 7, NOW - timedelta(hours=5))
+    _enroll(db, _lead(db, "Test Run"), 12, NOW - timedelta(hours=5), test_mode=True)
+    _enroll(db, _lead(db, "Stopped"), 12, NOW - timedelta(hours=5), status="stopped")
+    _enroll(db, _lead(db, "Paid", deposit_status="paid"), 12, NOW - timedelta(hours=5))
     out = sb.followup_track(user={"sub": "t"})
     cols = {c["number"]: c for c in out["columns"]}
     names = {n: [x["name"] for x in c["cards"]] for n, c in cols.items() if c["cards"]}
-    assert names == {7: ["Call Due"], 9: ["Waiting"]} and out["total"] == 2 and out["note"] == ""
-    c7 = cols[7]["cards"][0]
-    assert c7["call_today"] and not c7["called"] and c7["next"] == 8 and c7["day"] == 4
-    assert cols[7]["who"] == "Lilly" and cols[7]["calls_today"] == 1 and cols[7]["hot"]
+    assert names == {12: ["Call Due"], 9: ["Waiting"]} and out["total"] == 2 and out["note"] == ""
+    c12 = cols[12]["cards"][0]
+    assert c12["call_today"] and not c12["called"] and c12["next"] == 13 and c12["day"] == 4   # days since their estimate (helper anchors 4 days back)
+    assert cols[12]["who"] == "Lilly" and cols[12]["calls_today"] == 1 and cols[12]["hot"]
     assert out["calls_today"] == {"lilly": 1, "alan": 0} and out["hot"]["count"] == 2
     c9 = cols[9]["cards"][0]
     assert c9["due_at"] == (NOW + timedelta(days=3)).isoformat() and c9["next"] == 10 and not c9["call_today"]
@@ -73,13 +74,22 @@ def test_a_call_already_made_drops_off_the_count(db, monkeypatch):
     from database import CallRecording
     monkeypatch.setattr(clock, "now_utc", lambda: NOW)
     lead = _lead(db, "Rung")
-    _enroll(db, lead, 7, NOW - timedelta(hours=5))
+    _enroll(db, lead, 12, NOW - timedelta(hours=5))
     db.add(CallRecording(id=str(uuid.uuid4()), lead_id=lead.id, created_at=(NOW - timedelta(hours=1)).isoformat()))
     db.commit()
     out = sb.followup_track(user={"sub": "t"})
-    card = out["columns"][6]["cards"][0]
+    card = out["columns"][11]["cards"][0]
     assert card["called"] and card["call_today"]
-    assert out["calls_today"]["lilly"] == 0 and out["columns"][6]["calls_today"] == 0
+    assert out["calls_today"]["lilly"] == 0 and out["columns"][11]["calls_today"] == 0
+
+
+def test_seven_is_a_picture_text_not_a_call(db, monkeypatch):
+    monkeypatch.setattr(clock, "now_utc", lambda: NOW)
+    _enroll(db, _lead(db, "Klarna Day"), 7, NOW - timedelta(minutes=5))
+    out = sb.followup_track(user={"sub": "t"})
+    card = out["columns"][6]["cards"][0]
+    assert not card["call_today"] and out["columns"][6]["calls_today"] == 0
+    assert out["calls_today"] == {"lilly": 0, "alan": 0}
 
 
 def test_timed_call_shows_waiting_then_a_two_hour_countdown(db, monkeypatch):
