@@ -10,6 +10,9 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-15", title: "The behind-the-scenes video starts by itself",
+    what: "Opening the video link (follow-up 6, the /difference page) starts the video right away with the sound off; the words are on the screen. A big \"Tap for sound\" button starts it over with the sound on. If the phone won't start videos by itself (battery saver), the play button is there as before. We now record \"tapped for sound\" on its own, because a video that starts by itself doesn't prove anybody watched it.",
+    open: { label: "See it", to: "/difference" } },
   { date: "2026-12-14", title: "The estimate page's price never ends",
     what: "A customer opening their interactive estimate weeks later sees the same three packages at the same prices they were quoted. The \"Your quoted price ended\" bar and the jump to regular prices are gone, and checkout (deposit or Klarna) charges the quoted price. Alan still gets a text when someone opens it again more than 30 days after it went out." },
   { date: "2026-12-14", title: "Follow-up 7: Klarna, Pay in 4 + FREE second coat (no more video check-in call)",

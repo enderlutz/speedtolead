@@ -74,6 +74,20 @@ def test_open_alone_is_not_a_play():
     assert _events(code) == [("open", "")]
 
 
+def test_tap_for_sound_is_recorded_on_its_own():
+    _, code = _link("lead-sound")
+    c = _client()
+    for e in ("open", "play", "sound", "sound"):
+        c.post("/api/public/video/event", json={"v": code, "e": e}, headers=PHONE)
+    assert _events(code) == [("open", ""), ("play", ""), ("sound", "")]
+
+
+def test_page_starts_by_itself_muted_with_a_sound_button():
+    page = (ROOT / "frontend/public/difference/index.html").read_text()
+    for must in ("v.muted = true", "Tap for sound", 'send("sound")', 'id="play"'):
+        assert must in page
+
+
 def test_preview_robots_never_count():
     _, code = _link("lead-4")
     c = _client()

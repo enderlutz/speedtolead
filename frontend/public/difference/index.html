@@ -43,6 +43,13 @@
           cursor:pointer; box-shadow:0 6px 24px rgba(0,0,0,.35); touch-action:manipulation; }
   .play svg { width:40px; height:40px; margin-left:6px; }
   .play:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
+  .sound { position:absolute; top:12%; left:50%; transform:translateX(-50%); min-height:56px; padding:0 22px; border:0;
+           border-radius:28px; background:#fff; color:var(--ink); font:inherit; font-size:19px; font-weight:700;
+           display:flex; align-items:center; gap:10px; white-space:nowrap; cursor:pointer;
+           box-shadow:0 6px 24px rgba(0,0,0,.4); touch-action:manipulation; }
+  .sound svg { width:26px; height:26px; }
+  .sound:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
+  .play[hidden], .sound[hidden] { display:none; }
   .hint { text-align:center; color:var(--muted); font-size:15px; margin:12px 0 0; }
   footer { text-align:center; color:var(--muted); font-size:14px; margin-top:24px; }
 </style>
@@ -59,37 +66,39 @@
     <button class="play" id="play" type="button" aria-label="Play the video">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>
     </button>
+    <button class="sound" id="sound" type="button" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor"/><path d="m22 9-6 6M16 9l6 6"/></svg>
+      Tap for sound
+    </button>
   </div>
-  <p class="hint">Tap play. Turn your sound on. About 30 seconds.</p>
+  <p class="hint">Turn your sound on. About 30 seconds.</p>
   <footer>Sterling Fence Staining · Houston, Texas</footer>
 </main>
 <script>
 (function () {
   var VERSION = "sterling-vsl-v2";
-  var v = document.getElementById("v"), btn = document.getElementById("play");
-  btn.addEventListener("click", function () { v.play(); });
-  v.addEventListener("play", function () { btn.style.display = "none"; });
+  var v = document.getElementById("v"), play = document.getElementById("play"), sound = document.getElementById("sound");
 
   // Anonymous code from the text link (?v=...). It is not a name, phone or
   // address. Without one nothing is recorded.
   var code = "";
   try { code = (new URLSearchParams(location.search).get("v") || "").slice(0, 40); } catch (e) {}
-  if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) return;
+  if (!/^[A-Za-z0-9_-]{8,40}$/.test(code)) code = "";
 
   var team = "";
   try { var m = document.cookie.match(/(?:^|;\s*)at_team=([^;]*)/); team = m ? decodeURIComponent(m[1]) : ""; } catch (e) {}
   var sent = {};
   function send(e) {
-    if (sent[e]) return; sent[e] = true;
+    if (!code || sent[e]) return; sent[e] = true;
     var h = { "Content-Type": "application/json" };
     if (team) h["X-Team-Device"] = team;
     try {
       fetch("/api/public/video/event", { method: "POST", headers: h, keepalive: true, credentials: "same-origin",
-        body: JSON.stringify({ v: code, e: e, ver: VERSION }) });
+        body: JSON.stringify({ v: code, e: e, ver: VERSION }) }).catch(function () {});
     } catch (err) {}
   }
   send("open");                       // page opened (not proof of watching)
-  v.addEventListener("play", function () { send("play"); });
+  v.addEventListener("play", function () { send("play"); });   // it also starts by itself: not proof either
   v.addEventListener("timeupdate", function () {
     if (!v.duration) return;
     var p = v.currentTime / v.duration;
@@ -98,6 +107,36 @@
     if (p >= 0.75) send("p75");
   });
   v.addEventListener("ended", function () { send("p100"); });
+
+  // The video starts by itself with the sound off (phones never allow sound
+  // without a tap). "Tap for sound" starts it over with the sound on; that tap
+  // is recorded as "sound", the real sign somebody is watching.
+  function show() { sound.hidden = v.paused ? !v.ended || !v.muted : !v.muted; }
+  function withSound() {
+    v.muted = false;
+    try { v.currentTime = 0; } catch (e) {}
+    var p = v.play(); if (p && p.catch) p.catch(function () {});
+    send("sound");
+  }
+  play.addEventListener("click", withSound);
+  sound.addEventListener("click", withSound);
+  v.addEventListener("play", function () { play.hidden = true; show(); });
+  v.addEventListener("ended", show);
+  v.addEventListener("volumechange", function () {       // unmuted with the video's own controls
+    if (!v.muted && !v.paused) send("sound");
+    show();
+  });
+
+  var still = false;
+  try { still = matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+  if (!still) {
+    v.muted = true;
+    var started = v.play();
+    if (started && started.catch) started.catch(function () {      // blocked (battery saver): the play button, with sound
+      if (!v.paused) return;
+      v.muted = false; play.hidden = false; sound.hidden = true;
+    });
+  }
 })();
 </script>
 </body>

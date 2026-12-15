@@ -4,8 +4,10 @@ site): records what a customer did with the video (2026-12-05).
 The text link carries an anonymous code (?v=...). Only codes this system
 made (video_links) are recorded, so nobody can fill the table with junk.
 Link-preview robots never count, and a team member's phone is recorded as
-the team, not the customer. Opening the page is not watching; "play" and
-the 25/50/75/100% marks are separate events.
+the team, not the customer. Opening the page is not watching. The #6 video
+starts by itself with the sound off (2026-12-15), so "play" and the
+25/50/75/100% marks only say it ran; "sound" (they tapped for sound) is the
+sign somebody is watching.
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ ASSET_VERSION = "sterling-vsl-v2"
 OWNER_PAGE_PATH = "/owner-message"
 OWNER_ASSET_VERSION = "sterling-owner-message-v3"
 PAGES = {6: (PAGE_PATH, ASSET_VERSION), 11: (OWNER_PAGE_PATH, OWNER_ASSET_VERSION)}
-EVENTS = ("open", "play", "p25", "p50", "p75", "p100")
+EVENTS = ("open", "play", "sound", "p25", "p50", "p75", "p100")
 _CODE = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
 
 
