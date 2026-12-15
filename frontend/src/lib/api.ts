@@ -1541,8 +1541,9 @@ export const api = {
    * starts blank. */
   createNewEstimate: (leadId: string) =>
     request<EstimateDetail>(`/api/leads/${leadId}/estimates/new`, { method: "POST" }),
+  /** email_ok false = the email was saved but can't work (a typo we couldn't fix). */
   updateContact: (id: string, data: Record<string, string>) =>
-    request<Lead>(`/api/leads/${id}/contact`, {
+    request<Lead & { email_ok?: boolean }>(`/api/leads/${id}/contact`, {
       method: "PUT",
       body: JSON.stringify(data),
     }),

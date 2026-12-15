@@ -14,6 +14,7 @@ from database import get_db, Lead, Estimate, Message
 from services.ghl import get_pipelines, get_opportunities, get_contact, get_conversations, get_conversation_messages
 from services.estimator import calculate_estimate, parse_priority, determine_kanban_column
 from services.notifications import notify_new_lead
+from services.email_fix import clean_email
 from services.event_bus import publish
 
 logger = logging.getLogger(__name__)
@@ -405,7 +406,7 @@ def _sync_location(location_id: str, label: str, cfg: "_PipelineCfg" = _CFG_A,
                                 last = contact.get("lastName") or ""
                                 name = f"{first} {last}".strip()
                             phone = contact.get("phone") or ""
-                            email = contact.get("email") or ""
+                            email = clean_email(contact.get("email"))
                             addr1 = contact.get("address1") or ""
                             city = contact.get("city") or ""
                             state = contact.get("state") or ""

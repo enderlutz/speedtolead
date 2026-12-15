@@ -40,6 +40,7 @@ from database import get_db, Lead, PayLink, CustomerPayment, SystemConfig
 from services import after_pay_hooks as hooks
 from services import tips
 from services.activity_log import log_event
+from services.email_fix import clean_email, valid_email
 from services.referrals import referral_url_for
 
 logger = logging.getLogger(__name__)
@@ -975,7 +976,7 @@ def pay_info(token: str, request: Request = None, preview: int = 0):
             "publishable_key": (getattr(get_settings(), "stripe_publishable_key", "") or "").strip(),
             # The in-page form needs an email for the receipt; when the lead
             # has none, the page asks for one.
-            "has_email": bool(lead and (lead.contact_email or "").strip()),
+            "has_email": bool(lead and valid_email(clean_email(lead.contact_email))),
             # The whole job on a deposit, so the page can show what the $250 comes off.
             "job_total": round((link.job_total_cents or 0) / 100, 2),
         }
@@ -1044,7 +1045,9 @@ def start_session(token: str, body: SessionBody | None = None, request: Request 
 
         def _out(session) -> dict:
             if embedded:
-                return {"client_secret": session.client_secret, "paid": False}
+                # need_email: this checkout has none, so our form asks for one.
+                return {"client_secret": session.client_secret, "paid": False,
+                        **({} if "customer_email" in params else {"need_email": True})}
             return {"url": session.url, "paid": False}
         items = link_items(link)
         if items and not link.credit_cents and all(i["amount"] > 0 for i in items):
@@ -1140,8 +1143,14 @@ def start_session(token: str, body: SessionBody | None = None, request: Request 
             pmc = _klarna_config(s)
             if pmc:
                 params["payment_method_configuration"] = pmc
-        if lead and lead.contact_email:
-            params["customer_email"] = lead.contact_email
+        # A mistyped email must never stop a payment (Alan, 2026-12-15): an
+        # obvious slip is fixed, one that can't work is left off and the
+        # customer types theirs on the form.
+        email = clean_email(lead.contact_email) if lead else ""
+        if valid_email(email):
+            params["customer_email"] = email
+        elif email:
+            log_event(link.lead_id, "bad_email_left_off_checkout", email[:200])
         if embedded:
             # Stripe's form inside our page; after paying it comes back to
             # the same after-page the hosted version does.
@@ -1154,9 +1163,19 @@ def start_session(token: str, body: SessionBody | None = None, request: Request 
             # Our page draws the Pay button and the terms line itself.
             params.pop("custom_text", None)
             _ensure_domain(s)
+        def _create():
+            try:
+                return s.checkout.Session.create(**params)
+            except stripe.InvalidRequestError as e:  # type: ignore[attr-defined]
+                # Stripe is pickier than we are about this address: go without it.
+                if "customer_email" not in params or "email" not in str(e).lower():
+                    raise
+                log_event(link.lead_id, "bad_email_left_off_checkout", str(e)[:200])
+                params.pop("customer_email")
+                return s.checkout.Session.create(**params)
         try:
             try:
-                session = s.checkout.Session.create(**params)
+                session = _create()
             except stripe.InvalidRequestError as e:  # type: ignore[attr-defined]
                 # Klarna turned off on the account, or the amount out of its
                 # range: open the usual page with every method instead.
@@ -1217,7 +1236,7 @@ def pay_tapped(token: str, body: TappedBody | None = None, request: Request = No
         email = (body.email if body is not None else "").strip()
         if email and "@" in email:
             lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
-            if lead and not (lead.contact_email or "").strip():
+            if lead and not valid_email(clean_email(lead.contact_email)):
                 lead.contact_email = email[:200]
                 log_event(link.lead_id, "email_from_pay_page", email[:200])
         if not (body is not None and body.preview):

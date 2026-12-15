@@ -14,6 +14,7 @@ from database import get_db, Lead, Estimate, Message, Proposal, GhlFieldMapping,
 from sqlalchemy import func, or_
 from services.estimator import calculate_estimate, parse_priority, determine_kanban_column
 from services.activity_log import log_event
+from services.email_fix import clean_email, valid_email
 from services.service_area import service_area_for_zip
 from api.permissions import require_perm
 from services.ghl import get_conversations, get_conversation_messages, get_contact, update_opportunity_stage, upsert_contact, add_contact_note, delete_contact_note, get_opportunity, update_contact_custom_fields, update_contact_core_fields
@@ -2288,9 +2289,11 @@ def update_contact(lead_id: str, body: ContactUpdate, user: dict = Depends(requi
         if body.contact_phone is not None and body.contact_phone != lead.contact_phone:
             ghl_push["phone"] = body.contact_phone
             lead.contact_phone = body.contact_phone
-        if body.contact_email is not None and body.contact_email != lead.contact_email:
-            ghl_push["email"] = body.contact_email
-            lead.contact_email = body.contact_email
+        if body.contact_email is not None:
+            email = clean_email(body.contact_email)      # "gmailcom" -> "gmail.com" before it's saved or sent to GHL
+            if email != (lead.contact_email or ""):
+                ghl_push["email"] = email
+                lead.contact_email = email
         if body.address is not None and body.address != lead.address:
             ghl_push["address"] = body.address
             lead.address = body.address
@@ -2327,7 +2330,11 @@ def update_contact(lead_id: str, body: ContactUpdate, user: dict = Depends(requi
             except Exception as e:
                 logger.warning(f"GHL core-field push for {lead.id} failed (non-fatal): {e}")
 
-        return lead.to_dict()
+        email = lead.contact_email or ""
+        if "email" in ghl_push and email and email != (body.contact_email or "").strip():
+            log_event(lead.id, "email_typo_fixed", f"{(body.contact_email or '').strip()[:120]} -> {email[:120]}")
+        # email_ok False: saved as typed, but it can't work (the page says so).
+        return {**lead.to_dict(), "email_ok": not email or valid_email(email)}
     except HTTPException:
         raise
     except Exception as e:

@@ -1133,7 +1133,12 @@ export default function LeadDetail() {
     try {
       const updated = await api.updateContact(id, { [field]: value });
       setLead((prev) => (prev ? { ...prev, ...updated } : prev));
-      toast.success("Saved");
+      const saved = updated.contact_email || "";
+      if (field === "contact_email" && saved && updated.email_ok === false) {
+        toast.warning("That email doesn't look right. Check it with the customer.", { description: saved, duration: 12000 });
+      } else if (field === "contact_email" && saved !== value.trim()) {
+        toast.success(`Fixed a typo and saved: ${saved}`, { duration: 8000 });
+      } else toast.success("Saved");
     } catch (e) {
       toast.error(errMessage(e, "Couldn't save that"));
       throw e;

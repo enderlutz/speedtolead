@@ -22,6 +22,7 @@ from api.permissions import require_perm
 from api.crew_app import TASK_LABEL, TASK_EMOJI
 from api.divisions import get_division
 from services import google_calendar, weather, ghl, notifications, geocoder
+from services.email_fix import clean_email
 from services.event_bus import publish
 from config import get_settings
 import clock
@@ -589,7 +590,7 @@ def create_scheduled_job(body: ScheduleJobBody, user: dict = Depends(require_sta
         zip_code = body.zip_code or lead.zip_code or ""
         customer_name = body.customer_name or lead.contact_name or ""
         customer_phone = body.customer_phone or lead.contact_phone or ""
-        customer_email = body.customer_email or lead.contact_email or ""
+        customer_email = clean_email(body.customer_email or lead.contact_email)
 
         # Stain + bleach gallons are admin-optional. We used to auto-fill stain
         # from the estimate's sqft when admin left it blank, but that silently

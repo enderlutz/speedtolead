@@ -36,6 +36,7 @@ from database import get_db, ScheduledJob, Lead, QuickBooksToken, TaskAllocation
 from api.auth import require_admin, require_staff
 from services import ghl
 from services import quickbooks_client as qb
+from services.email_fix import clean_email
 from services.event_bus import publish
 
 
@@ -712,7 +713,7 @@ def generate_invoice(job_id: str, body: GenerateInvoiceBody, user: dict = Depend
 
         try:
             customer_name = (lead.contact_name if lead else "") or "Customer"
-            email = body.customer_email or (lead.contact_email if lead else "")
+            email = clean_email(body.customer_email or (lead.contact_email if lead else ""))
             phone = body.customer_phone or (lead.contact_phone if lead else "")
             # Pull address from the job snapshot first (point-in-time), fall
             # back to current lead address. Job snapshot is authoritative

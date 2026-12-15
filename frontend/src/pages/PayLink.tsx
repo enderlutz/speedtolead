@@ -155,6 +155,9 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The email on file can't work, so this checkout went without one.
+  const [askEmail, setAskEmail] = useState(false);
+  const wantEmail = needEmail || askEmail;
   emailRef.current = email;
 
   // The moment they mean to pay, so the office's NOT PAID YET alert still
@@ -183,8 +186,9 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
         } catch { r = null; }
         await new Promise((res) => setTimeout(res, 2000));
       }
-      const data = (r ? await r.json().catch(() => ({})) : {}) as { client_secret?: string; url?: string; paid?: boolean };
+      const data = (r ? await r.json().catch(() => ({})) : {}) as { client_secret?: string; url?: string; paid?: boolean; need_email?: boolean };
       if (data.paid && data.url) { window.location.assign(data.url); return ""; }
+      if (data.need_email && !dead) setAskEmail(true);
       if (!r || !r.ok || !data.client_secret) {
         // A server without this mode yet answers with the hosted address;
         // the button takes over instead of Stripe's own error.
@@ -250,7 +254,7 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
   const payNow = async () => {
     if (busy || !actions.current) return;
     const mail = email.trim();
-    if (needEmail && !EMAIL_OK.test(mail)) { setError("Type the email for your receipt."); return; }
+    if (wantEmail && !EMAIL_OK.test(mail)) { setError("Type the email for your receipt."); return; }
     setBusy(true);
     setError("");
     tapped();
@@ -288,7 +292,7 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
           </div>
         )}
         <div ref={formBox} />
-        {needEmail ? (
+        {wantEmail ? (
           <label className="mt-4 block">
             <span className="mb-1.5 block text-[13px] font-medium text-[#55534D]">Email for your receipt</span>
             <input type="email" inputMode="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com"

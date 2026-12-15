@@ -3,7 +3,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from sqlalchemy import create_engine, Column, Text, Float, Integer, BigInteger, LargeBinary, Boolean, Index, Numeric, UniqueConstraint, inspect, text
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker, deferred
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker, deferred, validates
 from config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -308,6 +308,12 @@ class Lead(Base):
     seq_a_anchor_at = Column(Text, default="")
     seq_b_anchor_at = Column(Text, default="")
     sales_opp_id = Column(Text, default="")
+
+    @validates("contact_email")
+    def _fix_email(self, _key, value):
+        """"name@gmailcom" is saved as "name@gmail.com", wherever it came from."""
+        from services.email_fix import clean_email
+        return clean_email(value) if isinstance(value, str) else value
 
     def to_dict(self) -> dict:
         return {

@@ -240,13 +240,14 @@ def _texts_file(db, lead, new_msgs) -> str:
 def _apply(db, lead, out: dict) -> list[str]:
     """Write what the customer told us into the lead and the GHL contact."""
     from services import ghl
+    from services.email_fix import clean_email
     changed: list[str] = []
     fd = {}
     try:
         fd = json.loads(lead.form_data or "{}")
     except Exception:  # noqa: BLE001
         fd = {}
-    addr, zip_code, email = (out.get("address") or "").strip(), (out.get("zip") or "").strip(), (out.get("email") or "").strip()
+    addr, zip_code, email = (out.get("address") or "").strip(), (out.get("zip") or "").strip(), clean_email(out.get("email"))
     if addr and addr.lower() != (lead.address or "").lower():
         lead.address = addr
         changed.append("address")
