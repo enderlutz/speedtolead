@@ -12,15 +12,16 @@ The rules it follows (notes, "Payment rules Alan settled on 2026-10-11"):
   package, card and wallets only. Finance: a full-price link that Stripe
   shows Klarna and Affirm on. Both land on the same pay page, and nothing
   is recorded anywhere until money lands.
-- The quoted price is good for 30 days from the send. After that the page
-  shows the regular prices (the proposal's prices are 20% off) and still
-  lets them reserve at those, so the deadline is real. The office can
-  extend the quoted price per customer, 7 days at a time, from the lead
-  page. A paid deposit freezes the proposal's prices for the job, whatever
-  the date.
+- The quoted price never ends (Alan, 2026-12-14: "a customer sees that
+  link and there's no point in doing it now because there's no incentive").
+  The page keeps the prices they were quoted, with no "price ended" bar, and
+  checkout charges those prices. PRICE_ENDS = True brings back the old rule:
+  30 days from the send (or the office's extension), then regular prices.
+  A paid deposit freezes the proposal's prices for the job, whatever the date.
 - Deposit links die at 7 days (stripe_pay voids them on touch).
 - Alan gets a text when someone picks a package and heads to pay, and when
-  someone opens a proposal whose price has ended: the come-back signal.
+  someone opens a proposal more than 30 days after it went out: the
+  come-back signal.
 """
 from __future__ import annotations
 
@@ -47,6 +48,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 PRICE_DAYS = 30
+PRICE_ENDS = False   # Alan 2026-12-14: the quoted price never ends (see the top of this file)
 EXTEND_DAYS = 7
 DISCOUNT = 0.20
 TIERS = ("essential", "signature", "legacy")
@@ -77,8 +79,15 @@ def good_through(p: Proposal) -> datetime:
     return max(end, ext) if ext else end
 
 
-def expired(p: Proposal, now: datetime | None = None) -> bool:
+def past_30_days(p: Proposal, now: datetime | None = None) -> bool:
+    """Past the old 30-day mark (or the office's extension). Only the
+    come-back text to Alan uses this now; the price itself stays."""
     return (now or _now()) > good_through(p)
+
+
+def expired(p: Proposal, now: datetime | None = None) -> bool:
+    """The quoted price has ended. Never, while PRICE_ENDS is False."""
+    return PRICE_ENDS and past_30_days(p, now)
 
 
 def regular_price(price: float) -> float:
@@ -247,6 +256,7 @@ def state(db, p: Proposal, lead: Lead, ests: list[Estimate]) -> dict:
         "good_through": good_through(p).isoformat(),
         "price_days": PRICE_DAYS,
         "expired": expired(p),
+        "price_ends": PRICE_ENDS,
         "regular": {k: regular_price(v) for k, v in tiers.items()} if tiers else None,
         "reserved": {
             "kind": paid.kind, "tier": paid.job_tier or "", "paid_at": paid.paid_at, "option_id": paid.option_id or "",
@@ -287,7 +297,7 @@ def get_live(token: str, request: Request, preview: int = 0):
             raise HTTPException(status_code=404, detail="Not found")
         ests = db.query(Estimate).filter(Estimate.lead_id == lead.id).all()
         now = _now()
-        reopen = expired(p, now) and _came_back(p, now) and _paid_link(db, lead.id) is None
+        reopen = past_30_days(p, now) and _came_back(p, now) and _paid_link(db, lead.id) is None
         # ?preview=1 is the dashboard's "View proposal": staff, never a view.
         counted = track_view(db, p, lead, request, preview == 1)
         if counted and reopen:
@@ -300,12 +310,16 @@ def get_live(token: str, request: Request, preview: int = 0):
 def _expired_reopen_alert(lead: Lead, p: Proposal, payload: dict) -> None:
     tiers = payload.get("tiers") or {}
     sig = tiers.get("signature")
-    prices = f" Signature was {hooks.money(sig)}, regular {hooks.money(regular_price(sig))}." if sig else ""
     name = (lead.contact_name or "A customer").strip()
-    hooks.alert_alan(
-        f"{name} opened their proposal {number_for(p)} after the price ended.{prices} "
-        f"Call them, or extend the price from the lead page.\n{_lead_url(lead)}"
-    )
+    if PRICE_ENDS:
+        prices = f" Signature was {hooks.money(sig)}, regular {hooks.money(regular_price(sig))}." if sig else ""
+        msg = (f"{name} opened their proposal {number_for(p)} after the price ended.{prices} "
+               f"Call them, or extend the price from the lead page.")
+    else:
+        prices = f" Signature {hooks.money(sig)}." if sig else ""
+        msg = (f"{name} opened their proposal {number_for(p)} again, more than 30 days after it went out. "
+               f"Same quoted price still showing.{prices} Call them.")
+    hooks.alert_alan(f"{msg}\n{_lead_url(lead)}")
     log_event(lead.id, "proposal_reopened_expired", f"{number_for(p)}")
 
 
@@ -469,6 +483,7 @@ def _lead_state(db, lead: Lead, p: Proposal | None) -> dict:
         "created_at": p.created_at,
         "good_through": good_through(p).isoformat(),
         "expired": expired(p),
+        "price_ends": PRICE_ENDS,
         "extended_until": p.extended_until,
         "view_count": p.view_count or 0,
         "last_viewed_at": p.last_viewed_at,

@@ -209,9 +209,9 @@ def booked(db, lead) -> bool:
 def estimate_link(db, lead, now=None) -> tuple[str, str]:
     """(url, "") for the customer's own latest estimate (/p/<token>) when it
     can be sent today: it is this lead's, its estimate is this lead's, it is
-    the interactive page (packages + Klarna checkout). An expired price still
-    goes (Alan, 2026-12-14): the page shows all three packages at regular
-    price with "Your quoted price ended", and Klarna checkout still works.
+    the interactive page (packages + Klarna checkout). An old one still goes
+    (Alan, 2026-12-14): the quoted price never ends, so the page shows the
+    three packages at the price they were quoted and Klarna checkout works.
     Else ("", why). Never makes a new estimate or a new page."""
     from database import Estimate, Proposal
     from sqlalchemy.orm import defer

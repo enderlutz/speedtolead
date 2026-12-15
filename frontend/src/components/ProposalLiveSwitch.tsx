@@ -72,11 +72,17 @@ export function ProposalLiveSwitch({ leadId, variant = "card" }: { leadId: strin
         <span className="inline-flex items-center gap-1"><Sparkles className="h-3 w-3 text-gold-light" /> {p.interactive ? "Interactive page" : "PDF"} <span className="text-white/50">{p.number}</span></span>
         {p.interactive ? (
           <>
+            {p.price_ends === false ? (
+              <span className="font-semibold text-emerald-300">Quoted price stays</span>
+            ) : (
             <span className={cn("font-semibold", p.expired ? "text-rose-300" : "text-emerald-300")}>
               {p.expired ? `Price ended ${when(p.good_through)}` : `Price good through ${when(p.good_through)}`}{p.extended_until ? " (extended)" : ""}
             </span>
+            )}
             <span className="inline-flex items-center gap-1"><Eye className="h-3 w-3" /> {p.view_count} {p.view_count === 1 ? "view" : "views"}{p.last_viewed_at ? `, last ${when(p.last_viewed_at)}` : ""}</span>
-            <button type="button" onClick={extend} disabled={busy} className={chip}><CalendarPlus className="h-3 w-3" /> Extend 7 days</button>
+            {p.price_ends === false ? null : (
+              <button type="button" onClick={extend} disabled={busy} className={chip}><CalendarPlus className="h-3 w-3" /> Extend 7 days</button>
+            )}
             <button type="button" onClick={copy} className={chip}><Copy className="h-3 w-3" /> Copy link</button>
           </>
         ) : null}
@@ -111,14 +117,20 @@ export function ProposalLiveSwitch({ leadId, variant = "card" }: { leadId: strin
       </div>
       {p.interactive ? (
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {p.price_ends === false ? (
+            <span className="font-semibold text-emerald-700">Quoted price stays (it never ends)</span>
+          ) : (
           <span className={cn("font-semibold", p.expired ? "text-rose-600" : "text-emerald-700")}>
             {p.expired ? `Quoted price ended ${when(p.good_through)}` : `Quoted price good through ${when(p.good_through)}`}
             {p.extended_until ? " (extended)" : ""}
           </span>
+          )}
           <span className="inline-flex items-center gap-1"><Eye className="h-3 w-3" /> {p.view_count} {p.view_count === 1 ? "view" : "views"}{p.last_viewed_at ? `, last ${when(p.last_viewed_at)}` : ""}</span>
+          {p.price_ends === false ? null : (
           <button type="button" onClick={extend} disabled={busy} className="inline-flex h-7 items-center gap-1 rounded-md bg-white px-2 font-semibold text-foreground ring-1 ring-border hover:bg-muted">
             <CalendarPlus className="h-3 w-3" /> Extend quoted price 7 days
           </button>
+          )}
         </div>
       ) : null}
     </div>

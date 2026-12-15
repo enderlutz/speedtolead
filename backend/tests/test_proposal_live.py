@@ -89,7 +89,24 @@ def test_only_an_interactive_proposal_is_served(db, quiet):
     assert out["reserved"] is None and out["open_link"] is None
 
 
-def test_the_price_ends_after_30_days_and_the_office_can_extend_it(db, quiet):
+def test_the_quoted_price_never_ends_and_alan_still_hears_they_came_back(db, quiet):
+    # Alan 2026-12-14: no "price ended", same quoted price at any age.
+    lead = _lead(db)
+    est = _estimate(db, lead)
+    p = _proposal(db, lead, est, days_ago=90)
+    assert pl.expired(p) is False
+    out = pl.get_live(p.token, _Req())
+    assert out["expired"] is False and out["price_ends"] is False
+    assert any(k == "alan" and "more than 30 days after it went out" in m and "Same quoted price" in m
+               for k, m in quiet)
+    pl.finance(p.token, pl.DoorBody(tier="essential"), _Req())
+    from database import PayLink
+    link = db.query(PayLink).filter(PayLink.lead_id == lead.id).first()
+    assert link.amount_cents == 100000 and link.job_total_cents == 100000   # the quoted price, not regular
+
+
+def test_the_price_ends_after_30_days_and_the_office_can_extend_it(db, quiet, monkeypatch):
+    monkeypatch.setattr(pl, "PRICE_ENDS", True)     # the old rule, kept behind the switch
     lead = _lead(db)
     est = _estimate(db, lead)
     p = _proposal(db, lead, est, days_ago=31)
@@ -133,7 +150,8 @@ def test_reserve_makes_one_deposit_link_for_the_tier_and_texts_alan(db, quiet):
     assert e.value.status_code == 400
 
 
-def test_finance_is_a_full_price_link_and_an_expired_price_charges_regular(db, quiet):
+def test_finance_is_a_full_price_link_and_an_expired_price_charges_regular(db, quiet, monkeypatch):
+    monkeypatch.setattr(pl, "PRICE_ENDS", True)     # the old rule, kept behind the switch
     from database import PayLink
     lead = _lead(db)
     est = _estimate(db, lead)

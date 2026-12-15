@@ -6561,7 +6561,7 @@ export interface ProposalOptionsState { drafts: ProposalOptionEntry[]; sent: Pro
 export interface ProposalLiveState {
   proposal: {
     token: string; interactive: boolean; url: string; number: string; created_at: string;
-    good_through: string; expired: boolean; extended_until: string | null;
+    good_through: string; expired: boolean; price_ends?: boolean; extended_until: string | null;
     view_count: number; last_viewed_at: string | null;
   } | null;
 }
