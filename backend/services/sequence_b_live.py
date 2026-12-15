@@ -209,8 +209,10 @@ def booked(db, lead) -> bool:
 def estimate_link(db, lead, now=None) -> tuple[str, str]:
     """(url, "") for the customer's own latest estimate (/p/<token>) when it
     can be sent today: it is this lead's, its estimate is this lead's, it is
-    the interactive page (packages + Klarna checkout) and its price is still
-    good. Else ("", why). Never makes a new estimate or a new page."""
+    the interactive page (packages + Klarna checkout). An expired price still
+    goes (Alan, 2026-12-14): the page shows all three packages at regular
+    price with "Your quoted price ended", and Klarna checkout still works.
+    Else ("", why). Never makes a new estimate or a new page."""
     from database import Estimate, Proposal
     from sqlalchemy.orm import defer
     lid = getattr(lead, "id", "")
@@ -227,9 +229,6 @@ def estimate_link(db, lead, now=None) -> tuple[str, str]:
         return "", "the latest estimate doesn't belong to this customer"
     if (p.proposal_version or "") != "interactive":
         return "", "the estimate is the old PDF page (no packages to pick, no Klarna checkout)"
-    from api.proposal_live import expired
-    if expired(p, now):
-        return "", "the estimate's price has expired"
     from config import proposal_link
     url = proposal_link(p.token, getattr(lead, "division", None))
     if not url.startswith("https://"):

@@ -94,7 +94,7 @@ def test_seven_skips_without_a_live_promotion_or_a_sendable_estimate():
     no_promo = bp.preview(7, seven_facts(promotion_deadline="", promotion_blocked="the estimate countdown has "
                                                                                     "no free second coat today"), None)[0]
     assert no_promo.blocked.startswith("no free second coat promotion to quote")
-    for why in ("no estimate sent", "the estimate's price has expired", "already booked (held day or job on the calendar)"):
+    for why in ("no estimate sent", "the estimate is the old PDF page (no packages to pick, no Klarna checkout)", "already booked (held day or job on the calendar)"):
         t = bp.preview(7, seven_facts(estimate_url="", estimate_blocked=why), None)[0]
         assert t.blocked == f"estimate link not sendable: {why}"
     http = bp.preview(7, seven_facts(estimate_url="http://localhost:5173/p/x"), None)[0]

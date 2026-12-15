@@ -496,8 +496,10 @@ SLOTS: tuple[Slot, ...] = (
                "spacing as #6 and #8), moved into contact hours. The deadline is read at send time, Houston "
                "time, from the same place as the estimate's countdown, and the Promotion Manager must have the "
                "matching approved free second coat promotion live; if not, #7 is skipped and flagged (the "
-               "next follow-ups carry on). The link is the customer's own latest estimate, only while its "
-               "price is still good; a missing, old-style or expired estimate = skipped and flagged. Anyone "
+               "next follow-ups carry on). The link is the customer's own latest interactive estimate, even "
+               "when its price has ended (Owner 2026-12-14: that page shows the three packages at regular "
+               "price and Klarna checkout still works); a missing or old-style PDF estimate = skipped and "
+               "flagged. Anyone "
                "already booked (held day), paid, won, closed or opted out never gets it.",
          variants=(
              Variant("klarna", "mms",
@@ -893,7 +895,7 @@ class LeadFacts:
     promotion_deadline: str = ""            # #7: "December 25", read at send time (Houston)
     promotion_blocked: str = ""             # #7: why no free second coat deadline can be quoted
     estimate_url: str = ""                  # #7: the customer's own latest estimate link (https)
-    estimate_blocked: str = ""              # #7: why that link can't be sent (none, expired, booked...)
+    estimate_blocked: str = ""              # #7: why that link can't be sent (none, old PDF, booked...)
 
 
 GREAT_IDEA_KEYS = ("age_match", "age_match_new", "project")

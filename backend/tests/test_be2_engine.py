@@ -1441,6 +1441,15 @@ def test_seven_sends_one_picture_text_with_the_klarna_picture(db, clock, sends, 
     assert len(ev) == 1 and ev[0].outcome == "sent" and json.loads(ev[0].payload)["kind"] == "mms"
 
 
+def test_seven_still_sends_an_expired_interactive_estimate(db, clock, sends, monkeypatch, tasks):
+    # Alan 2026-12-14: an interactive estimate whose price ended still goes;
+    # the page shows the three packages at regular price and Klarna still works.
+    lead, run, texts, flags = _seven_setup(db, monkeypatch, expired=True)
+    _tick_seven(db, clock, run)
+    assert len(texts) == 1 and texts[0][0].endswith("/p/Tok12345abcdEFGH") and texts[0][1] == [KLARNA_URL]
+    assert run.current_step == 7 and not flags
+
+
 def test_seven_never_goes_twice(db, clock, sends, monkeypatch, tasks):
     lead, run, texts, _ = _seven_setup(db, monkeypatch)
     _tick_seven(db, clock, run)
@@ -1480,7 +1489,6 @@ def test_seven_skipped_after_the_promotion_ends(db, clock, sends, monkeypatch, t
 
 @pytest.mark.parametrize("kw,why", [({"estimate": ""}, "no estimate sent"),
                                     ({"estimate": "pdf"}, "old PDF page"),
-                                    ({"expired": True}, "price has expired"),
                                     ({"booked": True}, "already booked")])
 def test_seven_skipped_without_a_sendable_estimate(db, clock, sends, monkeypatch, tasks, kw, why):
     lead, run, texts, flags = _seven_setup(db, monkeypatch, **kw)
