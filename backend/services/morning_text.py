@@ -96,7 +96,7 @@ def build(db, now: datetime | None = None) -> str:
     try:
         from api.invoice_queue import stage_rows
         from services.pay_reminders import needs_reminder
-        rows = stage_rows(db)
+        rows = [r for r in stage_rows(db) if not r["removed"]]   # taken off the queue by hand
         ready = [r["name"].title() for r in rows if r["stage"] == "ready"]
         if ready:
             parts.append("Done, not invoiced: " + ", ".join(ready))

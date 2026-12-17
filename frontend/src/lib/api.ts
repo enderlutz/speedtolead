@@ -3368,6 +3368,11 @@ export const api = {
     request<{ ok: boolean }>(`/api/invoice-queue/${leadId}/close`, { method: "POST", body: JSON.stringify({ how }) }),
   invoiceQueueReopen: (leadId: string) =>
     request<{ ok: boolean }>(`/api/invoice-queue/${leadId}/reopen`, { method: "POST" }),
+  /** Take the card off the queue. The customer, payments and calendar stay. */
+  invoiceQueueRemove: (leadId: string) =>
+    request<{ ok: boolean }>(`/api/invoice-queue/${leadId}/remove`, { method: "POST" }),
+  invoiceQueueRestore: (leadId: string) =>
+    request<{ ok: boolean }>(`/api/invoice-queue/${leadId}/restore`, { method: "POST" }),
 
   /** Mock-mode helper: pretend Intuit just told us a payment came in. */
   triggerMockQbPayment: (qbInvoiceId: string, amount: number) =>
@@ -5953,10 +5958,13 @@ export interface InvoiceQueueRow {
   booked_date: string; done_at: string; done_by: string;
   closed_at: string; closed_by: string; closed_how: string;
   paid_in_full_up_front: boolean;
+  removed_by?: string;
   review?: GoogleReviewSummary;
 }
 export interface InvoiceQueueResponse {
   stages: { key: InvoiceStageKey; count: number; money: number; rows: InvoiceQueueRow[] }[];
+  /** Taken off the queue by hand; each can be put back. */
+  removed?: InvoiceQueueRow[];
   close_how: { key: string; label: string }[];
 }
 

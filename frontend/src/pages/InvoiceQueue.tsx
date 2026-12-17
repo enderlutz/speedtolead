@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, Eye, Hammer, Loader2, Phone, ReceiptText, RefreshCw, RotateCcw, Send, Wallet, X } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, ExternalLink, Eye, Hammer, Loader2, Phone, ReceiptText, RefreshCw, RotateCcw, Send, Trash2, Wallet, X } from "lucide-react";
 import { api, type InvoiceQueueResponse, type InvoiceQueueRow, type InvoiceStageKey } from "@/lib/api";
 import { Compose, StripeLinksCard } from "@/components/StripeLinksCard";
 import { GoogleReviewMark } from "@/components/GoogleReviewMark";
@@ -57,6 +57,7 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
   const [open, setOpen] = useState(false);
   const [reminding, setReminding] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState("");
   const street = r.address.split(",")[0];
 
@@ -85,6 +86,16 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
       toast.success(`${r.name} taken off the list`);
       onChanged();
     } catch (e) { toast.error(errMessage(e, "Couldn't take it off")); } finally { setBusy(""); }
+  };
+  // Off the list, nothing else (Alan, 2026-12-16): test cards, jobs that
+  // don't belong. "Removed" at the bottom of the page puts it back.
+  const remove = async () => {
+    setBusy("remove");
+    try {
+      await api.invoiceQueueRemove(r.lead_id);
+      toast.success(`${r.name} removed from the Invoice Queue`);
+      onChanged();
+    } catch (e) { toast.error(errMessage(e, "Couldn't remove it")); } finally { setBusy(""); setRemoving(false); }
   };
   const markDone = async () => {
     if (!window.confirm(`Mark ${r.name}'s job as finished? It moves to Ready for invoice and Alan and Olga get the text.`)) return;
@@ -208,11 +219,35 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
         <Link to={`/leads/${r.lead_id}`} className={cn(btn, "text-[#8C6224] hover:bg-[#F8F3E7]")}>
           <ExternalLink className="h-4 w-4" /> Lead
         </Link>
+        <button type="button" onClick={() => setRemoving((v) => !v)} disabled={!!busy} aria-expanded={removing}
+                className={cn(btn, "text-[#9B2C2C] hover:bg-[#FBEBEB] sm:ml-auto")}>
+          <Trash2 className="h-4 w-4" /> Remove
+        </button>
       </div>
 
       {r.stage === "closed" ? (
         <div className="border-t border-[#E4DCCB] px-4 py-3">
           <GoogleReviewMark leadId={r.lead_id} summary={r.review} onChanged={onChanged} compact />
+        </div>
+      ) : null}
+
+      {removing ? (
+        <div className="space-y-2 rounded-b-2xl border-t border-[#E4DCCB] bg-[#FBF8F2] px-4 py-3">
+          <p className="text-[15px] font-semibold text-[#1F1A14]">Remove {r.name} from the Invoice Queue?</p>
+          <p className="text-[15px] text-[#6B6052]">
+            {r.stage !== "closed" && r.due > 0 ? `They still owe about ${usd(r.due)}. ` : ""}
+            Only this card goes away. The customer, their payments and the calendar stay, and you can put it back.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={remove} disabled={!!busy}
+                    className={cn(btn, "bg-red-700 text-white hover:bg-red-800")}>
+              {busy === "remove" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />} Yes, remove it
+            </button>
+            <button type="button" onClick={() => setRemoving(false)} disabled={!!busy}
+                    className={cn(btn, "border border-[#E4DCCB] bg-white text-[#1F1A14] hover:bg-[#F8F3E7]")}>
+              Keep it
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -239,6 +274,43 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
       {open ? (
         <div className="border-t border-[#E4DCCB] p-3">
           <StripeLinksCard leadId={r.lead_id} startInvoice onChanged={onChanged} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The cards taken off by hand, folded away, each with "Put back". */
+function Removed({ rows, onChanged }: { rows: InvoiceQueueRow[]; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState("");
+  const putBack = async (r: InvoiceQueueRow) => {
+    setBusy(r.lead_id);
+    try { await api.invoiceQueueRestore(r.lead_id); toast.success(`${r.name} is back on the Invoice Queue`); onChanged(); }
+    catch (e) { toast.error(errMessage(e, "Couldn't put it back")); } finally { setBusy(""); }
+  };
+  return (
+    <div className="pt-2">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-[15px] font-semibold text-[#6B6052] hover:bg-[#F8F3E7]">
+        <Trash2 className="h-4 w-4" /> Removed ({rows.length}) {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+      </button>
+      {open ? (
+        <div className="mt-1 divide-y divide-[#E4DCCB] rounded-2xl border border-[#E4DCCB] bg-white">
+          {rows.map((r) => (
+            <div key={r.lead_id} className="flex items-center gap-3 px-4 py-2">
+              <div className="min-w-0 flex-1">
+                <Link to={`/leads/${r.lead_id}`} className="block truncate text-[15px] font-bold text-[#1F1A14] hover:underline">{r.name}</Link>
+                <p className="truncate text-[14px] text-[#6B6052]">
+                  {STAGES.find((s) => s.key === r.stage)?.short}{r.removed_by ? ` · removed by ${r.removed_by}` : ""}
+                </p>
+              </div>
+              <button type="button" onClick={() => putBack(r)} disabled={!!busy}
+                      className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[#E4DCCB] bg-white px-4 text-[15px] font-bold text-[#1F1A14] hover:bg-[#F8F3E7] disabled:opacity-50">
+                {busy === r.lead_id ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} Put back
+              </button>
+            </div>
+          ))}
         </div>
       ) : null}
     </div>
@@ -318,6 +390,7 @@ export default function InvoiceQueue() {
           {current.rows.map((r) => <Row key={r.lead_id} r={r} closeHow={data?.close_how || []} onChanged={load} />)}
         </div>
       )}
+      {data?.removed?.length ? <Removed rows={data.removed} onChanged={load} /> : null}
     </div>
   );
 }

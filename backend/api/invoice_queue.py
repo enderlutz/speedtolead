@@ -101,9 +101,23 @@ def _link(l: PayLink) -> dict:
     }
 
 
+def _removed(job: CompanyCamJob | None, links: list[PayLink], pays: list[CustomerPayment]) -> bool:
+    """Taken off the queue by hand (Alan, 2026-12-16), and nothing about
+    money has happened since. A new link or bill, a payment, or the crew
+    finishing the job brings the card back, so a bill is never lost."""
+    at = _ts(getattr(job, "queue_removed_at", "") or "") if job else None
+    if not at:
+        return False
+    later = [job.completed_at] + [p.created_at for p in pays]
+    for l in links:
+        later += [l.created_at, l.sent_at, l.paid_at]
+    return not any((_ts(x) or at) > at for x in later)
+
+
 def stage_rows(db, now: datetime | None = None) -> list[dict]:
     """One row per customer in the queue, with its stage. Shared by the page
-    and the tests."""
+    and the tests. Cards taken off by hand are still here, marked "removed":
+    the calendar's "Needs a day" list must not lose a paid job."""
     now = now or datetime.now(timezone.utc)
     links = (db.query(PayLink)
              .filter(PayLink.kind.in_(("deposit", "full", "balance", "extra", "done")), PayLink.status != "void")
@@ -227,6 +241,8 @@ def stage_rows(db, now: datetime | None = None) -> list[dict]:
             "booked_date": (b.date if b else "") or "",
             "done_at": done_at,
             "done_by": (job.completed_by if job else "") or "",
+            "removed": _removed(job, ls, pays.get(lid, [])),
+            "removed_by": (job.queue_removed_by if job else "") or "",
             "closed_at": closed_at,
             "closed_by": (job.closed_by if job else "") or "",
             "closed_how": CLOSE_HOW.get((job.closed_how if job else "") or "", (job.closed_how if job else "") or ""),
@@ -256,13 +272,15 @@ def invoice_queue(user: dict = Depends(require_perm("invoice_queue"))):
     del user
     db = get_db()
     try:
-        rows = stage_rows(db)
+        all_rows = stage_rows(db)
+        rows = [r for r in all_rows if not r["removed"]]
+        removed = sorted((r for r in all_rows if r["removed"]), key=lambda r: r["name"].lower())
         stages = []
         for key in STAGES:
             rs = _sort([r for r in rows if r["stage"] == key], key)
             money = sum(r["paid"] if key == "closed" else r["due"] if key != "deposit_sent" else r["total"] for r in rs)
             stages.append({"key": key, "count": len(rs), "money": round(money, 2), "rows": rs})
-        return {"stages": stages, "close_how": [{"key": k, "label": v} for k, v in CLOSE_HOW.items()]}
+        return {"stages": stages, "removed": removed, "close_how": [{"key": k, "label": v} for k, v in CLOSE_HOW.items()]}
     finally:
         db.close()
 
@@ -309,6 +327,39 @@ def reopen(lead_id: str, user: dict = Depends(require_perm("invoice_queue"))):
             job.updated_at = _now()
             db.commit()
             log_event(lead_id, "invoice_reopened", f"Reopened by {_actor(user)}")
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+@router.post("/invoice-queue/{lead_id}/remove")
+def remove(lead_id: str, user: dict = Depends(require_perm("invoice_queue"))):
+    """Take the card off the Invoice Queue (Alan, 2026-12-16). Nothing else
+    changes: no payment, link, booking or customer is deleted."""
+    db = get_db()
+    try:
+        from api.company_cam import _get_or_create, _lead_or_404
+        job = _get_or_create(db, _lead_or_404(db, lead_id))
+        job.queue_removed_at = job.updated_at = _now()
+        job.queue_removed_by = _actor(user)
+        db.commit()
+        log_event(lead_id, "invoice_queue_removed", f"Taken off the Invoice Queue by {job.queue_removed_by}")
+        return {"ok": True}
+    finally:
+        db.close()
+
+
+@router.post("/invoice-queue/{lead_id}/restore")
+def restore(lead_id: str, user: dict = Depends(require_perm("invoice_queue"))):
+    """Put a removed card back where it was."""
+    db = get_db()
+    try:
+        job = db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == lead_id).first()
+        if job and job.queue_removed_at:
+            job.queue_removed_at = job.queue_removed_by = ""
+            job.updated_at = _now()
+            db.commit()
+            log_event(lead_id, "invoice_queue_restored", f"Put back on the Invoice Queue by {_actor(user)}")
         return {"ok": True}
     finally:
         db.close()

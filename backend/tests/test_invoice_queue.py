@@ -232,3 +232,44 @@ def test_a_250_paid_on_quickbooks_counts_as_the_deposit(db):
     r = _stage(db, lead)
     assert r["stage"] == "ready" and r["deposit"] == "paid" and r["paid"] == 250 and r["due"] == 1030.11
     assert iq.suggest_invoice(db, lead.id)["credit"] == 250
+
+
+def test_a_card_can_be_taken_off_the_queue_and_put_back(db, monkeypatch):
+    from database import CustomerPayment, PayLink
+    lead = _lead(db, "Test Card")
+    _link(db, lead, status="paid", total=120000)
+    _paid(db, lead, "deposit", 25000)
+    monkeypatch.setattr(iq, "get_db", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    who = {"name": "Alan", "role": "admin"}
+
+    def on_page():
+        return any(r["lead_id"] == lead.id for s in iq.invoice_queue(user=who)["stages"] for r in s["rows"])
+
+    assert on_page()
+    iq.remove(lead.id, user=who)
+    page = iq.invoice_queue(user=who)
+    assert not on_page() and [r["removed_by"] for r in page["removed"] if r["lead_id"] == lead.id] == ["Alan"]
+    # Only the card went: the link, the payment and the row the calendar reads stay.
+    assert db.query(PayLink).filter(PayLink.lead_id == lead.id).count() == 1
+    assert db.query(CustomerPayment).filter(CustomerPayment.lead_id == lead.id).count() == 1
+    assert _stage(db, lead)["stage"] == "deposit_paid"
+    iq.restore(lead.id, user=who)
+    assert on_page()
+
+
+def test_a_removed_card_comes_back_when_money_moves(db, monkeypatch):
+    from database import CompanyCamJob
+    monkeypatch.setattr(iq, "get_db", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    who = {"name": "Alan", "role": "admin"}
+    finished, billed = _lead(db, "Finished Later"), _lead(db, "Billed Later")
+    for l in (finished, billed):
+        _link(db, l, status="paid", total=120000)
+        iq.remove(l.id, user=who)
+        assert _stage(db, l)["removed"]
+    db.query(CompanyCamJob).filter(CompanyCamJob.lead_id == finished.id).first().completed_at = "2099-01-01T00:00:00+00:00"
+    db.commit()
+    assert not _stage(db, finished)["removed"] and _stage(db, finished)["stage"] == "ready"
+    _link(db, billed, kind="balance", cents=95000, created="2099-01-01T00:00:00+00:00")
+    assert not _stage(db, billed)["removed"]

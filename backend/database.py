@@ -2080,6 +2080,10 @@ class CompanyCamJob(Base):
     closed_at = Column(Text, default="")
     closed_by = Column(Text, default="")
     closed_how = Column(Text, default="")
+    # Taken off the Invoice Queue by hand (Alan, 2026-12-16). Only the card
+    # goes: the customer, the payments and the calendar stay as they are.
+    queue_removed_at = Column(Text, default="")
+    queue_removed_by = Column(Text, default="")
 
     created_at = Column(Text, default="")
     updated_at = Column(Text, default="")
@@ -5774,6 +5778,9 @@ def _run_migrations():
             ("closed_at", "TEXT DEFAULT ''"),
             ("closed_by", "TEXT DEFAULT ''"),
             ("closed_how", "TEXT DEFAULT ''"),
+            # Taken off the Invoice Queue by hand (Alan, 2026-12-16).
+            ("queue_removed_at", "TEXT DEFAULT ''"),
+            ("queue_removed_by", "TEXT DEFAULT ''"),
             # The picket length the cleaner measured (Alan, 2026-10-27).
             ("picket_length_ft", "DOUBLE PRECISION DEFAULT 0"),
         ):
