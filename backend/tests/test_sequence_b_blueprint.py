@@ -883,21 +883,25 @@ def test_8_photo_file_matches_the_blueprint():
 
 
 def test_9_switches_from_christmas_to_new_years_on_dec_22(db):
-    for promo in (promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026):
+    for promo in (promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026, promotions.JANUARY_2027):
         row = promotions.create_version(db, dict(promo), actor="alan")
         promotions.approve(db, row, actor="alan", owner=True)
     db.commit()
     assert promotions.active(db, ct(2026, 12, 21, 10, 0))["promo_id"] == "christmas-2026"
     assert promotions.active(db, ct(2026, 12, 22, 10, 0))["promo_id"] == "new-years-2026"
-    assert promotions.active(db, ct(2026, 12, 31, 23, 0))["promo_id"] == "new-years-2026"
-    assert promotions.active(db, ct(2027, 1, 1, 10, 0)) is None
+    assert promotions.active(db, ct(2026, 12, 29, 23, 59))["promo_id"] == "new-years-2026"
+    assert promotions.active(db, ct(2026, 12, 30, 0, 0))["promo_id"] == "second-coat-january-2027"
+    assert promotions.active(db, ct(2027, 2, 1, 10, 0)) is None
 
 
 def test_second_coat_deadline_and_older_wording():
     from services import second_coat as sc
     assert sc.deal(ct(2026, 12, 21, 23, 0)) is sc.CHRISTMAS
     assert sc.deal(ct(2026, 12, 22, 0, 30)) is sc.NEW_YEARS
-    assert sc.deal(ct(2027, 1, 1, 0, 30)) is None
+    assert sc.deal(ct(2026, 12, 29, 23, 59)) is sc.NEW_YEARS
+    assert sc.deal(ct(2026, 12, 30, 0, 0)) is sc.JANUARY
+    assert sc.deal(ct(2027, 1, 31, 23, 59)) is sc.JANUARY
+    assert sc.deal(ct(2027, 2, 1, 0, 0)) is None
     vm = "Right now we're including a second coat of stain for free if you book by Christmas, Friday, December 25."
     assert sc.localize(vm, ct(2026, 12, 21, 12, 0)) == vm
     assert sc.localize(vm, ct(2026, 12, 22, 12, 0)) == (
@@ -907,7 +911,8 @@ def test_second_coat_deadline_and_older_wording():
     from services import followup_engine as fe
     assert "Friday, December 25" in fe.current_offer(ct(2026, 12, 15, 9, 0))
     assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 22, 9, 0))
-    assert fe.current_offer(ct(2027, 1, 1, 9, 0)) == ""
+    assert "Sunday, January 31" in fe.current_offer(ct(2027, 1, 1, 9, 0))
+    assert fe.current_offer(ct(2027, 2, 1, 0, 0)) == ""
 
 
 def test_follow_ups_say_mr_or_mrs_and_the_last_name_when_we_know():

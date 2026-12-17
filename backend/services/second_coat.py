@@ -2,8 +2,7 @@
 
 Through Monday, December 21 (Houston) the deal is "book by Christmas,
 Friday, December 25". From Tuesday, December 22 it is "book by New Year's,
-Thursday, December 31". After December 31 there is no deal and nothing
-quotes one.
+Thursday, December 31". On December 30 the deadline moves to Sunday, January 31, 2027.
 
 Every place that speaks the deadline asks here, so they all switch on the
 same day: the follow-up texts, Stella's prompts and playbook, the estimate
@@ -22,6 +21,9 @@ CHRISTMAS = {"occasion": "Christmas", "by": "Christmas, Friday, December 25",
              "weekday_date": "Friday, December 25", "last_day": date(2026, 12, 25)}
 NEW_YEARS = {"occasion": "New Year's", "by": "New Year's, Thursday, December 31",
              "weekday_date": "Thursday, December 31", "last_day": date(2026, 12, 31)}
+JANUARY = {"occasion": "January 31", "by": "Sunday, January 31",
+           "weekday_date": "Sunday, January 31", "last_day": date(2027, 1, 31)}
+JANUARY_SWITCH = date(2026, 12, 30)
 SWITCH_DAY = date(2026, 12, 22)
 
 
@@ -33,8 +35,10 @@ def deal(now: Optional[datetime] = None) -> Optional[dict]:
     d = today(now)
     if d < SWITCH_DAY:
         return CHRISTMAS
-    if d <= NEW_YEARS["last_day"]:
+    if d < JANUARY_SWITCH:
         return NEW_YEARS
+    if d <= JANUARY["last_day"]:
+        return JANUARY
     return None
 
 
@@ -53,7 +57,27 @@ _SWAPS = (
 
 def localize(text: str, now: Optional[datetime] = None) -> str:
     """Text written for the Christmas deadline, as it should read today."""
-    if not text or today(now) < SWITCH_DAY:
+    active = deal(now)
+    if not text or active is CHRISTMAS:
+        return text
+    if active is None:
+        return (text.replace("second coat free through Christmas", "second coat promotion ended")
+                .replace("Through Christmas we include a free second coat when you book by Friday, December 25.", "")
+                .replace("a second coat of stain for free if you book by Christmas, Friday, December 25",
+                         "no free second coat promotion"))
+    text = text.replace("Through Christmas we include a free second coat when you book by Friday, December 25.",
+                        f"Book by {active['weekday_date']} and get a free second coat.")
+    if active is JANUARY:
+        for old, new in (
+            ("by New Year's, Thursday, December 31", "by Sunday, January 31"),
+            ("by Christmas, Friday, December 25", "by Sunday, January 31"),
+            ("Thursday, December 31", "Sunday, January 31"),
+            ("Friday, December 25", "Sunday, January 31"),
+            ("Friday Dec 25", "Sunday Jan 31"), ("Thursday Dec 31", "Sunday Jan 31"),
+            ("through Christmas", "through January 31"), ("by Christmas", "by January 31"),
+            ("through New Year's", "through January 31"), ("by New Year's", "by January 31"),
+        ):
+            text = text.replace(old, new)
         return text
     for old, new in _SWAPS:
         text = text.replace(old, new)

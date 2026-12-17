@@ -1412,7 +1412,15 @@ def sequence_b_blueprint(user: dict = Depends(require_staff)):
         db.close()
 
     from services import second_coat
-    _draft = promotions.NEW_YEARS_2026 if second_coat.deal() is second_coat.NEW_YEARS else promotions.CHRISTMAS_2026
+    _deal = second_coat.deal()
+    if _deal is second_coat.JANUARY:
+        _draft = promotions.JANUARY_2027
+    elif _deal is second_coat.NEW_YEARS:
+        _draft = promotions.NEW_YEARS_2026
+    elif _deal is second_coat.CHRISTMAS:
+        _draft = promotions.CHRISTMAS_2026
+    else:
+        _draft = {"clauses": {}, "name": "No second coat offer"}
     preview_offer = {"clauses": _draft["clauses"], "name": _draft["name"]}
     from services import owner_letter
     from services import sequence_b_live as live
