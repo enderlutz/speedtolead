@@ -1286,6 +1286,32 @@ def update_contact_core_fields(
     return False
 
 
+def set_dnd(contact_id: str, location_id: str | None = None) -> bool:
+    """Turn on Do Not Disturb (every channel) for a contact who asked us to
+    stop (services/auto_lost.py). Only ever turns it ON: lifting a DND is a
+    person's call in GHL. Best-effort, 429-retried."""
+    if not contact_id:
+        return False
+    url = f"{GHL_BASE}/contacts/{contact_id}"
+    headers = _headers(location_id)
+    delay = 1.0
+    for attempt in range(3):
+        try:
+            r = _client.put(url, headers=headers, json={"dnd": True}, timeout=10)
+            if r.status_code == 429 and attempt < 2:
+                import time as _time
+                _time.sleep(delay)
+                delay *= 2
+                continue
+            r.raise_for_status()
+            logger.info(f"GHL DND on for contact {contact_id}")
+            return True
+        except Exception as e:
+            logger.error(f"GHL set_dnd failed for {contact_id}: {e}")
+            return False
+    return False
+
+
 def update_contact_custom_fields(
     contact_id: str,
     fields: dict[str, str | int | float],

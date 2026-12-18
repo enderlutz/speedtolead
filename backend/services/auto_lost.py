@@ -18,9 +18,13 @@ interested at the moment" as high confidence). "Too expensive", "not right
 now", "let me think about it" never close anyone: those stay on follow-ups.
 
 Never touched: anyone with money on record (Alan: a paid customer who cancels
-stays Closed Won at what they paid), anyone not on the sales board, anyone
-already won/closed. Moving to Closed lost stops every follow-up (sales_stage
-.transition). Alan gets one text per close with the reason, the customer's
+stays Closed Won at what they paid), anyone already won/closed or booked.
+Older leads from before the Sales board (no stage yet) count too and land
+on the board in Closed lost (2026-12-17). Moving to Closed lost stops every
+follow-up (sales_stage.transition) and every call-back; GHL's deal is set to
+Lost; "asked us to stop" (hospice, dying and "why do you keep calling me"
+included) is also do-not-contact and Do Not Disturb in GHL.
+Alan gets one text per close with the reason, the customer's
 words and the lead link; "Put back" on the lead page undoes it, with the
 follow-ups left paused for a person to resume (never on the board card).
 """
@@ -55,6 +59,7 @@ FINAL means a clear, settled decision, said plainly, and nothing later in the co
 - they are doing it themselves, decided ("we're doing it ourselves", "I'm gonna do it myself")
 - a plain no ("no thank you", "I'm not interested", "please cancel")
 - they asked us to stop contacting them ("take me off your list", "stop texting me")
+- they are upset that we keep calling or texting ("why do you keep calling me"), or they or a family member say they are in hospice, dying, gravely ill, or that the person has passed away: reason "opted_out", even if they never say the word stop
 
 NOT final (answer final=false):
 - maybe / might / probably / it depends / not sure / thinking about it / "I may do it myself"
@@ -75,8 +80,16 @@ def _now() -> datetime:
 
 
 def _on_board(lead) -> bool:
+    """Open on the Sales board, or an older lead from before the board
+    existed (blank stage, still open). Alan 2026-12-17: "for any residential
+    customer ... the reason she wasn't on it is because we didn't have the
+    sales board at the time." Closing one puts it on the board in Closed lost."""
     stage = (getattr(lead, "sales_stage", "") or "").strip()
-    return stage in OPEN_STAGES
+    if stage in OPEN_STAGES:
+        return True
+    # "contact" = a phone contact copied from GHL (another fence company, a
+    # supplier, a worker), not a homeowner's lead.
+    return stage == "" and (getattr(lead, "status", "") or "") not in ("won", "booked", "archived", "contact")
 
 
 def _has_money(db, lead) -> bool:
@@ -127,9 +140,49 @@ def close(db, lead, reason: str, *, quote: str = "", source: str = "", alert: bo
              reason=json.dumps({"reason": reason, "quote": quote[:200], "source": source, "runs": runs})[:4000])
     db.commit()
     logger.info("auto_lost: %s -> closed (%s) %s", lead.id, reason, quote[:80])
+    _wrap_up(db, lead, reason, quote)
     if alert:
         _tell_alan(lead, reason, quote)
     return True
+
+
+def _wrap_up(db, lead, reason: str, quote: str) -> None:
+    """Everything around the stage (Alan 2026-12-17, a customer in hospice
+    kept getting calls): call-backs off, GHL's deal matches the board, and
+    "asked us to stop" is do-not-contact everywhere. Each step on its own;
+    a failure never undoes the close."""
+    from services import callback_reminder, va_callbacks, ghl
+    from services import sales_stage as ss
+    why = f"Closed lost: {REASON_WORDS.get(reason, reason)}"
+    for step in (lambda: callback_reminder.cancel_pending(db, lead, why),
+                 lambda: va_callbacks.mark_done(db, lead, ACTOR, how="closed_lost")):
+        try:
+            step()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("auto_lost wrap-up step failed for %s", lead.id)
+    loc = getattr(lead, "ghl_location_id", "") or None
+    if reason == "opted_out":
+        try:
+            from services import contact_restrictions
+            contact_restrictions.record_preference(db, lead, "stop", actor=ACTOR, reason=(quote or why)[:500],
+                                                   source=ACTOR, commit=False)
+            fd = json.loads(lead.form_data or "{}")
+            said = f' They said: "{quote[:160]}"' if quote else ""
+            line = (f"{clock.now_ct().strftime('%m/%d %I:%M %p')} (system): DO NOT CONTACT. Asked us to stop.{said} "
+                    "Closed lost, call-backs cancelled, Do Not Disturb on in GHL.")
+            fd["notes"] = ((fd.get("notes") or "").rstrip() + "\n\n" + line).strip()
+            lead.form_data = json.dumps(fd)
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("auto_lost do-not-contact failed for %s", lead.id)
+        if getattr(lead, "ghl_contact_id", ""):
+            ghl.set_dnd(lead.ghl_contact_id, loc)
+    # Dashboard-owned leads reach GHL through the sales outbox; an older
+    # GHL-run lead's deal is set to Lost here so both boards match.
+    if not ss.is_dashboard_owned(lead) and getattr(lead, "ghl_opportunity_id", ""):
+        ghl.update_opportunity(lead.ghl_opportunity_id, location_id=loc, status="lost")
 
 
 def _tell_alan(lead, reason: str, quote: str) -> None:
@@ -138,8 +191,12 @@ def _tell_alan(lead, reason: str, quote: str) -> None:
     name = (getattr(lead, "contact_name", "") or "A customer").strip()
     words = f' They said: "{quote[:160]}"' if quote else ""
     link = f"{get_settings().frontend_url.rstrip('/')}/leads/{lead.id}"
+    if reason == "opted_out":
+        alert_alan(f"Moved to Closed lost: {name}, {REASON_WORDS.get(reason, reason)}.{words} "
+                   f"Do not contact: follow-ups and call-backs stopped, Do Not Disturb on in GHL. {link}")
+        return
     alert_alan(f"Moved to Closed lost: {name}, {REASON_WORDS.get(reason, reason)}.{words} "
-               f"Follow-ups stopped. Wrong? Open the lead and tap Put back (follow-ups stay paused until you resume them): {link}")
+               f"Follow-ups and call-backs stopped. Wrong? Open the lead and tap Put back (follow-ups stay paused until you resume them): {link}")
 
 
 def from_objections(db, lead, tags: list[dict], *, check=None) -> bool:

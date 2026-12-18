@@ -78,7 +78,7 @@ Categories:
 - went_elsewhere: hired another company, or already had it done
 - moving_selling: moving or selling the house
 - not_interested: no thanks, never mind, not interested, with no reason given
-- opt_out: asks us to stop texting or calling, or to be removed
+- opt_out: asks us to stop texting or calling, or to be removed. Also opt_out, with high confidence: upset that we keep calling or texting them ("why do you keep calling me"), or the customer or a family member says they are in hospice, dying, gravely ill, or that the person has passed away
 
 Not objections — never tag: questions about how to buy (colours, an HOA colour question that is not a blocker, which sides, weather, scheduling, how long it takes), compliments, scheduling logistics, complaints about work already done, anything staff said.
 

@@ -522,6 +522,8 @@ def _run_for_recording(db, recording, transcript_text: str) -> dict:
         return {"skipped": "not a live conversation"}
     if _paid(db, lead.id):
         return {"skipped": "already paid"}
+    if (lead.sales_stage or "") == "closed" or lead.do_not_contact:
+        return {"skipped": "closed lost or do not contact"}
     fd = {}
     try:
         fd = json.loads(lead.form_data or "{}")
@@ -736,6 +738,10 @@ def deal_closed(db, lead) -> bool:
     if lead is None:
         return False
     if (lead.status or "") in CLOSED_STATUSES or (lead.deposit_status or "") == "paid":
+        return True
+    # Closed lost / won on the Sales board, or do-not-contact (2026-12-17: an
+    # older lead kept its status "sent" and kept getting call-backs).
+    if (getattr(lead, "sales_stage", "") or "") in ("closed", "won") or getattr(lead, "do_not_contact", False):
         return True
     return _paid(db, lead.id)
 

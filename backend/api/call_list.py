@@ -23,7 +23,7 @@ import uuid
 import logging
 from datetime import datetime, timezone, timedelta, date
 from fastapi import APIRouter, HTTPException, Depends, Query
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 
 from database import (
     get_db, Lead, Estimate, CallTouch, CallDisposition, ScheduledJob, CallIntent,
@@ -207,6 +207,10 @@ def get_call_list(
             db.query(Lead)
             .filter(Lead.ghl_pipeline_stage_id.in_(list(CALL_LIST_STAGE_IDS)))
             .filter(Lead.pipeline_version == "v2")
+            # Closed lost / won on the Sales board and do-not-contact stay off
+            # (2026-12-17: a customer in hospice kept getting calls).
+            .filter(or_(Lead.sales_stage.is_(None), Lead.sales_stage.notin_(("closed", "won"))))
+            .filter(or_(Lead.do_not_contact.is_(None), Lead.do_not_contact.is_(False)))
             .all()
         )
 
