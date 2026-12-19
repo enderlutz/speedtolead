@@ -920,6 +920,17 @@ def get_lead(lead_id: str):
                 ed["proposal_viewed_at"] = prop["first_viewed_at"]
             est_list.append(ed)
 
+        # A new or changed address is checked with Google the first time the
+        # page opens (once per address), so a typo is caught before anyone
+        # measures the wrong house (2026-12-18).
+        try:
+            from services import address_check
+            if address_check.needs_check(lead):
+                address_check.check(db, lead)
+        except Exception:  # noqa: BLE001 - never break the page
+            db.rollback()
+            logger.exception("address check on open failed for %s", lead.id)
+
         result = lead.to_dict()
         result["estimates"] = est_list
         result["area"] = service_area_for_zip(lead.zip_code)
@@ -1205,6 +1216,39 @@ def set_lead_starred(lead_id: str, body: StarredUpdate, user: dict = Depends(req
     except Exception as e:
         db.rollback()
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        db.close()
+
+
+class AddressCheckAction(BaseModel):
+    action: str   # "use" = take Google's address, "keep" = what's on file is right
+
+
+@router.post("/leads/{lead_id}/address-check")
+def address_check_action(lead_id: str, body: AddressCheckAction, user: dict = Depends(require_staff)):
+    """The lead page's "Did they mean ...?" box (Alan, 2026-12-18). "use" puts
+    Google's address on the lead and the GHL contact and keeps what was typed;
+    "keep" says the address on file is right and stops asking."""
+    from services import address_check
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        actor = user.get("name") or user.get("sub") or "office"
+        if body.action == "use":
+            try:
+                address_check.use_suggestion(db, lead, actor)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        elif body.action == "keep":
+            address_check.keep_typed(db, lead, actor)
+        else:
+            raise HTTPException(status_code=400, detail="action is use or keep")
+        lead.updated_at = _now()
+        db.commit()
+        log_event(lead_id, "address_check", f"{body.action} by {actor}: {lead.address} {lead.zip_code or ''}".strip())
+        return lead.to_dict()
     finally:
         db.close()
 

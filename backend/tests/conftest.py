@@ -69,3 +69,9 @@ def _no_real_ghl(monkeypatch):
     import services.name_from_email as name_from_email
 
     monkeypatch.setattr(name_from_email, "check_lead_soon", lambda *a, **k: None)
+    # Opening a lead checks its address with Google (services/address_check.py).
+    # No test reaches Google: None = "no answer", so nothing is checked.
+    # tests/test_address_check.py passes its own candidates.
+    import services.geocoder as geocoder
+
+    monkeypatch.setattr(geocoder, "street_candidates", lambda *a, **k: None)

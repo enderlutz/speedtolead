@@ -14,6 +14,7 @@ const APPROVAL_REQUEST_ON = false;
 import FollowUpStatusPanel from "@/components/FollowUpStatusPanel";
 import AutoLostNote from "@/components/AutoLostNote";
 import CameInNote from "@/components/CameInNote";
+import AddressCheckNote from "@/components/AddressCheckNote";
 import { cn, formatCurrency, formatMonthly, formatDate, formatDateTime, timeAgo, errMessage, errName } from "@/lib/utils";
 import { ACCENT, accentForName, initials, type Accent } from "@/lib/accents";
 import { fireConfetti } from "@/lib/confetti";
@@ -1134,6 +1135,11 @@ export default function LeadDetail() {
     try {
       const updated = await api.updateContact(id, { [field]: value });
       setLead((prev) => (prev ? { ...prev, ...updated } : prev));
+      // A new address is checked with Google when the lead is read, so read
+      // it again: a typo shows "Did they mean ...?" right away.
+      if (field === "address" || field === "zip_code") {
+        api.getLead(id).then((l) => setLead(l)).catch(() => {});
+      }
       const saved = updated.contact_email || "";
       if (field === "contact_email" && saved && updated.email_ok === false) {
         toast.warning("That email doesn't look right. Check it with the customer.", { description: saved, duration: 12000 });
@@ -1780,6 +1786,9 @@ export default function LeadDetail() {
                         onSave={(v) => saveContactField("zip_code", v)} />
                     </div>
                   </div>
+                  {/* Google's read of the address (Alan, 2026-12-18): a typo
+                      sent the measuring map to the wrong place. */}
+                  <AddressCheckNote lead={lead} onChange={(l) => setLead((p) => (p ? { ...p, ...l } : p))} />
                   {/* The area line under the address is gone (Alan, 2026-11-03):
                       it's already in the header next to the ZIP. */}
                   {addressChase ? (

@@ -35,7 +35,7 @@ def _older_lead(db, status="sent", **kw):
     """A GHL-run lead from before the board: no sales stage, one call-back
     still waiting."""
     fd = {"callback_reminders": [{"recording_id": "r1", "scheduled": True, "ghl_message_id": "m1",
-                                  "when": (NOW + timedelta(days=1)).isoformat()}]}
+                                  "when": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}]}  # real clock: pending_reminders reads it
     lead = Lead(id=str(uuid.uuid4()), contact_name="Pat Older", address="2 Test St", sales_owner="ghl",
                 sales_stage="", status=status, ghl_contact_id=f"c-{uuid.uuid4().hex[:6]}",
                 ghl_opportunity_id="opp-1", ghl_location_id="loc-1", form_data=json.dumps(fd), **kw)

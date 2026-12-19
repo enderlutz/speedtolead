@@ -390,9 +390,9 @@ export interface Lead {
   contact_email: string;
   address: string;
   zip_code: string;
-  /** Geocoded by the background map loop; 0 when it hasn't run or the
-   *  address couldn't be resolved. The backend has always returned these
-   *  (Lead.to_dict) — they were just never declared here. */
+  /** The house's saved map point; 0 when it hasn't been found yet. Sent by
+   *  Lead.to_dict since 2026-12-18 (before that the lead page never got it
+   *  and the measuring map looked the typed address up again). */
   lat: number;
   lng: number;
   area?: string | null;
@@ -1560,6 +1560,10 @@ export const api = {
   /** Toggle a lead's top-priority star. Admin-only (server-enforced). */
   setLeadStarred: (id: string, starred: boolean) =>
     request<Lead>(`/api/leads/${id}/starred`, { method: "POST", body: JSON.stringify({ starred }) }),
+  /** The "Did they mean ...?" address box: "use" takes Google's address
+   *  (lead + GHL contact), "keep" says the one on file is right. */
+  addressCheck: (id: string, action: "use" | "keep") =>
+    request<Lead>(`/api/leads/${id}/address-check`, { method: "POST", body: JSON.stringify({ action }) }),
 
   // FenceScope guided video-estimate capture.
   issueVideoLink: (leadId: string) =>

@@ -425,6 +425,12 @@ async def _map_geocode_loop():
             await asyncio.to_thread(auto_geocode_new_leads)
         except Exception as e:
             logger.error(f"Map geocode loop error: {e}")
+        try:
+            # New or changed addresses checked with Google (Alan, 2026-12-18).
+            from services.address_check import sweep
+            await asyncio.to_thread(sweep)
+        except Exception as e:
+            logger.error(f"Address check sweep error: {e}")
         await asyncio.sleep(300)
 
 

@@ -77,6 +77,11 @@ INBOUND_NEW_LEADS = "inbound_new_leads_on"
 # text with their receipt, plus their fence photos and the Google review link
 # when the invoice asks for one (services/paid_thanks.py). Off = no text.
 PAID_THANKS_TEXT = "paid_thanks_text_on"
+# 2026-12-18 (Alan): a mistyped address gets fixed by itself when Google is
+# sure it's the same house (same house number, a near spelling of the street),
+# on the lead and the GHL contact, with what they typed kept on the lead
+# (services/address_check.py). Off = the lead page only suggests the fix.
+ADDRESS_AUTOFIX = "address_autofix_on"
 
 # Numeric settings (system_config), not switches.
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
@@ -104,6 +109,7 @@ _DEFAULTS = {
     AUTO_CLOSED_LOST: "false",
     INBOUND_NEW_LEADS: "false",
     PAID_THANKS_TEXT: "false",
+    ADDRESS_AUTOFIX: "false",
 }
 
 

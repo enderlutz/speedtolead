@@ -137,3 +137,83 @@ def extract_zip(address: str) -> str:
 
     result = geocode_address(address)
     return result["zip_code"] if result else ""
+
+
+_HOUSTON_BOX = (28.9, 30.6, -96.2, -94.5)   # same as _HOME_BOUNDS
+
+
+def _parts(result: dict) -> dict:
+    """The pieces of one Google result: house number, street, city, ZIP."""
+    out = {"street_number": "", "route": "", "route_long": "", "city": "", "zip_code": ""}
+    for c in result.get("address_components", []):
+        types = c.get("types", [])
+        if "street_number" in types:
+            out["street_number"] = c.get("long_name", "")
+        elif "route" in types:
+            out["route"] = c.get("short_name", "")
+            out["route_long"] = c.get("long_name", "")
+        elif "locality" in types:
+            out["city"] = c.get("long_name", "")
+        elif "postal_code" in types:
+            out["zip_code"] = c.get("short_name", "")
+    return out
+
+
+def street_candidates(address: str, zip_code: str = "", api_key: str | None = None) -> list[dict] | None:
+    """The houses a typed address could mean: Google's street-level match
+    with the ZIP, then without it (kept to Texas, biased to Houston).
+
+    Only a street-level match counts (a house number and a street), so a
+    wrong ZIP can't settle on the ZIP's centre. Both are returned because a
+    wrong ZIP can still produce a confident match on a different street; the
+    caller picks the one that matches what was typed (2026-12-18:
+    "24816 bramblewod lane 77429" is 24816 Bramblewood Ln, Waller 77484)."""
+    settings = get_settings()
+    api_key = api_key or settings.google_maps_api_key or settings.google_maps_browser_key
+    street = (address or "").strip()
+    if not api_key:
+        return None          # no key here: nothing was checked
+    if not street:
+        return []
+    z = (zip_code or "").strip()[:5] or zip_in_address(street)
+    q = street if re.search(r"\bTX\b|texas", street, re.I) else f"{street}, {_HOME_STATE}"
+    failed = False
+
+    def _ask(with_zip: bool) -> dict | None:
+        nonlocal failed
+        comps = ["country:US"] + ([f"postal_code:{z}"] if with_zip else [f"administrative_area:{_HOME_STATE}"])
+        text = f"{q} {z}" if with_zip and z and z not in q else q
+        try:
+            r = httpx.get("https://maps.googleapis.com/maps/api/geocode/json",
+                          params={"address": text, "key": api_key, "components": "|".join(comps), "bounds": _HOME_BOUNDS},
+                          timeout=10)
+            r.raise_for_status()
+            data = r.json()
+        except Exception as e:  # noqa: BLE001
+            logger.error(f"Street geocode failed for '{text}': {e}")
+            failed = True
+            return None
+        if data.get("status") not in ("OK", "ZERO_RESULTS"):
+            failed = True     # quota, bad key: not an answer about the address
+        res = _first_home_state_result(data)
+        if not res:
+            return None
+        p = _parts(res)
+        if not (p["street_number"] and p["route"]):
+            return None
+        loc = res["geometry"]["location"]
+        lo_lat, hi_lat, lo_lng, hi_lng = _HOUSTON_BOX
+        return {**p, "lat": loc["lat"], "lng": loc["lng"],
+                "formatted_address": res.get("formatted_address", ""),
+                "location_type": (res.get("geometry") or {}).get("location_type", ""),
+                "partial_match": bool(res.get("partial_match")),
+                "in_houston": lo_lat <= loc["lat"] <= hi_lat and lo_lng <= loc["lng"] <= hi_lng}
+
+    out: list[dict] = []
+    for with_zip in ([True, False] if z else [False]):
+        c = _ask(with_zip)
+        if c and not any(o["street_number"] == c["street_number"] and o["route"] == c["route"] for o in out):
+            out.append(c)
+    if not out and failed:
+        return None
+    return out

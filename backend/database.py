@@ -326,6 +326,11 @@ class Lead(Base):
             "contact_email": self.contact_email,
             "address": self.address,
             "zip_code": self.zip_code,
+            # The house's saved map point. The lead page's measuring map opens
+            # on it; without it the map looked the typed address up again and
+            # a typo sent it to the wrong place (2026-12-18).
+            "lat": float(self.lat or 0),
+            "lng": float(self.lng or 0),
             "service_type": self.service_type,
             "price_uplift_pct": float(self.price_uplift_pct or 0),
             "status": self.status,
