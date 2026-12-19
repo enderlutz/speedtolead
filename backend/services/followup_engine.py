@@ -650,6 +650,30 @@ FAMILY_STOP_REASONS = ("paid", "won", "closed", "dnc", "dnd", "completed")
 SMS_OPT_OUT_FOOTER = "Reply STOP to opt out"
 EMAIL_OPT_OUT_FOOTER = "If you'd rather not get these emails, reply UNSUBSCRIBE and we will stop."
 _RESCHEDULED_PREFIX = "rescheduled:"
+# A held touch moved to a day's opening goes up to this many minutes after it,
+# fixed per run, so a morning's catch-up touches don't all go on the same minute.
+OPENING_SPREAD_MIN = 60
+
+
+def _opening_spread(run) -> timedelta:
+    import hashlib
+    h = hashlib.sha256(str(getattr(run, "id", "") or "").encode()).hexdigest()
+    return timedelta(minutes=int(h[:8], 16) % OPENING_SPREAD_MIN)
+
+
+def _approved_slot(run, when: datetime) -> datetime:
+    """The next moment a held A/B touch may go: `when` itself if the approved
+    contact hours (services/contact_hours.py: weekdays 8-7:30, Saturday 10-6,
+    Sunday 11-5, Houston) are open then, else the next opening plus this run's
+    spread. UTC. The broader legal window in eligibility.py still gates every
+    send on top of this (Alan, 2026-12-19: held texts went at 8 AM Saturday)."""
+    from services import contact_hours
+    slot = contact_hours.next_open(when)
+    opening, _ = contact_hours.window(slot)
+    if slot <= opening:
+        slot = contact_hours.next_open(slot + _opening_spread(run))
+    return slot.astimezone(timezone.utc)
+
 
 # Run ids that already sent (or created a call task) in the current tick.
 _SENT_THIS_TICK: set[str] = set()
@@ -1242,10 +1266,10 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
             outcome = f"blocked_ineligible:{reason}"
             if reason in ("quiet_hours", "daily_cap"):
                 if reason == "quiet_hours":
-                    slot = eligibility.next_open_slot(now)
+                    slot = _approved_slot(run, now)
                 else:
                     _, day_end = eligibility.central_day_bounds(now)
-                    slot = eligibility.next_open_slot(_parse_iso(day_end))
+                    slot = _approved_slot(run, _parse_iso(day_end))
                 slot_iso = slot.astimezone(timezone.utc).isoformat()
                 run.next_due_at = slot_iso
                 run.paused_reason = f"{_RESCHEDULED_PREFIX}{pos}:{slot_iso}"
@@ -1265,6 +1289,21 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
                 return
             _family_advance(run, step, positions)  # e.g. no_email: skip this touch only
             continue
+
+        # 3a. Approved contact hours (narrower than the legal window above): a
+        # customer touch that comes due while we're closed (a catch-up at 8 AM
+        # Saturday, say) waits for the next opening plus this run's spread.
+        # Call tasks keep their own paused-clock timing.
+        if kind != "call_task":
+            from services import contact_hours
+            if not contact_hours.is_open(now):
+                slot_iso = _approved_slot(run, now).isoformat()
+                run.next_due_at = slot_iso
+                run.paused_reason = f"{_RESCHEDULED_PREFIX}{pos}:{slot_iso}"
+                _family_event(db, run, "rescheduled",
+                              {**base, "reason": "outside_contact_hours", "to": slot_iso},
+                              outcome="blocked_ineligible:outside_contact_hours")
+                return
 
         if kind in ("sms", "email") and not lead.ghl_contact_id and not shadow:
             if _claim_step(db, run, step, "step_blocked", {**base, "reason": "no_ghl_contact"},

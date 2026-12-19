@@ -414,8 +414,10 @@ def test_quiet_hours_reschedules_instead_of_skipping(db, clock, sends):
     assert sends == []
     db.refresh(run)
     assert run.current_step == 2
-    assert run.next_due_at == datetime(2026, 12, 3, 14, 0, tzinfo=timezone.utc).isoformat()  # 8 AM Central
-    clock.now = datetime(2026, 12, 3, 14, 5, tzinfo=timezone.utc)
+    # 8 AM Central (the approved weekday opening) plus this run's spread (under an hour)
+    slot = datetime.fromisoformat(run.next_due_at)
+    assert datetime(2026, 12, 3, 14, 0, tzinfo=timezone.utc) <= slot < datetime(2026, 12, 3, 15, 0, tzinfo=timezone.utc)
+    clock.now = slot
     _tick(db, run)
     assert len(sends) == 1
 
