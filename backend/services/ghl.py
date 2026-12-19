@@ -182,6 +182,17 @@ def _headers(location_id: str | None = None, api_key: str | None = None) -> dict
 
 # --- Contact fetching ---
 
+def newest_contacts(location_id: str, n: int = 20) -> list[dict]:
+    """GHL's newest-added contacts, one request (the first page of
+    get_contacts, which is newest-added first). Raises on an HTTP failure."""
+    r = _client.get(
+        f"{GHL_BASE}/contacts/", headers=_headers(location_id),
+        params={"locationId": location_id, "limit": max(1, min(int(n), 100))}, timeout=15,
+    )
+    r.raise_for_status()
+    return r.json().get("contacts", []) or []
+
+
 def get_contacts(location_id: str, max_contacts: int = 10000) -> list[dict]:
     """Every contact in a location, newest-added first (GHL's own order).
 

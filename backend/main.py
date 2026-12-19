@@ -126,6 +126,28 @@ async def _contact_mirror_loop():
         await asyncio.sleep(300)
 
 
+NEW_CONTACT_POLL_SECONDS = 30
+
+
+async def _new_contacts_loop():
+    """Background task: every 30 seconds, save GHL's newest few contacts.
+
+    The full mirror above runs every 5 minutes, so a brand-new lead could be
+    missing from the dashboard for ~5½ minutes. On 2026-12-19 a new lead was
+    called in that gap while the Contacts list still showed the previous
+    lead on top. One GHL request per account per round (~2,900 a day for
+    Sterling) against a 200,000 daily cap.
+    """
+    await asyncio.sleep(45)
+    while True:
+        try:
+            from services.contact_mirror import sync_newest_all_locations
+            await asyncio.to_thread(sync_newest_all_locations)
+        except Exception as e:
+            logger.error(f"New-contact check error: {e}")
+        await asyncio.sleep(NEW_CONTACT_POLL_SECONDS)
+
+
 async def _nudge_loop():
     """Background task: nudge Alan + Olga every 5 minutes about pending leads."""
     await asyncio.sleep(180)
@@ -942,6 +964,7 @@ async def lifespan(app: FastAPI):
     # contact an inert lead row) so the message and call pollers can reach
     # people who never had an opportunity card — 469 of 1,972 on 2026-09-29.
     contact_mirror = asyncio.create_task(_contact_mirror_loop())
+    new_contacts = asyncio.create_task(_new_contacts_loop())
     objection_scan = asyncio.create_task(_objection_scan_loop())
     sms_worker = asyncio.create_task(_sms_worker_loop())
     weekly = asyncio.create_task(_weekly_reminder_loop())
@@ -1003,6 +1026,7 @@ async def lifespan(app: FastAPI):
     if msg_poller is not None:
         msg_poller.cancel()
     contact_mirror.cancel()
+    new_contacts.cancel()
     objection_scan.cancel()
     sms_worker.cancel()
     weekly.cancel()

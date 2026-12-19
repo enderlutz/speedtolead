@@ -240,6 +240,34 @@ function EstimateBadge({ c }: { c: ContactRow }) {
   );
 }
 
+/** The list keeps itself current (Alan, 2026-12-19): a new lead was called
+ *  while this page still showed the lead before it on top, and the voicemail
+ *  gave the wrong customer's address. It re-reads every 30 seconds and when
+ *  you come back to the tab, without a spinner or a scroll jump. */
+const LIVE_REFRESH_MS = 30_000;
+/** How long a lead wears the "Just came in" tag after their form fill. */
+const JUST_CAME_IN_MIN = 30;
+
+function minutesAgo(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  return Math.max(0, Math.floor((Date.now() - t) / 60_000));
+}
+
+/** Green "Just came in" tag on a lead whose latest form fill is under 30
+ *  minutes old, so the brand-new one is never mistaken for the row below. */
+function JustCameIn({ c }: { c: ContactRow }) {
+  const m = minutesAgo(c.last_intake_at || c.date_added);
+  if (m === null || m >= JUST_CAME_IN_MIN) return null;
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
+      Just came in · {m < 1 ? "now" : `${m} min ago`}
+    </span>
+  );
+}
+
 /** Where they are and what to do next, in words (Alan, 2026-10-12). Hot =
  *  act now, warm = soon, cold = waiting. */
 function NextStep({ s, big }: { s: ContactRow["next_step"]; big?: boolean }) {
@@ -317,25 +345,61 @@ function SterlingContacts() {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
 
+  // Only the newest read may land: a slow background refresh must never
+  // overwrite the page after a filter or search changed.
+  const reqId = useRef(0);
+  const fetchPage = useCallback(() => api.listContacts({
+    q: search || undefined,
+    estimate: estimate === "all" ? undefined : estimate,
+    sort,
+    limit: PAGE_SIZE,
+    offset,
+  }), [search, estimate, sort, offset]);
+
   const load = useCallback(async () => {
+    const id = ++reqId.current;
     setLoading(true);
     setError("");
     try {
-      const page = await api.listContacts({
-        q: search || undefined,
-        estimate: estimate === "all" ? undefined : estimate,
-        sort,
-        limit: PAGE_SIZE,
-        offset,
-      });
+      const page = await fetchPage();
+      if (id !== reqId.current) return;
       setRows(page.contacts);
       setTotal(page.total);
     } catch (e) {
+      if (id !== reqId.current) return;
       setError(e instanceof Error ? e.message : "Could not load contacts");
     } finally {
-      setLoading(false);
+      if (id === reqId.current) setLoading(false);
     }
-  }, [search, estimate, sort, offset]);
+  }, [fetchPage]);
+
+  // Background refresh: same page, no spinner, rows swapped in place. A
+  // failed read leaves the list as it was.
+  const refreshQuietly = useCallback(async () => {
+    if (document.visibilityState !== "visible") return;
+    const id = ++reqId.current;
+    try {
+      const page = await fetchPage();
+      if (id !== reqId.current) return;
+      setRows(page.contacts);
+      setTotal(page.total);
+    } catch {
+      /* keep what is on screen */
+    }
+    api.getContactStats().then(setStats).catch(() => {});
+  }, [fetchPage]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => { void refreshQuietly(); }, LIVE_REFRESH_MS);
+    const onBack = () => { if (document.visibilityState === "visible") void refreshQuietly(); };
+    document.addEventListener("visibilitychange", onBack);
+    window.addEventListener("focus", onBack);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onBack);
+      window.removeEventListener("focus", onBack);
+    };
+  }, [refreshQuietly]);
 
   const patchRow = useCallback((leadId: string, patch: Partial<ContactRow>) => {
     setRows((prev) => prev.map((r) => (r.lead_id === leadId ? { ...r, ...patch } : r)));
@@ -592,6 +656,7 @@ function SterlingContacts() {
                   ) : c.texts_bouncing ? (
                     <Badge variant="outline" className="border-amber-400 text-amber-700">texts bouncing</Badge>
                   ) : null}
+                  <JustCameIn c={c} />
                   {c.intake_count > 1 ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-gold/20 px-1.5 text-[10px] font-semibold text-bronze">
                       <RotateCcw className="h-2.5 w-2.5" /> came back ×{c.intake_count}
@@ -651,6 +716,7 @@ function SterlingContacts() {
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-medium">{c.name || "(no name)"}</span>
+                    <JustCameIn c={c} />
                     {c.opted_out ? (
                       <Badge
                         variant="destructive" className="gap-1"
