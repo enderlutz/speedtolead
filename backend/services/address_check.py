@@ -34,6 +34,7 @@ _SUFFIX = {
     "boulevard": "blvd", "avenue": "ave", "trail": "trl", "place": "pl", "parkway": "pkwy",
     "terrace": "ter", "cove": "cv", "highway": "hwy", "bend": "bnd", "hollow": "holw",
     "crossing": "xing", "point": "pt", "ridge": "rdg", "springs": "spgs", "square": "sq",
+    "freeway": "fwy", "expressway": "expy",
     "north": "n", "south": "s", "east": "e", "west": "w",
 }
 SAME_STREET = 0.75   # spelling closeness for "the same street, mistyped"
@@ -48,10 +49,22 @@ def _norm(street: str) -> str:
     return " ".join(_SUFFIX.get(w, w) for w in words)
 
 
+_UNIT = re.compile(r"\s*(?:#\s*|\b(?:apt|apartment|unit|ste|suite)\.?\s*#?\s*)([a-z0-9-]+)\.?", re.I)
+
+
+def unit_of(address: str) -> str:
+    """The apartment or unit typed with the street ("Katy Freeway#12" -> "12")."""
+    m = _UNIT.search((address or "").partition(",")[0])
+    return m.group(1) if m else ""
+
+
 def split_street(address: str) -> tuple[str, str, bool]:
-    """(house number, street, had a city part) from what was typed."""
+    """(house number, street, had a city part) from what was typed. An
+    apartment or unit number is left out (see unit_of): Google's street
+    never has it, and it isn't part of the street's spelling."""
     a = (address or "").strip()
     first, _, rest = a.partition(",")
+    first = _UNIT.sub(" ", first)
     m = re.match(r"\s*(\d+[a-zA-Z]?)\s+(.*)", first)
     num, street = (m.group(1), m.group(2)) if m else ("", first)
     # A ZIP or "TX" typed on the street line, after the street (never the
@@ -74,12 +87,20 @@ def _state(lead) -> dict:
     return s if isinstance(s, dict) else {}
 
 
+# Bump when the reading changes, so the unsure answers ("check", "not_found")
+# are read again; sure ones aren't (2: apartment numbers, Freeway = Fwy).
+VERSION = 2
+
+
 def needs_check(lead) -> bool:
     # No house number = no house to check yet: Ask for Address handles those,
     # and Google's "closest house" for a bare street would be a guess.
     if not split_street(lead.address or "")[0]:
         return False
-    return _state(lead).get("for") != fingerprint(lead.address, lead.zip_code)
+    st = _state(lead)
+    if st.get("for") != fingerprint(lead.address, lead.zip_code):
+        return True
+    return st.get("status") in ("check", "not_found") and st.get("v", 1) < VERSION
 
 
 def decide(address: str, zip_code: str, candidates: list[dict]) -> dict:
@@ -95,6 +116,9 @@ def decide(address: str, zip_code: str, candidates: list[dict]) -> dict:
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
     same_num, ratio, best = scored[0]
     line = f'{best["street_number"]} {best["route"]}'
+    unit = unit_of(address)
+    if unit:
+        line = f"{line} #{unit}"      # a fix never drops their apartment number
     if had_city and best.get("city"):
         line = f'{line}, {best["city"]}'
     suggestion = {"address": line, "zip_code": best.get("zip_code", ""), "city": best.get("city", ""),
@@ -167,7 +191,7 @@ def check(db, lead, *, candidates_fn=None) -> dict:
     except (TypeError, ValueError):
         fd = {}
     prev_for = _state(lead).get("for")
-    state = {"for": fingerprint(address, zip_code), "at": _now(),
+    state = {"for": fingerprint(address, zip_code), "at": _now(), "v": VERSION,
              "status": {"fix": "suggest"}.get(d["status"], d["status"])}
     if s and state["status"] in ("suggest", "check"):
         state["suggestion"] = s
@@ -175,7 +199,9 @@ def check(db, lead, *, candidates_fn=None) -> dict:
     lead.form_data = json.dumps(fd)
     # The house's map point follows the address: a sure match moves the pin,
     # and a changed address never keeps the old house's pin.
-    if d["status"] == "ok" and s:
+    # Only when there's no point yet: Google's point for a townhouse can be
+    # the one across the drive (2026-12-18), and a point someone set stays.
+    if d["status"] == "ok" and s and not (lead.lat and lead.lng):
         lead.lat, lead.lng, lead.geocoded_at = float(s["lat"]), float(s["lng"]), _now()
     elif prev_for and prev_for != state["for"]:
         lead.lat, lead.lng = 0.0, 0.0   # the old pin was the old address's house

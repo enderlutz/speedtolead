@@ -187,3 +187,26 @@ def test_opening_the_lead_checks_it(db, monkeypatch):
     out = get_lead(lead.id)
     fd = out["form_data"] if isinstance(out["form_data"], dict) else json.loads(out["form_data"])
     assert fd["address_check"]["status"] == "suggest"
+
+
+def test_apartment_number_is_kept_and_freeway_matches():
+    katy = [_cand(num="8810", route="Katy Fwy", zip_code="77024", city="Houston", lat=29.78, lng=-95.46)]
+    assert address_check.split_street("8810 Katy Freeway#12") == ("8810", "Katy Freeway", False)
+    assert address_check.decide("8810 Katy Freeway#12", "77024", katy)["status"] == "ok"
+    d = address_check.decide("8810 Katy Frewy Apt 12", "77024", katy)
+    assert d["status"] == "fix" and d["suggestion"]["address"] == "8810 Katy Fwy #12"
+
+
+def test_ok_never_moves_a_point_already_saved(db):
+    lead = _lead(db, address="24816 Bramblewood Ln", zip_code="77484", lat=29.5, lng=-95.5)
+    assert address_check.check(db, lead, candidates_fn=lambda a, z: TYPO)["status"] == "ok"
+    assert (lead.lat, lead.lng) == (29.5, -95.5)
+
+
+def test_unsure_answers_are_read_again_after_an_update(db):
+    lead = _lead(db, address="8810 Katy Freeway#12", zip_code="77024",
+                 form_data={"address_check": {"for": "8810 katy freeway#12|77024", "status": "check"}})
+    assert address_check.needs_check(lead)
+    katy = [_cand(num="8810", route="Katy Fwy", zip_code="77024", city="Houston")]
+    assert address_check.check(db, lead, candidates_fn=lambda a, z: katy)["status"] == "ok"
+    assert not address_check.needs_check(lead)
