@@ -3,7 +3,7 @@ import HoustonClock from "@/components/HoustonClock";
 import LangSwitch from "@/components/LangSwitch";
 import ThemeSwitch from "@/components/ThemeSwitch";
 import InstallApp from "@/components/InstallApp";
-import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, ListOrdered } from "lucide-react";
+import { Truck, BookOpen, LayoutDashboard, Users, BarChart3, Settings2, Menu, X, TrendingUp, LogOut, DollarSign, HardHat, Calendar, Gauge, FileText, Lightbulb, Sun, ListChecks, PaintBucket, Camera, Images, Contact, Megaphone, PhoneCall, FlaskConical, Landmark, KanbanSquare, Clock, ListOrdered, Building2 } from "lucide-react";
 // Icons removed from this import when their nav items were hidden 2026-06-07:
 //   UsersRound (A&T Leads), ClipboardCheck (Sent Log), Brain (AI Fence Est.),
 //   Sparkles (Agents). When restoring any of those nav rows, re-add the
@@ -98,6 +98,9 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   // Opportunities (2026-10-28): Sterling Leads A and B in one tab, both boards at once or one at a time.
   // Renamed Sales board (2026-12-08): the GHL A/B boards are hidden; Sales board + Closed jobs map.
   { to: "/opportunities", icon: KanbanSquare, label: "Sales board", perm: "leads", divisions: ["fence"] },
+  // HOA / commercial research + pipeline (2026-12-19). Admin by default; give
+  // the HOA research VA the "HOA / Commercial" permission.
+  { to: "/hoa", icon: Building2, label: "HOA / Commercial", perm: "hoa_commercial", divisions: ["fence"] },
   { to: "/leads-brick", icon: Users, label: "Brick Leads", perm: "leads", divisions: ["brick"] },
   { to: "/fence-photos", icon: Images, label: "Fence Photos", perm: "fence_photos", divisions: ["fence"] },
   // { to: "/video-estimates", icon: Video, label: "Video Estimates", perm: "leads", divisions: ["fence"] }, // hidden 2026-09-28 (page/route kept)

@@ -62,6 +62,10 @@ VIEW_PERMS: list[tuple[str, str]] = [
     # See the jobs going on, nothing else: no pay, no changes, no job pages
     # (Alan, 2026-10-20: Alec, the social media guy, to see what's on).
     ("pm_hq", "Project Manager (view the jobs only)"),
+    # HOA / commercial outbound research (2026-12-19). Off for every role
+    # but admin; give it to the VA doing HOA research by hand. Approving a
+    # contact, enrolling and the send switches stay admin-only regardless.
+    ("hoa_commercial", "HOA / Commercial (research and pipeline)"),
 ]
 
 ACTION_PERMS: list[tuple[str, str]] = [

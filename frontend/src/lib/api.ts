@@ -7586,3 +7586,178 @@ export const propertyCareApi = {
   crewSwitch: (on: boolean) =>
     request<{ crew_on: boolean }>("/api/property-care/crew-switch", { method: "PUT", body: JSON.stringify({ on }) }),
 };
+
+// ── HOA / Commercial (brief V2, 2026-12-19) ─────────────────────────────
+// Research, automatic contact screening, batches and pipeline for
+// association-owned fences. Separate from leads and every residential
+// sequence. Batches / switches are admin-only on the server; nothing here
+// sends an email.
+export type HoaEvidence = { url: string; note: string; source?: string; date?: string; source_type?: string; source_kind?: string };
+export interface HoaAssociation {
+  id: string; association_group_id: string; legal_name: string; display_name: string; neighborhood: string;
+  county: string; city: string; physical_address: string; geography_status: string; priority: string;
+  dedupe_status: string; possible_duplicate_count: number; mgmt_org_id: string; org_name?: string;
+  qualification_tier: string; tier: string; wood_fence_fit: string; fence_material: string; fence_ownership: string;
+  fence_condition: string; linear_ft: number | null; linear_ft_source: string; stain_requirements: string;
+  assessment_status: string; current_vendor: string; bid_cycle: string; conflict_flag: string; status: string;
+  marker: string; hold_reason: string; existing_client: number; assigned_va: string; next_action: string;
+  next_review_at: string; updated_at: string; evidence: HoaEvidence[]; checklist: Record<string, boolean>;
+  commercial_fit: string; contact_eligibility: string;
+}
+export interface HoaContact {
+  id: string; email: string; name: string; first_name: string; last_name: string; role: string; phone: string;
+  org_id: string; org_name?: string; mailbox_kind: string; channel_type: string; source_type: string; source_url: string;
+  source_date: string; verification_status: string; verified_by: string; verified_at: string; deliverability: string;
+  consent: string; send_approved: number; approved_by: string; approved_at: string; generic_override_reason: string;
+  suppressed: number; suppressed_reason: string; residential_overlap: string; hold_reason: string;
+  last_outreach_at: string; reply_count: number; notes: string; evidence: HoaEvidence[]; links?: number;
+  syntax_valid: number; domain_check: string; source_use: string; channel_purpose: string; eligibility: string;
+  eligibility_checked_at: string; suggested_campaign: string; best_association_id: string;
+  corroborated_url: string; corroborated_at: string; reason_codes: string[]; reasons: string[];
+}
+export interface HoaOrg {
+  id: string; name: string; market: string; priority: string; website: string; vendor_onboarding_url: string;
+  lock_contact_id: string; lock_since: string; independent_managers_ok: number; existing_client: number;
+  assigned_contact_id: string; notes: string; source_urls: string[]; communities: number; contacts: number;
+}
+export interface HoaTask {
+  id: string; kind: string; title: string; status: string; due_at: string; assigned_to: string; note: string;
+  association_id: string; contact_id: string; association: string; contact: string; created_at: string;
+}
+export interface HoaOpportunity {
+  id: string; association_id: string; association?: string; decision_maker_contact_id: string; stage: string;
+  quoted_value_cents: number | null; expected_value_cents: number | null; proposal_scope: string; job_scope: string;
+  board_decision_date: string; next_action: string; owner: string; notes: string; won_at: string; lost_reason: string;
+  links: string[]; created_at: string; updated_at: string;
+}
+export interface HoaCaps { phase: string; label: string; first: number; total: number; provider_limit: number }
+export interface HoaSwitches {
+  campaign_on: boolean; sender_on: boolean; dry_run: boolean; pilot_cap: number; batch_max: number; transport: string;
+  transport_ready: boolean; identity: Record<string, string>; identity_missing: string[];
+  proposed_sender: { from_name: string; from_email: string; status: string }; caps: HoaCaps;
+  ramp: Record<string, { label: string; first: number; total: number }>; min_gap_seconds: number; pause_reason: string;
+  case_study_approved: boolean; case_study_text: string; discovery_sources: unknown[]; approved_links: string[];
+}
+export interface HoaMetrics {
+  registry_rows: number; provisional_associations: number; management_orgs: number; communities_with_a_contact: number;
+  professional_contacts: number; unique_emails: number; unique_valid_emails: number; channel_eligible: number;
+  held: number; excluded: number; held_by_reason: Record<string, number>; excluded_by_reason: Record<string, number>;
+  batch_approved: number; sent: number; first_touches_sent: number; delivered: number; bounced: number; opted_out: number;
+  complaints: number; replies: number; positive_replies: number; commercial_qualifications: number; walkthroughs: number;
+  proposals: number; wins: number; revenue_cents: number; communities_by_stage: Record<string, number>;
+}
+export interface HoaPlanning {
+  average_contract: number; wins_needed: number; goal: number; assumed_close_rate: number; proposals_needed: number;
+  eligible_unique_contacts: number; first_touches_per_day: number; business_days_for_first_touches: number;
+  plus_follow_up_business_days: number; note: string;
+}
+export interface HoaSummary {
+  source_records: number; source_historical_only: number; associations: number; provisional_groups: number;
+  by_priority: Record<string, number>; by_tier: Record<string, number>; by_status: Record<string, number>;
+  by_marker: Record<string, number>; orgs: number; contacts: number; contacts_with_email: number;
+  contacts_by_kind: Record<string, number>; contacts_verified: number; contacts_approved: number; suppressed: number;
+  contacts_by_eligibility: Record<string, number>;
+  enrollments: Record<string, number>; steps: Record<string, number>; open_tasks: number; opportunities_open: number;
+  won_count: number; won_value_cents: number; switches: HoaSwitches; global_blocks: string[];
+  metrics: HoaMetrics; planning: HoaPlanning;
+  imports: { kind: string; dry_run: boolean; at: string; counts: Record<string, unknown> }[];
+}
+export interface HoaPreview {
+  to: string; campaign: string; version: string; would_send: boolean; contact_blocks: string[]; global_blocks: string[];
+  association_id: string; caps: HoaCaps;
+  steps: { day: number; scheduled_for: string; subject: string; body: string; unresolved: string[] }[];
+}
+export interface HoaBatchMember {
+  id: string; contact_id: string; association_id: string; campaign_key: string; review_status: string;
+  reviewed_by: string; reviewed_at: string; review_note: string; custom_subject_1: string; custom_body_1: string;
+  contact: HoaContact | null; community: string; community_tier: string; company: string; blocks: string[];
+}
+export interface HoaBatch {
+  id: string; kind: string; status: string; size_limit: number; created_by: string; approved_by: string;
+  approved_at: string; enrolled_at: string; notes: string; created_at: string;
+  counts: { members: number; ok: number; rejected: number; pending: number }; members?: HoaBatchMember[];
+}
+export interface HoaAssociationDetail {
+  association: HoaAssociation;
+  org: { id: string; name: string; market: string; priority: string; lock_contact_id: string; existing_client: number } | null;
+  sources: { id: string; association_name: string; county_reported: string; city_reported: string; zip_reported: string;
+    certificate_url: string; priority: string; geography_status: string; source_kind: string; source_date: string;
+    in_latest_export: number; historical_only: number; review_flag: string; possible_duplicate_group_size: number;
+    matched_counties: string[] }[];
+  contacts: (HoaContact & { link: { relationship: string; source_ref: string; source_url: string; observed_name: string; observed_role: string } })[];
+  community_holds: string[];
+  tasks: { id: string; kind: string; title: string; status: string; due_at: string; assigned_to: string; note: string }[];
+  opportunities: HoaOpportunity[];
+  drafts: { id: string; contact_id: string; subject: string; body: string; notes: string; status: string; evidence: string[] }[];
+  stages: string[]; system_stages: string[]; markers: string[];
+}
+export interface HoaEvidenceIn {
+  source_url: string; source_kind: string; retrieved_at: string; inquiry_evidence: string; email_seen_on_source: boolean;
+  email?: string; name?: string; role?: string; phone?: string; association_id?: string; org_id?: string; match_note?: string;
+}
+const qs = (p: Record<string, string | number | undefined>) =>
+  Object.entries(p).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join("&");
+const post = <T,>(url: string, body?: unknown) =>
+  request<T>(url, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+export const hoaApi = {
+  summary: () => request<HoaSummary>("/api/hoa/summary"),
+  associations: (p: Record<string, string | number | undefined>) =>
+    request<{ total: number; rows: HoaAssociation[] }>(`/api/hoa/associations?${qs(p)}`),
+  association: (id: string) => request<HoaAssociationDetail>(`/api/hoa/associations/${id}`),
+  patchAssociation: (id: string, body: Partial<HoaAssociation> & { add_evidence?: { url: string; note: string } }) =>
+    request<HoaAssociation>(`/api/hoa/associations/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  qualify: (id: string, body: { outcome: string; controls_wood?: string; scope?: string; timing?: string; decision_maker?: string; assessment_useful?: string; note?: string }) =>
+    post<HoaAssociation>(`/api/hoa/associations/${id}/qualify`, body),
+  orgs: () => request<HoaOrg[]>("/api/hoa/orgs"),
+  org: (id: string) => request<{ org: HoaOrg; communities: HoaAssociation[]; contacts: HoaContact[] }>(`/api/hoa/orgs/${id}`),
+  patchOrg: (id: string, body: { independent_managers_ok?: boolean; existing_client?: boolean; vendor_onboarding_url?: string; notes?: string }) =>
+    request<{ ok: boolean }>(`/api/hoa/orgs/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  contacts: (p: Record<string, string | undefined>) => request<HoaContact[]>(`/api/hoa/contacts?${qs(p)}`),
+  patchContact: (id: string, body: { verification_status?: string; role?: string; first_name?: string; notes?: string; generic_override_reason?: string; overlap_reviewed?: boolean }) =>
+    request<HoaContact>(`/api/hoa/contacts/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  corroborate: (id: string, body: { source_url: string; source_kind: string; retrieved_at: string; note?: string }) =>
+    post<HoaContact>(`/api/hoa/contacts/${id}/corroborate`, body),
+  addEvidence: (body: HoaEvidenceIn) => post<HoaContact>("/api/hoa/evidence", body),
+  discovery: (p: Record<string, string | number | undefined> = {}) => request<{
+    total: number; rows: HoaAssociation[]; allowed_source_kinds: string[]; adapters: string[];
+    approved_sources: unknown[]; automated: boolean; why_off: string }>(`/api/hoa/discovery?${qs(p)}`),
+  screen: () => post<{ contacts: Record<string, number>; held_or_excluded_by_reason: Record<string, number>; communities: Record<string, number> }>("/api/hoa/screen"),
+  revoke: (id: string) => post<{ ok: boolean }>(`/api/hoa/contacts/${id}/revoke`),
+  preview: (body: { contact_id: string; campaign_key: string; association_id?: string; custom_subject_1?: string; custom_body_1?: string }) =>
+    post<HoaPreview>("/api/hoa/preview", body),
+  batches: () => request<HoaBatch[]>("/api/hoa/batches"),
+  batch: (id: string) => request<HoaBatch>(`/api/hoa/batches/${id}`),
+  buildBatch: (body: { kind: string; size?: number }) => post<HoaBatch>("/api/hoa/batches", body),
+  reviewMember: (id: string, body: { ok: boolean; note?: string; custom_subject_1?: string; custom_body_1?: string }) =>
+    post<{ ok: boolean }>(`/api/hoa/batches/members/${id}/review`, body),
+  approveBatch: (id: string, confirm: string) => post<HoaBatch>(`/api/hoa/batches/${id}/approve`, { confirm }),
+  enrollBatch: (id: string) => post<{ enrolled: string[]; blocked: { contact_id: string; reasons: string[] }[] }>(`/api/hoa/batches/${id}/enroll`),
+  cancelBatch: (id: string) => post<{ ok: boolean }>(`/api/hoa/batches/${id}/cancel`),
+  metrics: () => request<{ metrics: HoaMetrics; planning: HoaPlanning; caps: HoaCaps }>("/api/hoa/metrics"),
+  audit: () => request<{ id: string; at: string; actor: string; action: string; target: string; detail: Record<string, unknown> }[]>("/api/hoa/audit"),
+  tasks: (status = "open") => request<HoaTask[]>(`/api/hoa/tasks?status=${status}`),
+  patchTask: (id: string, body: { status?: string; assigned_to?: string; note?: string }) =>
+    request<{ ok: boolean }>(`/api/hoa/tasks/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  opportunities: () => request<HoaOpportunity[]>("/api/hoa/opportunities"),
+  createOpportunity: (body: { association_id: string; stage?: string; next_action?: string; notes?: string; decision_maker_contact_id?: string }) =>
+    post<HoaOpportunity>("/api/hoa/opportunities", body),
+  patchOpportunity: (id: string, body: Partial<HoaOpportunity>) =>
+    request<HoaOpportunity>(`/api/hoa/opportunities/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  activity: () => request<{
+    caps: HoaCaps; today: { first: number; total: number; last_at: string };
+    enrollments: { id: string; contact_id: string; contact: string; campaign_key: string; campaign_version: string; status: string; stop_reason: string; enrolled_at: string; approved_by: string; batch_id: string }[];
+    events: { id: string; contact_id: string; campaign_key: string; step: number; status: string; scheduled_for: string; sent_at: string; subject: string; reason: string }[];
+    inbound: { id: string; email_norm: string; kind: string; sentiment: string; detail: string; received_at: string }[];
+  }>("/api/hoa/activity"),
+  logInbound: (body: { email: string; kind: string; detail?: string; sentiment?: string }) =>
+    post<{ stopped_enrollments: number; suppressed: boolean }>("/api/hoa/inbound", body),
+  pause: () => post<{ paused: number }>("/api/hoa/pause"),
+  switches: (body: { campaign_on?: boolean; sender_on?: boolean; dry_run?: boolean; ramp_phase?: string;
+    provider_daily_limit?: number; min_gap_seconds?: number; batch_max?: number; case_study_approved?: boolean;
+    identity?: Record<string, string>; confirm?: string }) =>
+    request<HoaSwitches>("/api/hoa/switches", { method: "PUT", body: JSON.stringify(body) }),
+  imports: () => request<{ id: string; kind: string; dry_run: number; source: string; source_date: string; started_at: string; finished_at: string; notes: string; run_by: string; counts: Record<string, unknown> }[]>("/api/hoa/imports"),
+  sideResearch: () => request<{ id: string; kind: string; name: string; note: string; historical_amount_cents: number | null; status: string; source_urls: string[] }[]>("/api/hoa/side-research"),
+  drafts: () => request<{ id: string; contact_id: string; association_id: string; subject: string; body: string; notes: string; status: string; evidence: string[] }[]>("/api/hoa/drafts"),
+  suppressions: () => request<{ email_norm: string; reason: string; source: string; created_at: string }[]>("/api/hoa/suppressions"),
+};

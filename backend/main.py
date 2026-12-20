@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from database import init_db, get_db
 from config import get_settings
 import clock
-from api import ghl_usage as ghl_usage_api, hours_log, job_visits, staff_question, plaud, crew_line, ideas, pay_reminders, lead_from_screenshot, scoreboard, week_checkin, quick_deposit, pm_fixes, pm_shopping, call_tone, stripe_money, invoice_queue, materials, on_call, pm_calendar, bank, content, money_audit, command_center, documents, meta_ads, training_course, webhooks, leads, estimates, analytics, pdf_templates, proposals, notifications, settings, auth, fence_ai, chatbot, calls, crew, crew_app, scheduling, estimate_delays, time_logs, accounting, quickbooks, wrapped, sops, call_script, operator, followups, internal, call_list, call_dispositions, payments, training, exterior, customer_upsell, painting_upsell, permissions, estimator, daily_tasks, qb_invoices, worker_shift, video_estimate, stain_inventory, fence_photos, identity, fence_scope, branding, contacts, company_cam, property_care, crew_tasks, proposal_preview, stripe_pay, proposal_live, reviews, booking, referral
+from api import ghl_usage as ghl_usage_api, hours_log, job_visits, staff_question, plaud, crew_line, ideas, pay_reminders, lead_from_screenshot, scoreboard, week_checkin, quick_deposit, pm_fixes, pm_shopping, call_tone, stripe_money, invoice_queue, materials, on_call, pm_calendar, bank, content, money_audit, command_center, documents, meta_ads, training_course, webhooks, leads, estimates, analytics, pdf_templates, proposals, notifications, settings, auth, fence_ai, chatbot, calls, crew, crew_app, scheduling, estimate_delays, time_logs, accounting, quickbooks, wrapped, sops, call_script, operator, followups, internal, call_list, call_dispositions, payments, training, exterior, customer_upsell, painting_upsell, permissions, estimator, daily_tasks, qb_invoices, worker_shift, video_estimate, stain_inventory, fence_photos, identity, fence_scope, branding, contacts, company_cam, property_care, hoa, crew_tasks, proposal_preview, stripe_pay, proposal_live, reviews, booking, referral
 from api.training import training_ws_handler
 from services.poller import poll_ghl_contacts, poll_ghl_messages
 from services.call_poller import poll_ghl_call_recordings
@@ -1103,6 +1103,9 @@ app.include_router(crew_app.router, prefix="/api")
 app.include_router(scheduling.router, prefix="/api")
 app.include_router(company_cam.router, prefix="/api")
 app.include_router(property_care.router, prefix="/api")
+# HOA / commercial research + pipeline (2026-12-19). New tables only; no send
+# worker is started: services/hoa_outreach.run_due is wired in after approval.
+app.include_router(hoa.router, prefix="/api")
 app.include_router(crew_tasks.router, prefix="/api")
 app.include_router(pm_calendar.router, prefix="/api")
 app.include_router(pm_shopping.router, prefix="/api")

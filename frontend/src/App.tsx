@@ -17,6 +17,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Leads = lazy(() => import("@/pages/Leads"));
 // Opportunities (2026-10-28): both Sterling boards in one hub; /leads and /leads-b open it on that board.
 const Opportunities = lazy(() => import("@/pages/Opportunities"));
+const HoaCommercial = lazy(() => import("@/pages/HoaCommercial"));
 const LeadsBrick = lazy(() => import("@/pages/LeadsBrick"));
 const LeadsPaintingUpsell = lazy(() => import("@/pages/LeadsPaintingUpsell"));
 const LeadDetail = lazy(() => import("@/pages/LeadDetail"));
@@ -306,6 +307,7 @@ function AppLayout() {
               <Route path="/company-cam" element={<RequireView view="company_cam"><CompanyCamPage /></RequireView>} />
               <Route path="/company-cam/:leadId" element={<RequireView view="company_cam"><CompanyCamPage /></RequireView>} />
               <Route path="/opportunities" element={<RequireView view="leads"><Opportunities /></RequireView>} />
+              <Route path="/hoa" element={<RequireView view="hoa_commercial"><HoaCommercial /></RequireView>} />
               <Route path="/leads" element={<RequireView view="leads"><Opportunities forced="a" /></RequireView>} />
               <Route path="/leads-b" element={<RequireView view="leads"><Opportunities forced="b" /></RequireView>} />
               <Route path="/leads-brick" element={<RequireView view="leads"><LeadsBrick /></RequireView>} />
