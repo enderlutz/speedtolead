@@ -733,6 +733,44 @@ def start_sequence_on_lead(lead_id: str, body: StartSequenceBody, user: dict = D
         db.close()
 
 
+class FollowupsSwitchBody(BaseModel):
+    on: bool
+
+
+@router.get("/followups/leads/{lead_id}/switch")
+def get_followups_switch(lead_id: str, user: dict = Depends(require_staff)):
+    """The Estimate sent card's follow-ups switch (Alan, 2026-12-19)."""
+    del user
+    from services import sales_stage
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        return sales_stage.followups_state(db, lead)
+    finally:
+        db.close()
+
+
+@router.post("/followups/leads/{lead_id}/switch")
+def set_followups_switch(lead_id: str, body: FollowupsSwitchBody, user: dict = Depends(require_staff)):
+    """Off = Sequence B pauses where it is; On = it picks back up (late
+    steps are skipped, never sent in a burst). The stage doesn't change."""
+    from services import sales_stage
+    db = get_db()
+    try:
+        lead = db.query(Lead).filter(Lead.id == lead_id).first()
+        if not lead:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        try:
+            return sales_stage.set_followups(db, lead, body.on, actor=f"staff:{user.get('sub', '')}")
+        except ValueError as e:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(e))
+    finally:
+        db.close()
+
+
 @router.post("/followups/runs/{run_id}/stop")
 def stop_run(run_id: str, user: dict = Depends(require_admin)):
     db = get_db()

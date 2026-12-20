@@ -12,6 +12,7 @@ const CALL_SCRIPT_ON = false;
 // "Request Alan's Approval" on the send panel, archived 2026-10-14.
 const APPROVAL_REQUEST_ON = false;
 import FollowUpStatusPanel from "@/components/FollowUpStatusPanel";
+import { FollowUpsSwitch } from "@/components/FollowUpsSwitch";
 import AutoLostNote from "@/components/AutoLostNote";
 import CameInNote from "@/components/CameInNote";
 import AddressCheckNote from "@/components/AddressCheckNote";
@@ -2489,6 +2490,7 @@ export default function LeadDetail() {
               {/* The proposal's own facts (price window, views, PDF/interactive)
                   live here now, not under Payment links (Alan, 2026-10-27). */}
               <ProposalLiveSwitch leadId={lead.id} variant="dark" />
+              <FollowUpsSwitch leadId={lead.id} />
             </div>
           )}
 

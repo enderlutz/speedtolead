@@ -1186,6 +1186,15 @@ export interface QuickApproveInfo {
 
 // --- API client ---
 
+/** Sequence B on one lead, for the Estimate sent card's switch. */
+export interface FollowupsSwitchState {
+  on: boolean;
+  state: "running" | "starting" | "off" | "finished" | "held" | "none";
+  why: string;
+  next_due_at: string;
+  can_switch: boolean;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   // Training-mode mutation guard — fail fast before hitting the network
   // for customer-contacting endpoints.
@@ -3709,6 +3718,13 @@ export const api = {
     request<FollowUpRun>(`/api/followups/runs/${runId}/resume`, { method: "POST" }),
   stopFollowupRun: (runId: string) =>
     request<FollowUpRun>(`/api/followups/runs/${runId}/stop`, { method: "POST" }),
+  // The Estimate sent card's follow-ups switch (Alan, 2026-12-19).
+  getFollowupsSwitch: (leadId: string) =>
+    request<FollowupsSwitchState>(`/api/followups/leads/${leadId}/switch`),
+  setFollowupsSwitch: (leadId: string, on: boolean) =>
+    request<FollowupsSwitchState>(`/api/followups/leads/${leadId}/switch`, {
+      method: "POST", body: JSON.stringify({ on }),
+    }),
   startFollowupTestRun: (body: { sequence_id: string; lead_id?: string }) =>
     request<{ run_id: string; lead_id: string; lead_name: string; master_on: boolean; hint: string }>("/api/followups/test-run", {
       method: "POST",

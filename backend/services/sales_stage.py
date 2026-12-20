@@ -278,6 +278,98 @@ def take_over_on_send(db, lead, *, followups: bool, actor: str = "system") -> bo
     return True
 
 
+# ── the follow-ups switch after Send (Alan, 2026-12-19) ─────────────────
+# "Even after I send it ... a button on estimate sent where I can turn
+# follow-ups off ... like a switch." The lead stays in Estimate Presented;
+# only Sequence B's texts stop. Off pauses the open B run where it is and
+# records "off", so day-end enrollment never starts one either. On picks it
+# back up: steps more than 24 h late are skipped by the engine, never sent
+# in a burst. A run held for another reason (customer replied, opted out,
+# paid) is never restarted by this switch.
+
+SWITCH_REASON = "followups_off"
+# A run paused by hand in the lead page's follow-up panel is a person's
+# "off" too, so the switch can turn it back on.
+_SWITCH_REASONS = (SWITCH_REASON, "manual")
+_B_PAUSABLE = ("active", "deferred")
+
+
+def _b_runs(db, lead):
+    from database import FollowUpRun
+    return (db.query(FollowUpRun)
+            .filter(FollowUpRun.lead_id == lead.id, FollowUpRun.family == "B",
+                    FollowUpRun.test_mode.isnot(True))
+            .order_by(FollowUpRun.started_at.desc())
+            .all())
+
+
+def followups_state(db, lead) -> dict:
+    """What the lead page's switch shows. on = texts can still go out."""
+    runs = _b_runs(db, lead)
+    run = runs[0] if runs else None
+    off = followups_off(db, lead)
+    stage = ps.normalize_stage(lead.sales_stage or "") if lead is not None else ""
+    out = {"on": False, "state": "none", "why": "", "next_due_at": "", "can_switch": True}
+    if run is None:
+        if stage != "estimate_sent" or not is_dashboard_owned(lead):
+            out.update(state="none", can_switch=False,
+                       why="Follow-ups start when an estimate is sent from here.")
+        elif off:
+            out.update(state="off", why="Off. No follow-up texts will go out.")
+        else:
+            out.update(on=True, state="starting", why="On. They start tonight after the send day ends.")
+        return out
+    reason = run.paused_reason or ""
+    if run.status in _B_PAUSABLE and not off:
+        out.update(on=True, state="running", next_due_at=run.next_due_at or "",
+                   why="On. The next follow-up goes out on schedule.")
+    elif (run.status == "paused" and reason in _SWITCH_REASONS) or \
+            (run.status == "stopped" and reason == SWITCH_REASON) or off:
+        out.update(state="off", why="Off. No follow-up texts will go out.")
+    elif run.status == "completed":
+        out.update(state="finished", can_switch=False, why="All follow-ups already went out.")
+    else:
+        out.update(state="held", can_switch=False,
+                   why=f"Stopped by the system ({reason or run.status}). The switch can't restart it.")
+    return out
+
+
+def set_followups(db, lead, on: bool, *, actor: str) -> dict:
+    """Turn the lead's Sequence B off (pause) or back on. Commits."""
+    from services import followup_engine as fe
+    was = "off" if followups_off(db, lead) else "on"
+    if on:
+        if getattr(lead, "do_not_contact", False):
+            raise ValueError("They are on do-not-contact. Follow-ups can't go back on.")
+        if _is_paid(db, lead):
+            raise ValueError("They already paid. Follow-ups stay off.")
+        if ps.normalize_stage(lead.sales_stage or "") != "estimate_sent":
+            raise ValueError("Follow-ups only run while the estimate is out (Estimate Presented).")
+    audit(db, lead.id, actor=actor, event=FOLLOWUPS_EVENT, from_value=was,
+          to_value="on" if on else "off", reason="switch after send")
+    now_dt = datetime.now(timezone.utc)
+    for run in _b_runs(db, lead):
+        if not on and run.status in _B_PAUSABLE:
+            run.status = "paused"
+            run.paused_reason = SWITCH_REASON
+            fe._family_event(db, run, "paused", {"reason": SWITCH_REASON, "by": actor})
+        elif on and ((run.status == "paused" and run.paused_reason in _SWITCH_REASONS)
+                     or (run.status == "stopped" and run.paused_reason == SWITCH_REASON)):
+            du = fe._parse_iso(run.deferred_until or "") if getattr(run, "deferred_until", "") else None
+            if du is not None and du.tzinfo is None:
+                du = du.replace(tzinfo=timezone.utc)
+            run.status = "deferred" if (du and du > now_dt) else "active"
+            run.paused_reason = ""
+            run.completed_at = ""
+            run.next_due_at = _now()
+            fe._family_event(db, run, "resumed", {"reason": "followups_on", "by": actor})
+    db.commit()
+    if on and not _b_runs(db, lead):
+        enroll_b_now(db, lead)
+        db.commit()
+    return followups_state(db, lead)
+
+
 # Backward-compatible name (sprint 2026-12-01 called the board TOTAL).
 push_total_stage = push_sales_stage
 
