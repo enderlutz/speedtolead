@@ -196,10 +196,13 @@ def get_zone(zip_code: str) -> str:
 
 
 def parse_fence_height(height_str: str) -> float:
+    """The fence height in feet. 4, 5, 6, 6.5, 7, 8 and 10 ft (Alan,
+    2026-12-19: short ranch and front fences come in at 4 ft, and a 4 ft
+    answer used to be priced as 6 ft). Blank or unknown = 6 ft."""
     s = str(height_str).lower().strip()
     if "6.5" in s or "rot board" in s:
         return 6.5
-    for num in ("8", "7", "6"):
+    for num in ("10", "8", "7", "6", "5", "4"):
         if s.startswith(num):
             return float(num)
     return 6.0

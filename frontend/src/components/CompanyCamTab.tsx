@@ -2636,7 +2636,7 @@ function LibraryThumb({ leadId, item, added, busy, onPick }: {
   );
 }
 
-const HEIGHTS = [6, 6.5, 7, 8];
+const HEIGHTS = [4, 5, 6, 6.5, 7, 8, 10];
 
 /** Where the job's footage can come from (Alan, 2026-10-15): each estimate,
  *  sent or only saved, and the Measure & capture feet × a height he taps. */

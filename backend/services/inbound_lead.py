@@ -50,7 +50,7 @@ SIDES = ["Inside Front", "Inside Left", "Inside Back", "Inside Right",
 # The estimator's own options (frontend LeadDetail.tsx), word for word.
 CHOICES = {
     "fence_age": ["Brand new (less than 6 months)", "1-6 years", "6-15 years", "Older than 15 years / Not sure"],
-    "fence_height": ["6ft standard", "6.5ft standard with rot board", "7ft", "8ft"],
+    "fence_height": ["4ft", "5ft", "6ft standard", "6.5ft standard with rot board", "7ft", "8ft", "10ft"],
     "previously_stained": ["No", "Yes"],
     "service_timeline": ["As soon as possible", "Within 2 weeks", "Sometime this month", "Just planning ahead"],
 }
@@ -74,7 +74,7 @@ Facts: only what the person (or our caller repeating it back to them) actually s
 - address: house number and street only. city, zip separately. Fix obvious speech-to-text slips only when a later spelling makes it certain.
 - email
 - fence_age, one of: "Brand new (less than 6 months)", "1-6 years", "6-15 years", "Older than 15 years / Not sure". "10 or 11 years" is "6-15 years".
-- fence_height, one of: "6ft standard", "6.5ft standard with rot board", "7ft", "8ft". 6.5 feet is the rot board one.
+- fence_height, one of: "4ft", "5ft", "6ft standard", "6.5ft standard with rot board", "7ft", "8ft", "10ft". 6.5 feet is the rot board one.
 - previously_stained: "Yes" or "No".
 - service_timeline, one of: "As soon as possible", "Within 2 weeks", "Sometime this month", "Just planning ahead".
 - sides_words: the sides they want, in their words, short.

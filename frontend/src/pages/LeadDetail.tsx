@@ -70,7 +70,7 @@ const SEND_BUFFER_MINUTES = 10;
 import SyncedTranscriptPlayer from "@/components/SyncedTranscriptPlayer";
 
 const FENCE_HEIGHT_OPTIONS = [
-  "Didn't answer", "6ft standard", "6.5ft standard with rot board", "7ft", "8ft", "Not sure",
+  "Didn't answer", "4ft", "5ft", "6ft standard", "6.5ft standard with rot board", "7ft", "8ft", "10ft", "Not sure",
 ];
 const FENCE_AGE_OPTIONS = [
   "Didn't answer", "Brand new (less than 6 months)", "1-6 years", "6-15 years", "Older than 15 years / Not sure",
@@ -106,9 +106,12 @@ function normalizeHeight(raw: unknown): string {
   if (FENCE_HEIGHT_OPTIONS.includes(s)) return s;
   const v = s.toLowerCase();
   if (v.includes("6.5") || v.includes("rot board")) return "6.5ft standard with rot board";
+  if (v.startsWith("10")) return "10ft";
   if (v.startsWith("8")) return "8ft";
   if (v.startsWith("7")) return "7ft";
   if (v.startsWith("6") || v.includes("standard")) return "6ft standard";
+  if (v.startsWith("5")) return "5ft";
+  if (v.startsWith("4")) return "4ft";
   if (v.includes("not sure")) return "Not sure";
   if (v.includes("didn")) return "Didn't answer";
   return s;
