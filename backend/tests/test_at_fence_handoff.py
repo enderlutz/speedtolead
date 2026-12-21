@@ -266,3 +266,17 @@ def test_the_intro_goes_out_through_the_first_text_sender(db, world):
     first_text.send_due(db, now=datetime.now(timezone.utc).replace(hour=18) + timedelta(days=1))
     assert len(world["texts"]) == 1 and world["texts"][0][0] == "ST1"
     assert "sister company" in world["texts"][0][1]
+
+
+def test_spam_to_a_and_t_s_is_deleted_once(db, world, monkeypatch):
+    from services import ghl, spam_filter
+    gone = []
+    monkeypatch.setattr(ghl, "delete_contact", lambda cid, loc=None: gone.append((cid, loc)) or True)
+    reads = []
+    monkeypatch.setattr(spam_filter, "_ask", lambda content: reads.append(content) or {"spam": True, "why": "selling ads"})
+    world["msgs"][1]["body"] = "I can double your appointments with my ads, ok for a quick call?"
+    h._spam_read.clear()
+    assert h.sweep(db) == 0
+    assert gone == [("AT1", "ATLOC")] and len(reads) == 2
+    assert h._done(db)["AT1"]["status"] == "spam deleted"
+    assert world["upserts"] == []

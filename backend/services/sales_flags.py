@@ -97,10 +97,15 @@ AT_FENCE_HANDOFF = "at_fence_handoff_on"
 # sides. Rides the first-text outbox, so dashboard_first_text_on and
 # followup_master_on must be on too.
 AT_FENCE_INTRO_TEXT = "at_fence_intro_text_on"
+# 2026-12-21 (Alan): spam (lead sellers, marketing, software, funding,
+# insurance, scams, robocalls, login codes) texting or calling Sterling or
+# A&T's is deleted from GoHighLevel by itself (services/spam_filter.py).
+SPAM_DELETE = "spam_delete_on"
 
 _DEFAULTS = {
     AT_FENCE_HANDOFF: "true",
     AT_FENCE_INTRO_TEXT: "true",
+    SPAM_DELETE: "true",
     CLOSER_ROUTING: "false",
     DASHBOARD_OWNS_NEW_LEADS: "false",
     DASHBOARD_FIRST_TEXT: "false",

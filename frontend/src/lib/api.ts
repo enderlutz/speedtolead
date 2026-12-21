@@ -1210,6 +1210,38 @@ export interface FollowupsSwitchState {
   can_switch: boolean;
 }
 
+export interface SpamItem {
+  id: string;
+  loc: string;
+  account: string;
+  name: string;
+  phone: string;
+  why: string;
+  said: string;
+  found_at?: string;
+  sure?: boolean;
+  by?: string;
+  at?: string;
+}
+
+export interface SpamScanState {
+  running?: boolean;
+  account?: string;
+  read?: number;
+  found?: number;
+  added?: number;
+  started?: string;
+  finished?: string;
+  error?: string;
+}
+
+export interface SpamOverview {
+  review: SpamItem[];
+  deleted: SpamItem[];
+  on: boolean;
+  scan: SpamScanState;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   // Training-mode mutation guard — fail fast before hitting the network
   // for customer-contacting endpoints.
@@ -4313,6 +4345,16 @@ export const api = {
   /** Whether A&T's GHL accounts are connected (their tokens are in Railway). */
   contactAccounts: () => request<{ at_connected: boolean; at_accounts: string[] }>("/api/contacts/accounts"),
   syncContacts: () => request<Record<string, ContactSyncResult>>("/api/contacts/sync", { method: "POST" }),
+  // Spam (2026-12-21): review list, delete, keep, scan, automatic switch.
+  spamOverview: () => request<SpamOverview>("/api/spam"),
+  spamDelete: (ids: string[]) =>
+    request<{ results: { id: string; ok: boolean; reason: string }[]; deleted: number }>("/api/spam/delete", {
+      method: "POST", body: JSON.stringify({ ids }),
+    }),
+  spamKeep: (ids: string[]) => request<{ kept: number }>("/api/spam/keep", { method: "POST", body: JSON.stringify({ ids }) }),
+  spamScan: (account: "sterling" | "at") =>
+    request<{ started: boolean; scan: SpamScanState }>("/api/spam/scan", { method: "POST", body: JSON.stringify({ account }) }),
+  spamSwitch: (on: boolean) => request<{ on: boolean }>("/api/spam/switch", { method: "POST", body: JSON.stringify({ on }) }),
 };
 
 // --- Contacts ---

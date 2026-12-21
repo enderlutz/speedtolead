@@ -14,6 +14,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import func, or_
 
 from database import get_db, Contact, Lead, Message, AutomationLog, CallRecording, SmsQueue
@@ -692,5 +693,80 @@ def refresh_contact_history(lead_id: str, user: dict = Depends(get_current_user)
             "errors": errors,
             **_call_tally(db, lead_id),
         }
+    finally:
+        db.close()
+
+
+# ── Spam (Alan, 2026-12-21): services/spam_filter.py ─────────────────────
+
+class _SpamIds(BaseModel):
+    ids: list[str] = []
+
+
+class _SpamScan(BaseModel):
+    account: str = "sterling"
+
+
+class _SpamSwitch(BaseModel):
+    on: bool
+
+
+@router.get("/spam")
+def spam_overview(user: dict = Depends(require_admin)):
+    """The review list (old contacts waiting for Alan), what was deleted lately,
+    the automatic switch and any scan running."""
+    from services import spam_filter
+    db = get_db()
+    try:
+        return {"review": spam_filter.review(db), "deleted": spam_filter.deleted(db, 200),
+                "on": spam_filter.is_on(db), "scan": spam_filter.scan_state()}
+    finally:
+        db.close()
+
+
+@router.post("/spam/delete")
+def spam_delete(body: _SpamIds, user: dict = Depends(require_admin)):
+    """Delete the ticked contacts from GoHighLevel (safety checks still apply)."""
+    from services import spam_filter
+    who = (user or {}).get("name") or (user or {}).get("sub") or "admin"
+    results = spam_filter.delete_many(body.ids[:300], by=who)
+    return {"results": results, "deleted": sum(1 for r in results if r["ok"])}
+
+
+@router.post("/spam/keep")
+def spam_keep(body: _SpamIds, user: dict = Depends(require_admin)):
+    """Not spam: off the list, never suggested again."""
+    from services import spam_filter
+    db = get_db()
+    try:
+        return {"kept": spam_filter.keep(db, body.ids)}
+    finally:
+        db.close()
+
+
+@router.post("/spam/scan")
+def spam_scan(body: _SpamScan, user: dict = Depends(require_admin)):
+    """Read every non-lead contact in one account; spam goes on the review list."""
+    from config import get_settings
+    from services import spam_filter
+    from services.contact_mirror import at_accounts
+    if body.account == "at":
+        locs = [loc for loc, _ in at_accounts()]
+        if not locs:
+            raise HTTPException(status_code=400, detail="A&T's GoHighLevel isn't connected")
+        loc = locs[0]
+    else:
+        loc = get_settings().ghl_location_id
+    return {"started": spam_filter.scan_soon(loc), "scan": spam_filter.scan_state()}
+
+
+@router.post("/spam/switch")
+def spam_switch(body: _SpamSwitch, user: dict = Depends(require_admin)):
+    from database import SystemConfig
+    from services import spam_filter
+    db = get_db()
+    try:
+        SystemConfig.set(db, spam_filter.SWITCH, "true" if body.on else "false")
+        return {"on": spam_filter.is_on(db)}
     finally:
         db.close()

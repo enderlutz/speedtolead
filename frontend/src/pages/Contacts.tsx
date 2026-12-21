@@ -1,3 +1,4 @@
+import SpamCleanup from "@/components/SpamCleanup";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search, Phone, Mail, MessageSquare, Ban, ChevronRight, Trash2, RotateCcw } from "lucide-react";
@@ -286,22 +287,23 @@ function NextStep({ s, big }: { s: ContactRow["next_step"]; big?: boolean }) {
  *  2026-10-23). The tab is remembered in ?account=. */
 export default function Contacts() {
   const [params, setParams] = useSearchParams();
-  const account = params.get("account") === "at" ? "at" : "sterling";
+  const raw = params.get("account");
+  const account: "sterling" | "at" | "spam" = raw === "at" ? "at" : raw === "spam" ? "spam" : "sterling";
   const [counts, setCounts] = useState<{ sterling?: number; at?: number }>({});
   useEffect(() => {
     api.getContactStats("sterling").then((s) => setCounts((c) => ({ ...c, sterling: s.total }))).catch(() => {});
     api.getContactStats("at").then((s) => setCounts((c) => ({ ...c, at: s.total }))).catch(() => {});
   }, []);
-  const pick = (a: "sterling" | "at") => setParams((p) => {
+  const pick = (a: "sterling" | "at" | "spam") => setParams((p) => {
     const n = new URLSearchParams(p);
-    if (a === "at") n.set("account", "at"); else n.delete("account");
+    if (a === "sterling") n.delete("account"); else n.set("account", a);
     return n;
   }, { replace: true });
-  const tab = (a: "sterling" | "at", label: string) => (
+  const tab = (a: "sterling" | "at" | "spam", label: string) => (
     <button type="button" onClick={() => pick(a)}
       className={`inline-flex min-h-11 items-center gap-2 rounded-xl px-4 text-[15px] font-bold transition ${account === a ? "bg-[#1F1A14] text-white" : "bg-white text-[#1F1A14] ring-1 ring-[#E4DCCB] hover:bg-[#F8F3E7]"}`}>
       {label}
-      {counts[a] !== undefined ? <span className={`rounded-full px-2 text-[13px] ${account === a ? "bg-white/15" : "bg-[#F3EEE4]"}`}>{counts[a]!.toLocaleString()}</span> : null}
+      {a !== "spam" && counts[a] !== undefined ? <span className={`rounded-full px-2 text-[13px] ${account === a ? "bg-white/15" : "bg-[#F3EEE4]"}`}>{counts[a]!.toLocaleString()}</span> : null}
     </button>
   );
   return (
@@ -309,8 +311,11 @@ export default function Contacts() {
       <div className="flex flex-wrap gap-2 px-4 pt-4 sm:px-6 lg:px-8">
         {tab("sterling", "Sterling")}
         {tab("at", "A&T's Contacts")}
+        {tab("spam", "Spam")}
       </div>
-      {account === "at" ? (
+      {account === "spam" ? (
+        <div className="p-4 sm:p-6 lg:p-8"><SpamCleanup /></div>
+      ) : account === "at" ? (
         <div className="space-y-4 p-4 sm:p-6 lg:p-8">
           <div>
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl">A&amp;T&rsquo;s Contacts</h1>

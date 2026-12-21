@@ -402,6 +402,18 @@ def _decide(contact: dict, loc: str, facts: dict, *, how: str, said: str, at: da
     from services.activity_log import log_event
     cid = contact.get("id") or ""
     if facts["who"] != "lead":
+        if facts["who"] == "not_lead":            # spam is deleted, contact and all (services/spam_filter.py)
+            from database import get_db
+            from services import spam_filter
+            db = get_db()
+            try:
+                gone = spam_filter.check_new(db, cid, loc, said, name=_real_name(contact),
+                                             phone=contact.get("phone") or "", contact=contact)
+            finally:
+                db.close()
+            if gone.get("deleted"):
+                log_event(None, "spam_deleted", f"Spam deleted: {gone.get('why')}", {"contact_id": cid, "how": how})
+                return {"status": "spam deleted", "why": gone.get("why")}
         log_event(None, "inbound_not_a_lead", f"{facts['who']}: {facts['why']}", {"contact_id": cid, "how": how})
         return {"status": "not a lead", "who": facts["who"], "why": facts["why"]}
     return make(contact, loc, facts, how=how, said=said, at=at)

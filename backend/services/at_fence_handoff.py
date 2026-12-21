@@ -205,7 +205,20 @@ def handoff(db, at_cid: str, at_loc: str, *, now: datetime | None = None) -> dic
     rows = inbound_lead._messages(at_cid, at_loc)
     theirs, convo = _theirs(rows)
     said = "\n".join((m.get("body") or "").strip()[:1500] for m in theirs)
-    if not theirs or not about_fence(said):
+    if not theirs:
+        return {"status": "ignored", "reason": "nothing from them"}
+    if not about_fence(said):
+        # Spam to A&T's is deleted like Sterling's. Read once per new message.
+        last = str(theirs[-1].get("id") or theirs[-1].get("dateAdded") or "")
+        if _spam_read.get(at_cid) != last:
+            _spam_read[at_cid] = last
+            from services import spam_filter
+            contact = ghl.get_contact(at_cid, at_loc) or {}
+            gone = spam_filter.check_new(db, at_cid, at_loc, said, name=inbound_lead._real_name(contact),
+                                         phone=contact.get("phone") or "", contact=contact)
+            if gone.get("deleted"):
+                _mark(db, at_cid, status="spam deleted", why=gone.get("why") or "")
+                return {"status": "spam deleted", "why": gone.get("why")}
         return {"status": "ignored", "reason": "not about a fence"}
     contact = ghl.get_contact(at_cid, at_loc)
     if not contact:
@@ -239,6 +252,12 @@ def handoff(db, at_cid: str, at_loc: str, *, now: datetime | None = None) -> dic
         logger.warning("at_fence_handoff: read failed for %s: %s", at_cid, e)
         facts = inbound_lead.clean({"who": "lead"}, said)
     if facts.get("who") == "not_lead":
+        from services import spam_filter
+        gone = spam_filter.check_new(db, at_cid, at_loc, said, name=name if name != "Someone" else "",
+                                     phone=phone, contact=contact)
+        if gone.get("deleted"):
+            _mark(db, at_cid, status="spam deleted", why=gone.get("why") or "")
+            return {"status": "spam deleted", "why": gone.get("why")}
         _mark(db, at_cid, status="not a lead", why=facts.get("why") or "")
         _alan(f"{name} mentioned a fence to A&T's but doesn't look like a customer ({facts.get('why') or 'not sure'}), "
               f"so nothing was copied to Sterling. They said: {said[:160]}")
@@ -272,6 +291,7 @@ def handoff(db, at_cid: str, at_loc: str, *, now: datetime | None = None) -> dic
 
 
 _fails: dict[str, int] = {}
+_spam_read: dict[str, str] = {}          # A&T's contact -> their last message already read for spam
 MAX_FAILS = 3
 PER_MINUTE = 40
 
