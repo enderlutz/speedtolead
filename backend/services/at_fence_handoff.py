@@ -19,9 +19,13 @@ Every minute, for each A&T's GHL account the server has a key for:
   4. Each A&T's contact is moved once. Somebody already a Sterling lead is
      not moved again; Alan gets one text saying they asked A&T's.
 
-It never sends the customer anything, never adds a tag, never starts a
-follow-up and never touches the A&T's contact. Off switch:
-`at_fence_handoff_on` in system_config.
+  5. A minute later (5:30 AM to 10 PM Houston) Sterling texts them once: we
+     got your message at A&T's, we're the sister company that does the
+     fence staining, send us your address and sides (only what's missing).
+
+That intro is the only thing it sends. It never adds a tag, never starts a
+follow-up and never touches the A&T's contact. Off switches in system_config:
+`at_fence_handoff_on` (the whole move), `at_fence_intro_text_on` (the text).
 """
 from __future__ import annotations
 
@@ -55,6 +59,52 @@ def about_fence(text: str) -> bool:
 
 SISTER_LINE = ("We're the sister company of A&T's Pressure Washing, and we handle all of their "
                "fence staining.")
+
+
+INTRO_SWITCH = "at_fence_intro_text_on"   # sales_flags.AT_FENCE_INTRO_TEXT
+
+
+def intro_text(first: str, have_address: bool, have_sides: bool) -> str:
+    """Sterling's first text to somebody who asked A&T's (Alan, 2026-12-21:
+    "we got your text over at our A&T's ... we are the sister company ...
+    could you please provide us with your address and then which sides").
+    Asks only for what we don't have yet."""
+    hi = f"Hi {first.strip()}!" if (first or "").strip() else "Hi!"
+    want = [w for w, have in (("your address", have_address), ("which sides of the fence you'd like stained", have_sides))
+            if not have]
+    ask = (f"Could you send us {' and '.join(want)}? Then we'll get your quote right over to you."
+           if want else "We'll get your quote right over to you.")
+    return (f"{hi} This is Amy with Sterling Fence Staining. We got your message over at A&T's Pressure Washing. "
+            f"We're their sister company and handle all of their fence staining. {ask}")
+
+
+def queue_intro(db, lead_id: str, first: str, facts: dict, now: datetime) -> bool:
+    """Queue the intro on the dashboard's first-text outbox: one minute out,
+    5:30 AM to 10 PM Houston, never twice in 24 hours, and only while the
+    first-text and master send switches are on (services/first_text.py)."""
+    import uuid
+    from database import Lead, SalesOutbox
+    from services import first_text, sales_flags
+    if not sales_flags.is_on(db, INTRO_SWITCH):
+        return False
+    lead = db.query(Lead).filter(Lead.id == lead_id).first()
+    if lead is None or getattr(lead, "do_not_contact", False) or not lead.ghl_contact_id:
+        return False
+    if first_text._texted_recently(db, lead, now):
+        return False
+    body = intro_text(first, bool(facts.get("address") or (lead.address or "").strip()),
+                      bool(facts.get("fence_sides") or facts.get("sides_wanted")))
+    stamp = now.isoformat()
+    db.add(SalesOutbox(
+        id=str(uuid.uuid4()), idempotency_key=f"{first_text.KIND}:{lead.id}:{stamp}", kind=first_text.KIND,
+        lead_id=lead.id,
+        payload=json.dumps({"kind": "at_intro", "body": body, "contact_id": lead.ghl_contact_id,
+                            "location_id": lead.ghl_location_id, "form": "A&T's Pressure Washing"}),
+        status="pending", attempts=0, next_attempt_at=first_text.send_at(now).isoformat(),
+        created_at=stamp, updated_at=stamp,
+    ))
+    db.commit()
+    return True
 
 
 def came_from_at(db, lead) -> bool:
@@ -183,6 +233,16 @@ def handoff(db, at_cid: str, at_loc: str, *, now: datetime | None = None) -> dic
             _alan(f"{ours.contact_name or name} asked A&T's about their fence. They're already a Sterling lead, "
                   f"so nothing was moved. They said: {said[:160]}")
             return {"status": "already ours", "lead_id": ours.id}
+    try:
+        facts = inbound_lead._read(said, name, before=convo)
+    except Exception as e:  # noqa: BLE001 - a failed read still moves them, just less filled in
+        logger.warning("at_fence_handoff: read failed for %s: %s", at_cid, e)
+        facts = inbound_lead.clean({"who": "lead"}, said)
+    if facts.get("who") == "not_lead":
+        _mark(db, at_cid, status="not a lead", why=facts.get("why") or "")
+        _alan(f"{name} mentioned a fence to A&T's but doesn't look like a customer ({facts.get('why') or 'not sure'}), "
+              f"so nothing was copied to Sterling. They said: {said[:160]}")
+        return {"status": "not a lead"}
     sid = ghl.upsert_contact(loc, name=name if name != "Someone" else "", phone=phone, email=email,
                              address=(contact.get("address1") or "").strip(),
                              zip_code=(contact.get("postalCode") or "").strip(), source=SOURCE)
@@ -192,20 +252,16 @@ def handoff(db, at_cid: str, at_loc: str, *, now: datetime | None = None) -> dic
                                              "firstName": contact.get("firstName") or "",
                                              "lastName": contact.get("lastName") or "",
                                              "dateAdded": now.isoformat()}
-    try:
-        facts = inbound_lead._read(said, name, before=convo)
-    except Exception as e:  # noqa: BLE001 - a failed read still moves them, just less filled in
-        logger.warning("at_fence_handoff: read failed for %s: %s", at_cid, e)
-        facts = inbound_lead.clean({"who": "lead"}, said)
-    if facts.get("who") == "not_lead":
-        _mark(db, at_cid, status="not a lead", sterling_id=sid, why=facts.get("why") or "")
-        _alan(f"{name} mentioned a fence to A&T's but doesn't look like a customer ({facts.get('why') or 'not sure'}). "
-              f"They're in Sterling's GHL as a contact, not on New lead. They said: {said[:160]}")
-        return {"status": "not a lead", "sterling_id": sid}
     at = _parse(theirs[0].get("dateAdded")) or now
     out = inbound_lead.make(sterling, loc, facts, how="at", said=said, at=at)
     if out.get("status") == "ok":
         _mark(db, at_cid, status="moved", sterling_id=sid, lead_id=out.get("lead_id") or "")
+        try:
+            queue_intro(db, out.get("lead_id") or "", facts.get("first") or sterling.get("firstName")
+                        or contact.get("firstName") or "", facts, now)
+        except Exception as e:  # noqa: BLE001 - the move stands even if the text can't be queued
+            db.rollback()
+            logger.warning("at_fence_handoff: intro not queued for %s: %s", at_cid, e)
         from services.activity_log import log_event
         log_event(out.get("lead_id"), "at_fence_handoff",
                   f"Came from A&T's Pressure Washing. They told A&T's: {said[:300]}",

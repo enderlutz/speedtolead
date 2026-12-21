@@ -1,5 +1,6 @@
 """Anybody who writes to A&T's about a fence is copied to Sterling and put on
-New lead, never texted (services/at_fence_handoff.py, Alan 2026-12-21)."""
+New lead; Sterling's only text is one intro (services/at_fence_handoff.py,
+Alan 2026-12-21)."""
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -206,3 +207,62 @@ def test_everybody_else_s_estimate_text_is_unchanged(db):
     assert h.estimate_text(db, lead, "u") == "Here it is!\nSterling Fence Staining - Your Estimate\n\nu"
     brick = _plain_lead(db, form_data=json.dumps({"came_in": {"how": "at"}}))
     assert h.estimate_text(db, brick, "u", "Sterling Brick Staining") == "Here it is!\nSterling Brick Staining - Your Estimate\n\nu"
+
+
+def test_a_vendor_who_mentions_a_fence_never_gets_a_sterling_contact(db, world, monkeypatch):
+    monkeypatch.setattr(il, "_model", lambda content: {"who": "not_lead", "why": "vendor selling an auto-text service"})
+    world["msgs"][1]["body"] = "We help fence companies never miss a call"
+    assert h.sweep(db) == 0
+    assert world["upserts"] == [] and world["cards"] == 0 and world["texts"] == []
+    assert h._done(db)["AT1"]["status"] == "not a lead"
+    assert len(world["alan"]) == 1 and "nothing was copied to Sterling" in world["alan"][0]
+
+
+# ── Sterling's intro text (Alan, 2026-12-21) ─────────────────────────────
+
+def _intros(db):
+    from database import SalesOutbox
+    db.expire_all()
+    return [json.loads(r.payload) | {"due": r.next_attempt_at, "status": r.status}
+            for r in db.query(SalesOutbox).filter(SalesOutbox.kind == "first_text").all()]
+
+
+def test_a_moved_lead_gets_one_intro_asking_for_address_and_sides(db, world):
+    h.sweep(db)
+    rows = _intros(db)
+    assert len(rows) == 1 and rows[0]["kind"] == "at_intro" and rows[0]["contact_id"] == "ST1"
+    body = rows[0]["body"]
+    assert body.startswith("Hi Test! This is Amy with Sterling Fence Staining. We got your message over at A&T's")
+    assert "your address and which sides of the fence" in body and len(body) <= 320 and body.isascii()
+    assert world["texts"] == []                     # queued, sent by the first-text sender a minute later
+
+
+def test_the_intro_only_asks_for_what_is_missing(db, world, monkeypatch):
+    monkeypatch.setattr(il, "_model", lambda content: {"who": "lead", "address": "100 Test Ct", "zip": "77407"})
+    world["msgs"][1]["body"] = "Fence stain quote please, 100 Test Ct 77407"
+    h.sweep(db)
+    body = _intros(db)[0]["body"]
+    assert "Could you send us which sides of the fence you'd like stained?" in body and "address" not in body
+
+
+def test_the_intro_switch_turns_off_only_the_text(db, world):
+    from database import SystemConfig
+    SystemConfig.set(db, "at_fence_intro_text_on", "false")
+    assert h.sweep(db) == 1 and _intros(db) == []
+
+
+def test_no_intro_for_somebody_already_texted_today(db, world, monkeypatch):
+    from services import first_text
+    monkeypatch.setattr(first_text, "_texted_recently", lambda *a, **k: True)
+    assert h.sweep(db) == 1 and _intros(db) == []
+
+
+def test_the_intro_goes_out_through_the_first_text_sender(db, world):
+    from database import SystemConfig
+    from services import first_text
+    SystemConfig.set(db, "dashboard_first_text_on", "true")
+    SystemConfig.set(db, "followup_master_on", "true")
+    h.sweep(db)
+    first_text.send_due(db, now=datetime.now(timezone.utc).replace(hour=18) + timedelta(days=1))
+    assert len(world["texts"]) == 1 and world["texts"][0][0] == "ST1"
+    assert "sister company" in world["texts"][0][1]

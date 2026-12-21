@@ -92,9 +92,15 @@ CALL_CONSOLIDATION_DAYS_DEFAULT = 2.0
 # filled in. Nothing is sent to them (services/at_fence_handoff.py). On by
 # default because Alan asked for it to just happen; off = A&T's stay put.
 AT_FENCE_HANDOFF = "at_fence_handoff_on"
+# 2026-12-21 (Alan): and Sterling texts them first, saying we got their
+# message at A&T's, we're the sister company, and asking for the address and
+# sides. Rides the first-text outbox, so dashboard_first_text_on and
+# followup_master_on must be on too.
+AT_FENCE_INTRO_TEXT = "at_fence_intro_text_on"
 
 _DEFAULTS = {
     AT_FENCE_HANDOFF: "true",
+    AT_FENCE_INTRO_TEXT: "true",
     CLOSER_ROUTING: "false",
     DASHBOARD_OWNS_NEW_LEADS: "false",
     DASHBOARD_FIRST_TEXT: "false",
