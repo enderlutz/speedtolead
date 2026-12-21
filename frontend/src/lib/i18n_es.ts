@@ -1,6 +1,12 @@
 // Spanish for the crew screens (Alan, 2026-10-16). Keyed by the exact English.
 // A line missing here just shows in English, so adding one is always safe.
 export const ES: Record<string, string> = {
+  // Picket counter (Alan, 2026-12-21)
+  "Pickets replaced": "Tablas cambiadas",
+  "Still to replace": "Faltan por cambiar",
+  "New pickets": "Tablas nuevas",
+  "Tap + each time you mark a picket that needs replacing, and each time you replace one.": "Toca + cada vez que marques una tabla que se tiene que cambiar, y cada vez que cambies una.",
+  "If the inside of the fence has the same stain we're using, stain BOTH sides of every new picket, so it matches inside and out.": "Si el lado de adentro de la cerca tiene el mismo tinte que estamos usando, pinta LOS DOS LADOS de cada tabla nueva, para que combine por dentro y por fuera.",
   "Before staining / repairs": "Antes de pintar / reparaciones",
   "After staining / repairs": "Después de pintar / reparaciones",
   "When you leave: photo of the fix": "Al irte: foto del arreglo",

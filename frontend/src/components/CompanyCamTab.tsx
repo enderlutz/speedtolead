@@ -33,6 +33,8 @@ import {
   type CompanyCamJob, type JobRunsPayload, type ColorPlanRow, type CompanyCamSection, type CrewDayTask, type PwFinishHow, type CrewPayHistoryRow,
 } from "@/lib/api";
 import { shrinkPhoto } from "@/lib/shrinkPhoto";
+import { getToken } from "@/lib/api";
+import { API_BASE } from "@/lib/apiBase";
 import { photoTakenAt, stampText } from "@/lib/photoTime";
 import PhotoViewer from "@/components/PhotoViewer";
 import PropertyInspectionPanel from "@/components/PropertyInspectionPanel";
@@ -2096,6 +2098,10 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
           only when there are some, without prices. */}
       <RepairsPanel job={job} manager={manager} fold={fold("repairs")} onPatch={(p) => void patch(p)} />
 
+      {/* Pickets marked / Pickets replaced (Alan, 2026-12-21, the HOA job):
+          the office turns it on per job, the crew keeps the two counts. */}
+      <PicketTracker leadId={job.lead_id} manager={manager} />
+
       {/* Colour, per area. Drives what the cleaner has to settle on site. */}
       <Panel icon={Palette} accent={ACCENT.cedar} {...fold("color", !chosenStain)}
              title={tr("Stain colour")}
@@ -2989,6 +2995,94 @@ function PicketLength({ value, onChange }: { value: number; onChange: (ft: numbe
       </div>
       <p className="mt-1 text-sm text-muted-foreground">{isSpanish() ? "Una cerca de 8 pies lleva tablas de 8 pies. Esto es lo que se compra." : "An 8 ft fence takes 8 ft pickets. This is what gets bought."}</p>
     </div>
+  );
+}
+
+/** Pickets marked and Pickets replaced (Alan, 2026-12-21): two running
+ *  counts for a job with lots of pickets (the HOA). The office turns it on
+ *  for the job; every tap is saved with who and when. Hidden from the crew
+ *  while it's off. */
+type PicketCounts = { on: boolean; marked: number; replaced: number; log: { at: string; by: string; what: string; change: number }[] };
+
+async function picketCall(leadId: string, path = "", body?: object): Promise<PicketCounts> {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}/api/company-cam/${leadId}/pickets${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(`${res.status}: ${await res.text().catch(() => "")}`);
+  return res.json();
+}
+
+function PicketTracker({ leadId, manager }: { leadId: string; manager: boolean }) {
+  const [t, setT] = useState<PicketCounts | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    picketCall(leadId).then((d) => { if (live) setT(d); }).catch(() => { /* stays hidden */ });
+    return () => { live = false; };
+  }, [leadId]);
+  const run = async (path: string, body: object) => {
+    setBusy(true);
+    try { setT(await picketCall(leadId, path, body)); }
+    catch (e) { toast.error(errMessage(e, "Couldn't save the picket count")); }
+    finally { setBusy(false); }
+  };
+  if (!t) return null;
+  if (!t.on) {
+    return manager ? (
+      <Button variant="outline" size="lg" className="h-11 w-full border-dashed" disabled={busy}
+              onClick={() => void run("/on", { on: true })}>
+        <Plus className="mr-1.5 h-4 w-4" /> {tr("Add a picket counter (pickets marked / pickets replaced)")}
+      </Button>
+    ) : null;
+  }
+  const left = Math.max(0, t.marked - t.replaced);
+  const row = (what: "marked" | "replaced", label: string, n: number) => (
+    <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5 ring-1 ring-black/10">
+      <div className="min-w-0 flex-1">
+        <p className="text-base font-bold">{tr(label)}</p>
+        <p className="text-3xl font-black tabular-nums leading-tight">{n}</p>
+      </div>
+      <Button variant="outline" className="h-12 w-12 text-xl font-bold" disabled={busy || n === 0}
+              aria-label={`${tr(label)} -1`} onClick={() => void run("", { what, change: -1 })}>−</Button>
+      <Button className="h-12 w-14 text-lg font-bold" disabled={busy}
+              aria-label={`${tr(label)} +1`} onClick={() => void run("", { what, change: 1 })}>+1</Button>
+      <Button variant="secondary" className="h-12 w-14 text-lg font-bold" disabled={busy}
+              aria-label={`${tr(label)} +5`} onClick={() => void run("", { what, change: 5 })}>+5</Button>
+    </div>
+  );
+  return (
+    <Panel icon={Hammer} accent={ACCENT.bronze} title={tr("Pickets")}
+           sub={tr("Tap + each time you mark a picket that needs replacing, and each time you replace one.")}>
+      <div className="space-y-2">
+        {row("marked", "Pickets marked", t.marked)}
+        {row("replaced", "Pickets replaced", t.replaced)}
+        <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">
+          <p className="text-sm font-bold text-amber-900">{tr("New pickets")}</p>
+          <p className="text-sm leading-snug">
+            {tr("If the inside of the fence has the same stain we're using, stain BOTH sides of every new picket, so it matches inside and out.")}
+          </p>
+        </div>
+        <p className="text-base font-semibold tabular-nums">{tr("Still to replace")}: {left}</p>
+        {manager ? (<>
+          {t.log.length ? (
+            <details className="rounded-xl bg-muted/40 px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-semibold">{tr("Who counted what")}</summary>
+              {t.log.map((l, i) => (
+                <p key={i} className="tabular-nums">
+                  {new Date(l.at).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                  {" · "}{l.by || "?"} · {l.what} {l.change > 0 ? `+${l.change}` : l.change}
+                </p>
+              ))}
+            </details>
+          ) : null}
+          <Button variant="ghost" size="sm" className="h-9 text-muted-foreground" disabled={busy}
+                  onClick={() => void run("/on", { on: false })}>{tr("Hide the picket counter from the crew")}</Button>
+        </>) : null}
+      </div>
+    </Panel>
   );
 }
 
