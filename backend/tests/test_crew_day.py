@@ -153,3 +153,37 @@ def test_a_pay_typed_on_the_line_still_wins(db, workers):
     _job(db, [{"username": "newhand", "date": DAY, "task": "staining", "pay_type": "flat", "pay": 200}])
     flat = hl.flat_pays(db, "2026-12-21", "2026-12-27", {})
     assert flat[("newhand", DAY)]["total"] == 200.0
+
+
+def test_crew_sees_only_today_s_photos_on_a_today_only_job(db, monkeypatch):
+    """Brent's photos from part one stay, the office sees them all, and the
+    new workers see only what was taken today (Alan, 2026-12-20)."""
+    from database import CompanyCamPhoto, SystemConfig, User
+    from api import company_cam as cc, permissions as perms
+    monkeypatch.setattr(perms, "get_db", lambda: db)
+    monkeypatch.setattr(cc, "get_db", lambda: db)
+    monkeypatch.setattr(jv, "today", lambda: DAY)
+    db.close = lambda: None
+    db.add(User(id="w9", username="newhand", display_name="New Hand", password_hash="x", role="worker",
+                permissions='{"company_cam": true}', created_at=""))
+    lead = _job(db, [{"username": "newhand", "date": DAY, "task": "staining"}])
+    old = ("stain_before", "2026-11-05T15:00:00+00:00")
+    yesterday = ("stain_after", "2026-12-20T22:00:00+00:00")
+    now = ("stain_before", f"{DAY}T14:00:00+00:00")
+    for section, at in (old, yesterday, now):
+        db.add(CompanyCamPhoto(id=str(uuid.uuid4()), lead_id=lead.id, section=section, seq=1, uploaded_sub="x",
+                               uploaded_by="x", taken_at=at, uploaded_at=at))
+    db.commit()
+    crew = {"sub": "newhand", "role": "worker", "perms": []}
+    office = {"sub": "alanbonner", "name": "Alan", "role": "admin"}
+
+    def count(user):
+        return sum(len(v) for v in cc.get_company_cam(lead.id, user=user)["photos"].values())
+
+    # Not listed yet: everyone sees everything.
+    assert count(crew) == 3
+    db.add(SystemConfig(key=jv.TODAY_ONLY_KEY, value=json.dumps([lead.id]), updated_at=""))
+    db.commit()
+    assert count(crew) == 1
+    assert count(office) == 3
+    assert db.query(CompanyCamPhoto).filter(CompanyCamPhoto.lead_id == lead.id).count() == 3

@@ -786,6 +786,12 @@ def get_company_cam(lead_id: str, user: dict = Depends(get_current_user)):
             .order_by(CompanyCamPhoto.section, CompanyCamPhoto.seq)
             .all()
         )
+        # Some jobs show the crew only today's photos (2026-12-20); the
+        # office sees them all.
+        from api.job_visits import shown_to_crew, today, today_only
+        if not _sees_all(user) and today_only(db, lead_id):
+            day = today()
+            photos = [p for p in photos if shown_to_crew(p, day)]
         grouped: dict[str, list[dict]] = {k: [] for k in SECTION_KEYS}
         for p in photos:
             grouped.setdefault(p.section, []).append(_photo_dict(p))

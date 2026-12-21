@@ -56,6 +56,30 @@ FINISHING = {"staining", "repairs"}
 PHOTO_MIN_KEY = "photo_min_jobs"
 
 
+# Jobs where the crew sees only today's photos (Alan, 2026-12-20, the HOA's
+# second part: the earlier crew's photos stay, but the new workers "don't
+# see them", and each day's photos are gone from their job card the next
+# day). system_config "today_only_photo_jobs" = ["<lead_id>", ...]. The
+# office always sees every photo, and nothing is ever deleted.
+TODAY_ONLY_KEY = "today_only_photo_jobs"
+
+
+def today_only(db, lead_id: str) -> bool:
+    from database import SystemConfig
+    try:
+        ids = json.loads(SystemConfig.get(db, TODAY_ONLY_KEY, "") or "[]") or []
+    except (ValueError, TypeError):
+        return False
+    return isinstance(ids, list) and lead_id in ids
+
+
+def shown_to_crew(photo, day: str) -> bool:
+    """On a today-only job: the fence drawing, and photos taken that day."""
+    if (photo.section or "") == "fence_scope":
+        return True
+    return _houston_day(photo.taken_at or photo.uploaded_at or "") == day
+
+
 def need_for(db, lead_id: str) -> int:
     """Photos needed on this job to check in and out."""
     from database import SystemConfig
