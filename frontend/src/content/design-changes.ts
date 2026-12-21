@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-21", title: "The free second coat is now the New Year's special, starting today",
+    what: "The gold box above the packages now reads \"New Year's special: second coat FREE\" and \"Book by Thursday, December 31\". It has a red, white and blue ribbon across the top and a blue days-left pill with a red edge and white stars. The colors page says \"through New Year's\". This was set to happen on December 22; it now starts December 21. After December 31 the box goes away. On every proposal, sent ones too." },
   { date: "2026-12-15", title: "A thank-you text with the receipt, 10 minutes after they pay",
     what: "When a customer pays an invoice online, they get one text about 10 minutes later. If \"Ask for a Google review\" was ticked: a thank you, their receipt, and the page with their fence photos and the Google review button. If it wasn't ticked, or they already tapped the Google button: a thank you and their receipt. Not for the $250 deposit, not for check or cash marked by hand, and not if someone already texted them that receipt. The receipt page's gold button now saves a real PDF file to their phone instead of opening the print screen." },
   { date: "2026-12-15", title: "A mistyped email never stops a payment",

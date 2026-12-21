@@ -1,8 +1,9 @@
 """The free second coat deal and its deadline (Alan, 2026-12-10).
 
-Through Monday, December 21 (Houston) the deal is "book by Christmas,
-Friday, December 25". From Tuesday, December 22 it is "book by New Year's,
-Thursday, December 31". After December 31 there is no deal and nothing
+Through Sunday, December 20 (Houston) the deal was "book by Christmas,
+Friday, December 25". From Monday, December 21 it is the New Year's special,
+"book by New Year's, Thursday, December 31" (Alan, 2026-12-21: moved up a
+day from the 22nd). After December 31 there is no deal and nothing
 quotes one.
 
 Every place that speaks the deadline asks here, so they all switch on the
@@ -22,7 +23,7 @@ CHRISTMAS = {"occasion": "Christmas", "by": "Christmas, Friday, December 25",
              "weekday_date": "Friday, December 25", "last_day": date(2026, 12, 25)}
 NEW_YEARS = {"occasion": "New Year's", "by": "New Year's, Thursday, December 31",
              "weekday_date": "Thursday, December 31", "last_day": date(2026, 12, 31)}
-SWITCH_DAY = date(2026, 12, 22)
+SWITCH_DAY = date(2026, 12, 21)
 
 
 def today(now: Optional[datetime] = None) -> date:

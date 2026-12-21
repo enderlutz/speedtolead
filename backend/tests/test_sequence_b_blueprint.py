@@ -594,9 +594,9 @@ def test_promotion_speaks_only_when_approved_and_in_dates(db):
     db.commit()
     snap = promotions.active(db, mid)
     assert snap and snap["clauses"]["vm_initial"].startswith("We also have a Christmas special")
-    # Christmas ends when New Year's takes over: Dec 21 11 PM Houston counts, Dec 22 12:30 AM doesn't
-    assert promotions.active(db, ct(2026, 12, 21, 23, 0)) is not None
-    assert promotions.active(db, ct(2026, 12, 22, 0, 30)) is None
+    # Christmas ends when New Year's takes over: Dec 20 11 PM Houston counts, Dec 21 12:30 AM doesn't
+    assert promotions.active(db, ct(2026, 12, 20, 23, 0)) is not None
+    assert promotions.active(db, ct(2026, 12, 21, 0, 30)) is None
     # a new version is a new row; until it is approved the old one keeps speaking
     v2 = promotions.create_version(db, {**promotions.CHRISTMAS_2026, "name": "edited"}, actor="alan")
     db.commit()
@@ -882,31 +882,31 @@ def test_8_photo_file_matches_the_blueprint():
     assert hashlib.sha256(data).hexdigest() == a["sha256"]
 
 
-def test_9_switches_from_christmas_to_new_years_on_dec_22(db):
+def test_9_switches_from_christmas_to_new_years_on_dec_21(db):
     for promo in (promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026):
         row = promotions.create_version(db, dict(promo), actor="alan")
         promotions.approve(db, row, actor="alan", owner=True)
     db.commit()
-    assert promotions.active(db, ct(2026, 12, 21, 10, 0))["promo_id"] == "christmas-2026"
-    assert promotions.active(db, ct(2026, 12, 22, 10, 0))["promo_id"] == "new-years-2026"
+    assert promotions.active(db, ct(2026, 12, 20, 10, 0))["promo_id"] == "christmas-2026"
+    assert promotions.active(db, ct(2026, 12, 21, 10, 0))["promo_id"] == "new-years-2026"
     assert promotions.active(db, ct(2026, 12, 31, 23, 0))["promo_id"] == "new-years-2026"
     assert promotions.active(db, ct(2027, 1, 1, 10, 0)) is None
 
 
 def test_second_coat_deadline_and_older_wording():
     from services import second_coat as sc
-    assert sc.deal(ct(2026, 12, 21, 23, 0)) is sc.CHRISTMAS
-    assert sc.deal(ct(2026, 12, 22, 0, 30)) is sc.NEW_YEARS
+    assert sc.deal(ct(2026, 12, 20, 23, 0)) is sc.CHRISTMAS
+    assert sc.deal(ct(2026, 12, 21, 0, 30)) is sc.NEW_YEARS
     assert sc.deal(ct(2027, 1, 1, 0, 30)) is None
     vm = "Right now we're including a second coat of stain for free if you book by Christmas, Friday, December 25."
-    assert sc.localize(vm, ct(2026, 12, 21, 12, 0)) == vm
-    assert sc.localize(vm, ct(2026, 12, 22, 12, 0)) == (
+    assert sc.localize(vm, ct(2026, 12, 20, 12, 0)) == vm
+    assert sc.localize(vm, ct(2026, 12, 21, 12, 0)) == (
         "Right now we're including a second coat of stain for free if you book by New Year's, Thursday, December 31.")
     assert sc.localize("second coat free through Christmas", ct(2026, 12, 23, 9, 0)) == (
         "second coat free through New Year's")
     from services import followup_engine as fe
     assert "Friday, December 25" in fe.current_offer(ct(2026, 12, 15, 9, 0))
-    assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 22, 9, 0))
+    assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 21, 9, 0))
     assert fe.current_offer(ct(2027, 1, 1, 9, 0)) == ""
 
 
@@ -945,8 +945,8 @@ def test_seven_deadline_matches_the_estimate_countdown_and_the_promotion_manager
     from services import sequence_b_live as live
     _approve(db, promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026)
     assert live.promotion_deadline(db, ct(2026, 12, 14, 9)) == ("December 25", "")
-    assert live.promotion_deadline(db, ct(2026, 12, 21, 23, 59)) == ("December 25", "")
-    assert live.promotion_deadline(db, ct(2026, 12, 22, 0, 1)) == ("December 31", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 20, 23, 59)) == ("December 25", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 21, 0, 1)) == ("December 31", "")
     assert live.promotion_deadline(db, ct(2026, 12, 31, 23, 0)) == ("December 31", "")
     words, why = live.promotion_deadline(db, ct(2027, 1, 1, 9))
     assert words == "" and "no free second coat" in why                   # never an expired promotion

@@ -1,12 +1,13 @@
 // The free second coat and its deadline (Alan, 2026-12-10). Mirrors
-// backend/services/second_coat.py: through Monday, December 21 (Houston) it is
-// "book by Christmas, Friday, December 25"; from Tuesday, December 22 it is
-// "book by New Year's, Thursday, December 31". After that there is no deal.
+// backend/services/second_coat.py: through Sunday, December 20 (Houston) it
+// was "book by Christmas, Friday, December 25"; from Monday, December 21 it is
+// the New Year's special, "book by New Year's, Thursday, December 31" (Alan,
+// 2026-12-21, a day earlier than first planned). After that there is no deal.
 export type SecondCoatDeal = { occasion: string; weekdayDate: string; lastDay: string };
 
 const CHRISTMAS: SecondCoatDeal = { occasion: "Christmas", weekdayDate: "Friday, December 25", lastDay: "2026-12-25" };
 const NEW_YEARS: SecondCoatDeal = { occasion: "New Year's", weekdayDate: "Thursday, December 31", lastDay: "2026-12-31" };
-const SWITCH_DAY = "2026-12-22";
+const SWITCH_DAY = "2026-12-21";
 
 /** Today's date in Houston, as YYYY-MM-DD. */
 export function houstonToday(now: Date = new Date()): string {

@@ -17,7 +17,7 @@ import { TermsBody } from "@/components/proposal/TermsBody";
 import {
   Phone, Check, Shield, Droplets, Sparkles, Paintbrush, Sun, Star, Hammer, Minus, Plus,
   FileText, MapPin, Calendar, UserRound, Leaf, Home, Smartphone, Monitor,
-  Users, Lightbulb, ArrowLeft, Eye, MessageSquare, CreditCard, Lock, ChevronDown, Gem, X, ChevronLeft, ChevronRight, Share2, Link2, Wrench, Gift,
+  Users, Lightbulb, ArrowLeft, Eye, MessageSquare, CreditCard, Lock, ChevronDown, Gem, X, ChevronLeft, ChevronRight, Share2, Link2, Wrench, Gift, PartyPopper,
 } from "lucide-react";
 import { cn, formatCurrency } from "@/lib/utils";
 import { PayPageMock } from "@/components/proposal/PayPageMock";
@@ -301,29 +301,55 @@ const REVIEW_COUNT_LIVE = false;
 // put a number of years back on the proposal.
 const INCLUDES_V2 = ["Cleaning", "2 coats of stain", "Loose boards screwed in"];
 // The free second coat (Alan, 2026-12-01): we usually put on one coat; through
-// Christmas (New Year's from Dec 22) the second one is free. A customer who never picks up our call
-// gets the estimate and still sees the deal and how many days are left. The
-// banner and the "FREE" chip go away on their own after the last day.
+// New Year's (Thursday, December 31) the second one is free. It was the
+// Christmas special until Alan made it the New Year's special on Dec 21. A
+// customer who never picks up our call gets the estimate and still sees the
+// deal and how many days are left. The banner and the "FREE" chip go away on
+// their own after the last day.
 // Mockup first; true = on the customer's page too.
 const SECOND_COAT_LIVE = true;   // live 2026-12-01
-// The deadline moves from Christmas to New Year's on Dec 22 (lib/secondCoat.ts).
+// New Year's look (Alan, 2026-12-21): a red, white and blue ribbon across the
+// top of the box and a red, white and blue days-left pill with stars.
+const NY_RED = "#B22234";
+const NY_BLUE = "#1B2A6B";
 /** The deal, on the wood above the packages. */
 function SecondCoatBanner({ daysLeft, wood }: { daysLeft: number; wood: boolean }) {
-  const deal = secondCoatDeal() ?? { occasion: "Christmas", weekdayDate: "Friday, December 25" };
+  const deal = secondCoatDeal() ?? { occasion: "New Year's", weekdayDate: "Thursday, December 31" };
+  const newYears = deal.occasion === "New Year's";
+  const left = daysLeft === 1 ? "Last day today" : `${daysLeft} days left`;
   return (
-    <div className={cn("mb-4 flex items-start gap-3 rounded-2xl p-3.5 ring-2",
+    <div className={cn("relative mb-4 overflow-hidden rounded-2xl ring-2",
       wood ? "bg-[#E3BE63] text-[#15130F] ring-[#F8F3E7]/60 shadow-lg shadow-black/30" : "bg-[#FBF3DF] text-[#15130F] ring-[#C9A24A]")}>
-      <Gift className="mt-0.5 h-7 w-7 shrink-0 text-[#7A1F1F]" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <p className="text-[18px] font-extrabold leading-tight">Second coat FREE until {deal.occasion}</p>
-          <span className="rounded-full bg-[#7A1F1F] px-2.5 py-1 text-[13px] font-bold leading-none text-white">
-            {daysLeft === 1 ? "Last day today" : `${daysLeft} days left`}
-          </span>
+      {newYears && (
+        <div aria-hidden className="flex h-2">
+          <span className="flex-1" style={{ background: NY_RED }} />
+          <span className="flex-1 bg-white" />
+          <span className="flex-1" style={{ background: NY_BLUE }} />
         </div>
-        <p className="mt-1 text-[15px] leading-snug">
-          We usually put on one coat of stain. Book by <b>{deal.weekdayDate}</b> and we put on a second coat for free. Two coats look more even and last longer.
-        </p>
+      )}
+      <div className="flex items-start gap-3 p-3.5">
+        {newYears
+          ? <PartyPopper className="mt-0.5 h-7 w-7 shrink-0" style={{ color: NY_BLUE }} />
+          : <Gift className="mt-0.5 h-7 w-7 shrink-0 text-[#7A1F1F]" />}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="text-[18px] font-extrabold leading-tight">
+              {newYears ? "New Year's special: second coat FREE" : `Second coat FREE until ${deal.occasion}`}
+            </p>
+            {newYears ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#1B2A6B] px-2.5 py-1 text-[13px] font-bold leading-none text-white ring-2 ring-[#B22234]">
+                <Star className="h-3 w-3 fill-white text-white" />
+                {left}
+                <Star className="h-3 w-3 fill-white text-white" />
+              </span>
+            ) : (
+              <span className="rounded-full bg-[#7A1F1F] px-2.5 py-1 text-[13px] font-bold leading-none text-white">{left}</span>
+            )}
+          </div>
+          <p className="mt-1 text-[15px] leading-snug">
+            We usually put on one coat of stain. Book by <b>{deal.weekdayDate}</b> and we put on a second coat for free. Two coats look more even and last longer.
+          </p>
+        </div>
       </div>
     </div>
   );
