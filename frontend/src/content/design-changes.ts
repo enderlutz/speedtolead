@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-21", title: "Only new estimates get the New Year's special; older ones keep Christmas",
+    what: "Estimates sent from December 21 on show the red, white and blue New Year's box, \"Book by Thursday, December 31\". Estimates sent before December 21 keep the gold Christmas box, \"Book by Friday, December 25\", and after the 25th that box goes away for them. The texts that name the deadline and Stella's call-back scripts follow the same rule, by the day each customer's estimate link was made." },
   { date: "2026-12-21", title: "The free second coat is now the New Year's special, starting today",
     what: "The gold box above the packages now reads \"New Year's special: second coat FREE\" and \"Book by Thursday, December 31\". It has a red, white and blue ribbon across the top and a blue days-left pill with a red edge and white stars. The colors page says \"through New Year's\". This was set to happen on December 22; it now starts December 21. After December 31 the box goes away. On every proposal, sent ones too." },
   { date: "2026-12-15", title: "A thank-you text with the receipt, 10 minutes after they pay",

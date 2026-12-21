@@ -38,9 +38,10 @@ CHRISTMAS_2026 = {
     "scope": "Every fence staining package, Essential (clear) too (Alan, 2026-12-10). The second coat is really extra: we normally put on one coat.",
     "eligible": [],
     "starts_at": _houston_midnight(2026, 11, 27),
-    # Ends when the New Year's version takes over (Alan, 2026-12-21): from
-    # Dec 21 nothing says "by Christmas" any more.
-    "ends_at": _houston_midnight(2026, 12, 21),
+    # Through Friday Dec 25, Houston: estimates sent before Dec 21 keep the
+    # Christmas deadline (Alan, 2026-12-21). New estimates get New Year's,
+    # which starts Dec 21, so the two overlap Dec 21-25.
+    "ends_at": _houston_midnight(2026, 12, 26),
     "clauses": {
         "vm_initial": "We also have a Christmas special going on right now, which I've included in your estimate.",
     },
@@ -120,6 +121,19 @@ def is_live(row, now: Optional[datetime] = None, project_type: str = "") -> bool
     except Exception:
         eligible = []
     return not eligible or (project_type or "") in eligible
+
+
+def live_by_id(db, promo_id: str, now: Optional[datetime] = None, project_type: str = "") -> Optional[dict]:
+    """The newest approved version of one promotion when it is in force right
+    now, as a snapshot; None otherwise. For an estimate that keeps an older
+    promotion while a newer one runs (Christmas estimates, Dec 21-25)."""
+    from database import SalesPromotion
+    rows = [r for r in db.query(SalesPromotion).filter(SalesPromotion.promo_id == promo_id,
+                                                       SalesPromotion.status.in_(LIVE_STATUSES)).all()
+            if is_live(r, now, project_type)]
+    if not rows:
+        return None
+    return snapshot(max(rows, key=lambda r: r.version or 0))
 
 
 def active(db, now: Optional[datetime] = None, project_type: str = "") -> Optional[dict]:

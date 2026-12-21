@@ -323,6 +323,15 @@ def build_file(db, lead, recording, transcript_text: str, caller: str) -> str:
         f"FORM / NOTES: {_clip(json.dumps(fd), 2500)}",
         f"ESTIMATE PRICES (tax incl.): {tiers}",
     ]
+    try:      # their own free second coat deadline, from the day their estimate went out (Alan, 2026-12-21)
+        from services import second_coat
+        from services.sequence_b_live import estimate_sent_at
+        sent = estimate_sent_at(db, lead)
+        d = second_coat.deal(None, sent)
+        lines.append(f"FREE SECOND COAT FOR THIS CUSTOMER: book by {d['occasion']}, {d['weekday_date']}" if d
+                     else "FREE SECOND COAT FOR THIS CUSTOMER: none (their deal has ended); do not offer it")
+    except Exception:  # noqa: BLE001 - no line = the playbook's rule
+        pass
     if bk is not None:
         lines.append(f"BOOKING: day {bk.date} · {bk.tier} · color {bk.color} · total ${(bk.total_cents or 0) / 100:,.2f} "
                      f"· status {bk.status} · paid {'yes' if (bk.sent_by or '') == 'paid' else 'no'}")

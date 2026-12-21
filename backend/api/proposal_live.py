@@ -252,6 +252,9 @@ def state(db, p: Proposal, lead: Lead, ests: list[Estimate]) -> dict:
     opened = _open_link(db, lead.id, "deposit") or _open_link(db, lead.id, "full")
     payload.update({
         "token": p.token,
+        # The free second coat follows the day this link was made: before
+        # Dec 21 = Christmas (Dec 25), from Dec 21 = New Year's (Alan, 2026-12-21).
+        "deal_from": p.created_at or "",
         "number": number_for(p),
         "good_through": good_through(p).isoformat(),
         "price_days": PRICE_DAYS,

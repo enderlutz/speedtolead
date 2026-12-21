@@ -44,6 +44,8 @@ export type Live = {
   // whether it has, the regular (pre-discount) prices, and whether this job
   // is already reserved (a paid deposit or a financed job).
   number?: string; goodThrough?: string; priceDays?: number; expired?: boolean;
+  // When this link was made: the free second coat follows it (Alan, 2026-12-21).
+  dealFrom?: string;
   regular?: Record<PkgKey, number> | null;
   reserved?: { kind: string; tier: PkgKey | ""; afterUrl: string; optionId?: string; jobTotal?: number | null } | null;
   // More than one priced choice on one proposal (Alan, 2026-10-13). Each
@@ -313,8 +315,8 @@ const SECOND_COAT_LIVE = true;   // live 2026-12-01
 const NY_RED = "#B22234";
 const NY_BLUE = "#1B2A6B";
 /** The deal, on the wood above the packages. */
-function SecondCoatBanner({ daysLeft, wood }: { daysLeft: number; wood: boolean }) {
-  const deal = secondCoatDeal() ?? { occasion: "New Year's", weekdayDate: "Thursday, December 31" };
+function SecondCoatBanner({ daysLeft, wood, sentAt }: { daysLeft: number; wood: boolean; sentAt?: string }) {
+  const deal = secondCoatDeal(new Date(), sentAt) ?? { occasion: "New Year's", weekdayDate: "Thursday, December 31" };
   const newYears = deal.occasion === "New Year's";
   const left = daysLeft === 1 ? "Last day today" : `${daysLeft} days left`;
   return (
@@ -703,7 +705,10 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
   const regularPrices = expired || paidOffDiscount;
   const discount = !regularPrices;
   const copyV2 = PACKAGE_COPY_V2_LIVE || !dressed;
-  const coatDaysLeft = SECOND_COAT_LIVE || !dressed ? secondCoatDaysLeft() : null;
+  // Estimates sent before Dec 21 keep the Christmas special; newer ones get
+  // New Year's (Alan, 2026-12-21). An unsent preview = a new estimate.
+  const dealFrom = live?.dealFrom || "";
+  const coatDaysLeft = SECOND_COAT_LIVE || !dressed ? secondCoatDaysLeft(new Date(), dealFrom) : null;
   const repairPriceList = REPAIRS_PRICE_LIST_LIVE || !dressed;
   const showBbb = BBB_BADGE_LIVE || !dressed;
   const packages = useMemo(() => PACKAGES.map((p) => {
@@ -1061,7 +1066,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
             {copyV2 ? (
               <>
                 <SectionTitle title="Choose a package" dark={wood} />
-                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} />}
+                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} sentAt={dealFrom} />}
                 {/* "Includes" and three small chips on one line (2026-11-01). */}
                 <div className="-mt-1 mb-4 flex flex-wrap items-center gap-1.5">
                   <span className={cn("mr-0.5 text-[15px] font-bold", wood ? "text-[#F8F3E7]" : "text-[#15130F]")}>Includes:</span>
@@ -1076,7 +1081,7 @@ export default function ProposalMockup({ preview = false, dressed, doors, staffP
             ) : (
               <>
                 <SectionTitle title="Choose 1 of these 3" dark={wood} />
-                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} />}
+                {coatDaysLeft != null && <SecondCoatBanner daysLeft={coatDaysLeft} wood={wood} sentAt={dealFrom} />}
                 {/* The things people ask about before they pick, in one line each
                     (Alan, 2026-10-28: "the main three things people want to know
                     that it's included"), plus tax. */}

@@ -594,9 +594,10 @@ def test_promotion_speaks_only_when_approved_and_in_dates(db):
     db.commit()
     snap = promotions.active(db, mid)
     assert snap and snap["clauses"]["vm_initial"].startswith("We also have a Christmas special")
-    # Christmas ends when New Year's takes over: Dec 20 11 PM Houston counts, Dec 21 12:30 AM doesn't
-    assert promotions.active(db, ct(2026, 12, 20, 23, 0)) is not None
-    assert promotions.active(db, ct(2026, 12, 21, 0, 30)) is None
+    # Christmas runs through Dec 25 for estimates sent before Dec 21 (Alan 2026-12-21):
+    # Dec 25 11 PM Houston counts, Dec 26 12:30 AM doesn't
+    assert promotions.active(db, ct(2026, 12, 25, 23, 0)) is not None
+    assert promotions.active(db, ct(2026, 12, 26, 0, 30)) is None
     # a new version is a new row; until it is approved the old one keeps speaking
     v2 = promotions.create_version(db, {**promotions.CHRISTMAS_2026, "name": "edited"}, actor="alan")
     db.commit()
@@ -910,6 +911,30 @@ def test_second_coat_deadline_and_older_wording():
     assert fe.current_offer(ct(2027, 1, 1, 9, 0)) == ""
 
 
+def test_older_estimates_keep_christmas_new_ones_get_new_years():
+    # Alan 2026-12-21: "the new estimates from right now and on will get the new
+    # offer ... everybody else needs to stay on the Christmas special."
+    from services import second_coat as sc
+    from services import followup_engine as fe
+    old, new = ct(2026, 12, 18, 15, 0), ct(2026, 12, 21, 9, 0)
+    assert sc.deal(ct(2026, 12, 23, 9, 0), old) is sc.CHRISTMAS
+    assert sc.deal(ct(2026, 12, 25, 22, 0), old.isoformat()) is sc.CHRISTMAS        # ISO string too
+    assert sc.deal(ct(2026, 12, 26, 9, 0), old) is None                            # Christmas is over for them
+    assert sc.deal(ct(2026, 12, 23, 9, 0), new) is sc.NEW_YEARS
+    assert sc.deal(ct(2026, 12, 23, 9, 0)) is sc.NEW_YEARS                         # not sent yet = a new estimate
+    assert sc.deal(ct(2026, 12, 23, 9, 0), "") is sc.NEW_YEARS
+    assert sc.deadline_words(ct(2026, 12, 23, 9, 0), old) == "December 25"
+    assert sc.deadline_words(ct(2026, 12, 23, 9, 0), new) == "December 31"
+    vm = "free if you book by Christmas, Friday, December 25."
+    assert sc.localize(vm, ct(2026, 12, 23, 9, 0), old) == vm
+    assert "Thursday, December 31" in sc.localize(vm, ct(2026, 12, 23, 9, 0), new)
+    assert "Friday, December 25" in fe.current_offer(ct(2026, 12, 23, 9, 0), old)
+    assert "Thursday, December 31" in fe.current_offer(ct(2026, 12, 23, 9, 0), new)
+    assert fe.current_offer(ct(2026, 12, 27, 9, 0), old) == ""
+    assert "December 21" in sc.stella_note(ct(2026, 12, 23, 9, 0))
+    assert sc.stella_note(ct(2026, 12, 20, 9, 0)) == "" and sc.stella_note(ct(2026, 12, 26, 9, 0)) == ""
+
+
 def test_follow_ups_say_mr_or_mrs_and_the_last_name_when_we_know():
     # Alan 2026-12-10: the call told us how they sound -> "Hey Mr. Cullen!";
     # nothing on file -> the first name, as before.
@@ -950,6 +975,25 @@ def test_seven_deadline_matches_the_estimate_countdown_and_the_promotion_manager
     assert live.promotion_deadline(db, ct(2026, 12, 31, 23, 0)) == ("December 31", "")
     words, why = live.promotion_deadline(db, ct(2027, 1, 1, 9))
     assert words == "" and "no free second coat" in why                   # never an expired promotion
+
+
+def test_seven_deadline_follows_the_day_their_estimate_went_out(db):
+    from services import sequence_b_live as live
+    _approve(db, promotions.CHRISTMAS_2026, promotions.NEW_YEARS_2026)
+    old, new = ct(2026, 12, 18, 15, 0), ct(2026, 12, 21, 9, 0)
+    assert live.promotion_deadline(db, ct(2026, 12, 23, 9), sent=old) == ("December 25", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 23, 9), sent=new) == ("December 31", "")
+    assert live.promotion_deadline(db, ct(2026, 12, 23, 9)) == ("December 31", "")
+    words, why = live.promotion_deadline(db, ct(2026, 12, 26, 9), sent=old)
+    assert words == "" and "no free second coat" in why                   # never past Dec 25 for them
+    assert live.promotion_deadline(db, ct(2026, 12, 26, 9), sent=new) == ("December 31", "")
+
+
+def test_older_estimate_keeps_christmas_only_while_its_promotion_is_approved(db):
+    from services import sequence_b_live as live
+    _approve(db, promotions.NEW_YEARS_2026)                               # Christmas never approved
+    words, why = live.promotion_deadline(db, ct(2026, 12, 23, 9), sent=ct(2026, 12, 18, 15, 0))
+    assert words == "" and "Promotion Manager" in why
 
 
 def test_seven_deadline_needs_an_approved_promotion(db):

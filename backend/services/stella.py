@@ -114,10 +114,11 @@ def ask(db, task: str, file_text: str, max_tokens: int = 1500) -> dict | None:
     import anthropic
     client = anthropic.Anthropic(api_key=key)
     # Room for the model to think before it answers (it shares this budget).
-    # The second-coat deadline moves from Christmas to New Year's on Dec 22.
-    from services.second_coat import localize
+    # New estimates get New Year's (Dec 31); estimates sent before Dec 21
+    # keep Christmas (Dec 25). The note says which is which while both run.
+    from services.second_coat import localize, stella_note
     kw = dict(max_tokens=max(max_tokens * 4, 8000),
-              system=[{"type": "text", "text": localize(f"You are {NAME}, the Sales Manager at Sterling Fence Staining.\n\n{playbook(db)}")},
+              system=[{"type": "text", "text": localize(f"You are {NAME}, the Sales Manager at Sterling Fence Staining.\n\n{playbook(db)}") + stella_note()},
                       {"type": "text", "text": localize(task), "cache_control": {"type": "ephemeral"}}],
               messages=[{"role": "user", "content": file_text}])
     try:

@@ -134,7 +134,7 @@ def lead_facts(db, lead, *, assets: Optional[dict] = None, anchor=None, agent: s
                                                  exclude_lead=getattr(lead, "id", ""))
     except Exception:  # noqa: BLE001 - no match = the plain color text
         match = None
-    deadline, promo_why = promotion_deadline(db, now)
+    deadline, promo_why = promotion_deadline(db, now, sent=estimate_sent_at(db, lead))
     try:
         est_url, est_why = estimate_link(db, lead, now)
     except Exception as e:  # noqa: BLE001 - a failed lookup never sends a guessed link
@@ -167,17 +167,39 @@ PROMO_FOR_DEAL = {"Christmas": "christmas-2026", "New Year's": "new-years-2026",
                   "January 31": "second-coat-january-2027"}
 
 
-def promotion_deadline(db, now=None) -> tuple[str, str]:
+def estimate_sent_at(db, lead) -> str:
+    """When the customer's latest estimate link was made: the same link the
+    texts send and the same date their estimate page counts the deal from.
+    "" when there is none."""
+    from database import Proposal
+    from sqlalchemy.orm import defer
+    lid = getattr(lead, "id", "")
+    if not lid:
+        return ""
+    try:
+        p = (db.query(Proposal).options(defer(Proposal.pdf_data)).filter(Proposal.lead_id == lid)
+             .order_by(Proposal.created_at.desc()).first())
+    except Exception:  # noqa: BLE001 - unknown = a new estimate's deal
+        return ""
+    return (p.created_at or "") if p is not None else ""
+
+
+def promotion_deadline(db, now=None, sent=None) -> tuple[str, str]:
     """("December 25", "") when the free second coat runs today (Houston) in BOTH
     the estimate countdown and the Promotion Manager, and they agree on which
     one; else ("", why). Read at send time, never stored at enrollment, never
-    rolled forward to a date nobody approved."""
+    rolled forward to a date nobody approved. `sent` = when their estimate
+    went out: one sent before Dec 21 keeps Christmas (Alan, 2026-12-21)."""
     from services import promotions, second_coat
-    deal = second_coat.deal(now)
+    deal = second_coat.deal(now, sent)
     if deal is None:
         return "", "the estimate countdown has no free second coat today"
+    kept = deal is not second_coat.deal(now)       # an older estimate keeping its own deal
     try:
-        promo = promotions.active(db, now)
+        if kept:
+            promo = promotions.live_by_id(db, PROMO_FOR_DEAL.get(deal.get("occasion", ""), ""), now)
+        else:
+            promo = promotions.active(db, now)
     except Exception:  # noqa: BLE001 - an unreadable Promotion Manager = no offer
         promo = None
     if not promo:
@@ -188,7 +210,7 @@ def promotion_deadline(db, now=None) -> tuple[str, str]:
     if not want or promo.get("promo_id") != want:
         return "", (f"the Promotion Manager has '{promo.get('promo_id')}' but the estimate countdown says "
                     f"book by {deal.get('weekday_date')}")
-    words = second_coat.deadline_words(now)
+    words = second_coat.deadline_words(now, sent)
     return (words, "") if words else ("", "the estimate countdown has no free second coat today")
 
 

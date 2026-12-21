@@ -1020,7 +1020,12 @@ def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
         estimate = None
     vars_ = _build_vars(lead, estimate)
     vars_["brand"] = "Sterling Fence Staining"
-    vars_["current_offer"] = current_offer(now)
+    try:
+        from services.sequence_b_live import estimate_sent_at
+        sent = estimate_sent_at(db, lead)
+    except Exception:  # noqa: BLE001 - unknown = a new estimate's deal
+        sent = ""
+    vars_["current_offer"] = current_offer(now, sent)
     try:
         from services.greeting import greet
         vars_["greeting"] = greet(lead, now)
@@ -1039,16 +1044,17 @@ def _family_render(db, lead: Lead, step: FollowUpStep, now: datetime,
 
 # The offer the A/B texts may mention through {{current_offer}}. It renders
 # empty after the last day (Central), so no step ever quotes a dead offer.
-# The deadline moves from Christmas to New Year's on Dec 22 (services/second_coat.py).
+# Estimates sent from Dec 21 read New Year's; older ones keep Christmas
+# through Dec 25 (services/second_coat.py, Alan 2026-12-21).
 CURRENT_OFFER_TEXT = "Through Christmas we include a free second coat when you book by Friday, December 25."
 
 
-def current_offer(now: Optional[datetime] = None) -> str:
+def current_offer(now: Optional[datetime] = None, sent=None) -> str:
     from services import second_coat
     now = now or _now_dt()
-    if second_coat.deal(now) is None:
+    if second_coat.deal(now, sent) is None:
         return ""
-    return second_coat.localize(CURRENT_OFFER_TEXT, now)
+    return second_coat.localize(CURRENT_OFFER_TEXT, now, sent)
 
 
 def _with_footer(kind: str, body: str) -> str:

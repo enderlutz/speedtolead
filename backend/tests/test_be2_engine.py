@@ -1468,6 +1468,19 @@ def test_seven_deadline_is_read_at_send_time(db, clock, sends, monkeypatch, task
     run.anchor_at = (clock.now - timedelta(hours=96, minutes=1)).isoformat()
     db.commit()
     _tick(db, run)
+    # Their estimate went out before Dec 21, so it keeps Christmas (Alan 2026-12-21).
+    assert len(texts) == 1 and "Book by December 25 to claim" in texts[0][0]
+
+
+def test_seven_says_new_years_for_an_estimate_sent_from_dec_21(db, clock, sends, monkeypatch, tasks):
+    from database import Proposal
+    lead, run, texts, _ = _seven_setup(db, monkeypatch)
+    p = db.query(Proposal).filter(Proposal.lead_id == lead.id).first()
+    p.created_at = datetime(2026, 12, 21, 16, 0, tzinfo=timezone.utc).isoformat()    # Mon Dec 21, 10 AM Houston
+    clock.now = datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc)
+    run.anchor_at = (clock.now - timedelta(hours=96, minutes=1)).isoformat()
+    db.commit()
+    _tick(db, run)
     assert len(texts) == 1 and "Book by December 31 to claim" in texts[0][0]
 
 
