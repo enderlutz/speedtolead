@@ -298,6 +298,18 @@ def build(db, since: str = HISTORY_START, until: str = "", today: date | None = 
                 labor_tags.append("missing")
                 qs.append({"field": "labor", "q": f"{who} has a line with no day: which day, or delete it?"})
                 continue
+            day_rate = float(getattr(users.get(e["username"].lower()), "day_rate", 0) or 0)
+            if not kind and day_rate > 0:
+                # Day-rate worker (2026-12-20): the day's pay, split evenly
+                # across the jobs they touched that day.
+                shares, _, _ = day_share(e["username"].lower(), e["date"])
+                n_jobs = max(1, len(shares))
+                cost = day_rate / n_jobs
+                labor_lines.append({**base, "kind": "day rate", "hours": None, "rate": None, "cost": round(cost, 2),
+                                    "tag": "confirmed", "note": "day rate" + (f", split over {n_jobs} jobs" if n_jobs > 1 else "")})
+                labor_tags.append("confirmed")
+                labor_total += cost
+                continue
             rate = pay if (kind == "hourly" and pay > 0) else float(getattr(users.get(e["username"].lower()), "hourly_rate", 0) or 0)
             shares, htag, hnote = day_share(e["username"].lower(), e["date"])
             h = shares.get(j.lead_id, 0.0)

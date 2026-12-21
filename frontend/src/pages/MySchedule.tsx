@@ -16,6 +16,7 @@ import TodaysMap from "@/components/TodaysMap";
 import { cn, errMessage } from "@/lib/utils";
 import { tr, isSpanish } from "@/lib/i18n";
 import { CrewRules } from "@/components/JobCheckInOut";
+import { StorageDayCard } from "@/components/StorageDayCard";
 import FixCheckInOut from "@/components/FixCheckInOut";
 
 // Worker "My Schedule" — the single screen workers see on their phone.
@@ -1362,6 +1363,9 @@ export default function MySchedule() {
     </button>
   );
   const step = (n: -1 | 1) => setAnchor((a) => addDays(a, n * (tab === "week" ? 7 : 3)));
+  // Day-rate workers (2026-12-20) tap in and out at the storage unit and
+  // don't type hours, so their screen has no "Log my hours".
+  const [dayRate, setDayRate] = useState(false);
 
   return (
     <div className="p-4 max-w-md mx-auto pb-24">
@@ -1381,7 +1385,8 @@ export default function MySchedule() {
 
       {/* Hours are one tap away on the schedule itself (2026-11-20): when the
           phone's top bar hid the menu, the crew had no way to reach My Hours. */}
-      {user?.role !== "admin" ? (
+      {user?.role === "worker" ? <StorageDayCard onState={setDayRate} /> : null}
+      {user?.role !== "admin" && !dayRate ? (
         <Link to="/my-hours"
               className="mb-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-primary text-lg font-black text-primary-foreground shadow-sm active:scale-[0.99]">
           <Clock className="h-5 w-5" /> {tr("Log my hours")}

@@ -171,7 +171,18 @@ def flat_pays(db, start: str, end: str, names: dict) -> dict:
         x = out.setdefault((u.lower(), day), {"username": u, "name": names.get(u.lower(), u), "date": day, "total": 0.0, "lines": []})
         x["lines"].append(line)
         x["total"] = round(x["total"] + line["pay"], 2)
+    from services.crew_day import day_rates
+    rates = day_rates(db)
+    day_paid: set = set()
     for job, c in _crew_rows(db, start, end):
+        u = str(c["username"])
+        # A day-rate worker on a line with no pay set: the day rate, once a
+        # day however many jobs they touch (Alan, 2026-12-20: "$180 bucks").
+        if not (c.get("pay_type") or "") and rates.get(u.lower(), 0) > 0:
+            if (u.lower(), c["date"]) not in day_paid:
+                day_paid.add((u.lower(), c["date"]))
+                add(u, c["date"], {"job": job, "task": c.get("task") or "", "pay": rates[u.lower()], "day_rate": True})
+            continue
         if (c.get("pay_type") or "") != "flat" or not float(c.get("pay") or 0):
             continue
         # Two-part pay (2026-12-13): the part for going, plus the extra once earned.
@@ -190,8 +201,11 @@ def flat_pays(db, start: str, end: str, names: dict) -> dict:
 
 def hourly_crew_days(db, start: str, end: str) -> set:
     """(username, day) where the crew list has any job that isn't flat pay."""
+    from services.crew_day import day_rates
+    rates = day_rates(db)
     return {(str(c["username"]).lower(), c["date"]) for _, c in _crew_rows(db, start, end)
-            if (c.get("pay_type") or "") != "flat"}
+            if (c.get("pay_type") or "") != "flat"
+            and not (not (c.get("pay_type") or "") and rates.get(str(c["username"]).lower(), 0) > 0)}
 
 
 def hourly_line_rates(db, start: str, end: str) -> dict:

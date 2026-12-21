@@ -113,3 +113,92 @@ def check_out(user: dict = Depends(get_current_user)):
         return {"work_date": wd, "shift": row.to_dict()}
     finally:
         db.close()
+
+
+# ── Start my day / End my day at the storage unit (Alan, 2026-12-20) ──────
+# For day-rate workers only (users.day_rate > 0). Keyed by login, not the
+# old employee record, which the crew accounts don't have.
+from pydantic import BaseModel  # noqa: E402
+
+from api.auth import require_staff  # noqa: E402
+from services import crew_day  # noqa: E402  (imported here so create_all builds crew_days)
+
+
+class DayTapBody(BaseModel):
+    lat: float | None = None
+    lng: float | None = None
+    accuracy: float | None = None
+
+
+@router.get("/crew/day/today")
+def crew_day_today(user: dict = Depends(get_current_user)):
+    """The caller's storage-unit taps today. on=False: not a day-rate worker,
+    so the card doesn't show."""
+    db = get_db()
+    try:
+        sub = str(user.get("sub") or "")
+        u = crew_day.user_of(db, sub)
+        if not crew_day.is_day_rate(u):
+            return {"on": False}
+        day = crew_day.houston_day()
+        row = (db.query(crew_day.CrewDay)
+               .filter(crew_day.func.lower(crew_day.CrewDay.username) == sub.lower(),
+                       crew_day.CrewDay.work_date == day).first())
+        return {"on": True, "work_date": day, "day_hours": crew_day.hours_of(u),
+                "day": crew_day.as_dict(row, crew_day.hours_of(u))}
+    finally:
+        db.close()
+
+
+def _tap(user: dict, body: DayTapBody, which: str) -> dict:
+    db = get_db()
+    try:
+        sub = str(user.get("sub") or "")
+        u = crew_day.user_of(db, sub)
+        if not crew_day.is_day_rate(u):
+            raise HTTPException(400, "Start my day is only for day-rate workers.")
+        try:
+            if which == "start":
+                row = crew_day.start(db, sub, str(user.get("name") or (u.display_name if u else "") or sub),
+                                     body.lat, body.lng, body.accuracy)
+            else:
+                row = crew_day.end(db, sub, body.lat, body.lng, body.accuracy)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        db.commit()
+        return {"on": True, "work_date": row.work_date, "day_hours": crew_day.hours_of(u),
+                "day": crew_day.as_dict(row, crew_day.hours_of(u))}
+    finally:
+        db.close()
+
+
+@router.post("/crew/day/start")
+def crew_day_start(body: DayTapBody, user: dict = Depends(get_current_user)):
+    return _tap(user, body, "start")
+
+
+@router.post("/crew/day/end")
+def crew_day_end(body: DayTapBody, user: dict = Depends(get_current_user)):
+    return _tap(user, body, "end")
+
+
+@router.get("/crew/days")
+def crew_days(start: str, end: str, user: dict = Depends(require_staff)):
+    """Office: every day-rate worker's storage taps in a date range, with
+    late / early against their hours and where the phone was."""
+    del user
+    db = get_db()
+    try:
+        users = {u.username.lower(): u for u in db.query(crew_day.User).filter(crew_day.User.day_rate > 0).all()}
+        rows = (db.query(crew_day.CrewDay)
+                .filter(crew_day.CrewDay.work_date >= start, crew_day.CrewDay.work_date <= end)
+                .order_by(crew_day.CrewDay.work_date, crew_day.CrewDay.username).all())
+        out = []
+        for r in rows:
+            u = users.get(r.username.lower())
+            d = crew_day.as_dict(r, crew_day.hours_of(u), office=True)
+            d["day_rate"] = float(getattr(u, "day_rate", 0) or 0) if u else 0.0
+            out.append(d)
+        return {"days": out}
+    finally:
+        db.close()

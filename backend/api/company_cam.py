@@ -205,11 +205,17 @@ def default_pay(db, entries: list[dict]) -> list[dict]:
     missing = {e["username"].lower() for e in entries if not e.get("pay_type")}
     if not missing:
         return entries
-    rates = {u.username.lower(): float(u.hourly_rate or 0) for u in
-             db.query(User).filter(func.lower(User.username).in_(missing)).all()}
+    users = db.query(User).filter(func.lower(User.username).in_(missing)).all()
+    rates = {u.username.lower(): float(u.hourly_rate or 0) for u in users}
+    # Day-rate workers (2026-12-20) show their day rate as the line's flat pay.
+    days = {u.username.lower(): float(getattr(u, "day_rate", 0) or 0) for u in users}
     out = []
     for e in entries:
-        rate = rates.get(e["username"].lower(), 0.0)
+        k = e["username"].lower()
+        if not e.get("pay_type") and days.get(k, 0) > 0:
+            out.append({**e, "pay_type": "flat", "pay": days[k], "day_rate": True})
+            continue
+        rate = rates.get(k, 0.0)
         out.append({**e, "pay_type": "hourly", "pay": rate} if not e.get("pay_type") and rate > 0 else e)
     return out
 

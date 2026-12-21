@@ -50,6 +50,22 @@ ORDER = ("cleaning", "repairs", "staining", "pressure_washing")
 FINISHING = {"staining", "repairs"}
 
 
+# Jobs that need fewer photos to check in and out (Alan, 2026-12-20: "one
+# photo minimum ... only for" the HOA job): system_config
+# "photo_min_jobs" = {"<lead_id>": 1}. Every other job: the usual 5.
+PHOTO_MIN_KEY = "photo_min_jobs"
+
+
+def need_for(db, lead_id: str) -> int:
+    """Photos needed on this job to check in and out."""
+    from database import SystemConfig
+    try:
+        n = int((json.loads(SystemConfig.get(db, PHOTO_MIN_KEY, "") or "{}") or {}).get(lead_id) or 0)
+    except (ValueError, TypeError, AttributeError):
+        n = 0
+    return n if 0 < n <= 10 else NEED
+
+
 def tasks_of(task: str) -> list[str]:
     """ "staining,cleaning" -> ["cleaning", "staining"], in the order they're done."""
     got = {t for t in (task or "").split(",") if t in FAMILY}
@@ -187,7 +203,7 @@ def get_visits(lead_id: str, user: dict = Depends(get_current_user)):
         task = task_for(job, sub, day)
         ts = tasks_of(task)
         first, last = (FAMILY[ts[0]], FAMILY[ts[-1]]) if ts else ("", "")
-        return {"need": NEED, "today": day, "task": task, "family": first,
+        return {"need": need_for(db, lead_id), "today": day, "task": task, "family": first,
                 "before_section": f"{first}_before" if first in ("clean", "stain") else "",
                 "after_section": f"{last}_after" if last in ("clean", "stain") else "",
                 "me": mine, "earlier": earlier, "visits": vs, "reasons": REASONS, "needs_another_day": needs_another_day(db, lead_id)}
@@ -252,8 +268,11 @@ def leave(lead_id: str, body: LeaveBody, user: dict = Depends(get_current_user))
         task = task_for(job, sub, day) or ",".join(tasks_of(body.task))
         mine = next((v for v in visits(db, lead_id) if v["username"].lower() == sub.lower() and v["date"] == day), None)
         before, after = (mine or {}).get("before", 0), (mine or {}).get("after", 0)
-        if before < NEED or after < NEED:
-            raise HTTPException(400, f"Take {NEED} before photos and {NEED} after photos first (you have {before} and {after}).")
+        need = need_for(db, lead_id)
+        if before < need or after < need:
+            if need == 1:
+                raise HTTPException(400, f"Take a before photo and an after photo first (you have {before} and {after}).")
+            raise HTTPException(400, f"Take {need} before photos and {need} after photos first (you have {before} and {after}).")
         done = {k: max(0, int(v)) for k, v in (body.done or {}).items() if isinstance(v, (int, float)) and int(v) > 0}
         row = (db.query(JobVisit).filter(JobVisit.lead_id == lead_id, JobVisit.username == sub, JobVisit.work_date == day).first())
         if row is None:

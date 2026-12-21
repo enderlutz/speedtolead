@@ -187,6 +187,10 @@ export interface AdminUser {
   spanish?: boolean;
   /** The worker's usual rate; job pay defaults to it. */
   hourly_rate?: number;
+  /** Paid by the day (0 = no): Start my day / End my day at the storage unit. */
+  day_rate?: number;
+  /** "07:00-17:00": what the storage taps are checked against. */
+  day_hours?: string;
   overrides: Record<string, boolean>;    // per-account permission overrides
   effective: Record<string, boolean>;    // resolved effective permissions
   created_at: string;
@@ -251,6 +255,17 @@ export interface EstimatorTimeEntry {
 }
 
 /** A worker's daily check-in/check-out (general day clock). */
+/** One day-rate worker's storage-unit taps (2026-12-20). The *_where and
+ *  *_map fields are office-only. */
+export interface CrewDay {
+  work_date: string; username: string; name: string; day_hours: string;
+  start_at: string; start_time: string; end_at: string; end_time: string;
+  late_min: number; early_min: number;
+  start_where?: string; end_where?: string; start_map?: string; end_map?: string;
+  day_rate?: number;
+}
+export interface CrewDayToday { on: boolean; work_date?: string; day_hours?: string; day?: CrewDay | null }
+
 export interface WorkerShift {
   id: string;
   employee_id: string;
@@ -1409,6 +1424,7 @@ export const api = {
   }) => request<AdminUser>("/api/admin/users", { method: "POST", body: JSON.stringify(body) }),
   updateUser: (id: string, body: {
     display_name?: string; job_title?: string; role?: string; see_all_jobs?: boolean; no_clock_in?: boolean; spanish?: boolean; hourly_rate?: number;
+    day_rate?: number; day_hours?: string;
     password?: string; permissions?: Record<string, boolean>;
   }) => request<AdminUser>(`/api/admin/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteUser: (id: string) => request<{ status: string }>(`/api/admin/users/${id}`, { method: "DELETE" }),
@@ -3061,6 +3077,14 @@ export const api = {
       `/api/estimator/schedule?week_start=${weekStart}${estimatorUserId ? `&estimator_user_id=${encodeURIComponent(estimatorUserId)}` : ""}`,
     ),
   // Worker daily check-in / check-out (general day clock).
+  // Start my day / End my day at the storage unit (day-rate workers, 2026-12-20).
+  getCrewDayToday: () => request<CrewDayToday>(`/api/crew/day/today`),
+  startCrewDay: (p: { lat?: number; lng?: number; accuracy?: number }) =>
+    request<CrewDayToday>(`/api/crew/day/start`, { method: "POST", body: JSON.stringify(p) }),
+  endCrewDay: (p: { lat?: number; lng?: number; accuracy?: number }) =>
+    request<CrewDayToday>(`/api/crew/day/end`, { method: "POST", body: JSON.stringify(p) }),
+  getCrewDays: (start: string, end: string) =>
+    request<{ days: CrewDay[] }>(`/api/crew/days?start=${start}&end=${end}`),
   getWorkerShiftToday: () =>
     request<{ work_date: string; shift: WorkerShift | null; clock_in?: boolean }>(`/api/worker/shift/today`),
   workerCheckIn: () =>

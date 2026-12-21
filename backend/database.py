@@ -783,6 +783,12 @@ class User(Base):
     # A worker's usual hourly rate (Alan, 2026-10-20): pay on a job defaults
     # to it, so "Pay not set" only shows when there's no rate on file.
     hourly_rate = Column(Float, default=0.0)
+    # Day-rate workers (Alan, 2026-12-20: two new HOA workers, "$180 bucks
+    # 7am-5pm"). day_rate > 0 = paid by the day; they tap Start my day /
+    # End my day at the storage unit, and day_hours ("07:00-17:00") is what
+    # the office checks those taps against.
+    day_rate = Column(Float, default=0.0)
+    day_hours = Column(Text, default="")
     # Per-account permission overrides — JSON {permission_key: bool} layered on
     # top of the role defaults (see api/permissions.py). Empty = pure role
     # defaults. The base role still governs server-side data security.
@@ -6040,6 +6046,14 @@ def _run_migrations():
         if "spanish" not in user_cols:
             with _engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN spanish BOOLEAN DEFAULT FALSE"))
+        for new_col, ddl in (
+            ("day_rate", "ALTER TABLE users ADD COLUMN day_rate FLOAT DEFAULT 0"),
+            ("day_hours", "ALTER TABLE users ADD COLUMN day_hours TEXT DEFAULT ''"),
+        ):
+            if new_col not in user_cols:
+                with _engine.begin() as conn:
+                    conn.execute(text(ddl))
+                logger.info(f"Migration: added users.{new_col}")
         if "see_all_jobs" not in user_cols:
             with _engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN see_all_jobs BOOLEAN DEFAULT FALSE"))

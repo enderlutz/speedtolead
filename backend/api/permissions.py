@@ -235,6 +235,8 @@ class UpdateUserBody(BaseModel):
     see_all_jobs: bool | None = None
     no_clock_in: bool | None = None             # paid per job: no daily clock-in
     spanish: bool | None = None                 # crew screens in Spanish
+    day_rate: float | None = None               # paid by the day (0 = not a day-rate worker)
+    day_hours: str | None = None                # "07:00-17:00"
     password: str | None = None                 # optional reset
     permissions: dict[str, bool] | None = None  # full per-account override map
 
@@ -258,6 +260,8 @@ def _user_row(db, u: User) -> dict:
         "no_clock_in": bool(getattr(u, "no_clock_in", False)),
         "spanish": bool(getattr(u, "spanish", False)),
         "hourly_rate": float(getattr(u, "hourly_rate", 0) or 0),
+        "day_rate": float(getattr(u, "day_rate", 0) or 0),
+        "day_hours": (getattr(u, "day_hours", "") or ""),
         "overrides": _load_overrides(u.permissions),
         "effective": effective_permissions(u.role, u.permissions, _role_override_raw(db, u.role)),
         "created_at": u.created_at or "",
@@ -376,6 +380,16 @@ def update_user(user_id: str, body: UpdateUserBody, user: dict = Depends(require
             if body.hourly_rate < 0 or body.hourly_rate > 500:
                 raise HTTPException(400, "Hourly rate has to be between $0 and $500")
             u.hourly_rate = round(float(body.hourly_rate), 2)
+        if body.day_rate is not None:
+            if body.day_rate < 0 or body.day_rate > 2000:
+                raise HTTPException(400, "Day rate has to be between $0 and $2,000")
+            u.day_rate = round(float(body.day_rate), 2)
+        if body.day_hours is not None:
+            from services.crew_day import parse_day_hours
+            hours = body.day_hours.strip()
+            if hours and not parse_day_hours(hours):
+                raise HTTPException(400, "Day hours look like 07:00-17:00")
+            u.day_hours = hours
         if body.password:
             u.password_hash = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode()
         if body.permissions is not None:

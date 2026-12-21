@@ -10,7 +10,7 @@
 // down here and taps Paid when the money went out.
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Clock, Loader2 } from "lucide-react";
-import { api, type HoursEntry } from "@/lib/api";
+import { api, type CrewDay, type HoursEntry } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { addDays, fmt, startOfWeek, toIso } from "./dates";
 
@@ -43,6 +43,15 @@ export function CrewHours() {
   const [err, setErr] = useState(false);
   const [tick, setTick] = useState(0);
   const reload = () => setTick((t) => t + 1);
+  // Day-rate workers' storage-unit taps (2026-12-20), by "username|date".
+  const [taps, setTaps] = useState<Map<string, CrewDay>>(new Map());
+  useEffect(() => {
+    let live = true;
+    api.getCrewDays(start, end)
+      .then((x) => { if (live) setTaps(new Map(x.days.map((t) => [`${t.username.toLowerCase()}|${t.work_date}`, t]))); })
+      .catch(() => { if (live) setTaps(new Map()); });
+    return () => { live = false; };
+  }, [start, end, tick]);
   useEffect(() => {
     let live = true;
     if (!tick) setD(null);
@@ -55,7 +64,7 @@ export function CrewHours() {
   const people = useMemo(() => {
     if (!d) return [];
     const by = new Map<string, { username: string; name: string; total: number; flat: number; flats: Map<string, Flat>; owed?: Owed;
-      days: (HoursEntry | (Missing & { missing: true }) | (Flat & { flatOnly: true }))[] }>();
+      days: (HoursEntry | (Missing & { missing: true }) | (Flat & { flatOnly: true }) | (CrewDay & { tapsOnly: true; date: string }))[] }>();
     const get = (username: string, name: string) => {
       const k = username.toLowerCase();
       if (!by.has(k)) by.set(k, { username, name, total: 0, flat: 0, flats: new Map(), days: [] });
@@ -69,10 +78,16 @@ export function CrewHours() {
       if (!p.days.some((x) => x.date === f.date)) p.days.push({ ...f, flatOnly: true });
     }
     for (const o of d.owed || []) get(o.username, o.name).owed = o;
+    // Tapped in at the storage unit but on no job's crew list that day: no
+    // pay counted, so it shows on its own.
+    for (const t of taps.values()) {
+      const p = get(t.username, t.name);
+      if (!p.days.some((x) => x.date === t.work_date)) p.days.push({ ...t, tapsOnly: true, date: t.work_date });
+    }
     const out = [...by.values()];
     for (const p of out) { p.total = Math.round(p.total * 100) / 100; p.days.sort((a, b) => b.date.localeCompare(a.date)); }
     return out.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
-  }, [d]);
+  }, [d, taps]);
   const weekTotal = people.reduce((t, p) => t + p.total, 0);
   // Paid weeks don't count toward what's still owed (2026-11-08).
   const weekOwed = people.reduce((t, p) => t + (p.owed && !p.owed.paid ? p.owed.owed : 0), 0);
@@ -108,11 +123,18 @@ export function CrewHours() {
               : p.flat ? <p className="text-base font-bold text-emerald-800">+ {usd(Math.round(p.flat * 100) / 100)} flat pay</p> : null}
             {d.pay_days?.[p.username] ? <p className="mt-1 text-sm text-muted-foreground">Pay day {PAY[d.pay_days[p.username]] || d.pay_days[p.username]}</p> : null}
             <ul className="mt-2 divide-y">
-              {p.days.map((x) => "flatOnly" in x ? (
+              {p.days.map((x) => "tapsOnly" in x ? (
+                <li key={`t-${x.date}`} className="py-2">
+                  <span className="block text-[15px] font-semibold">{dayWords(x.date)}</span>
+                  <DayTaps t={x} />
+                  <span className="block text-[14px] text-amber-800">On no job's crew list that day, so no pay counted. Add them to the job.</span>
+                </li>
+              ) : "flatOnly" in x ? (
                 <li key={`f-${x.date}`} className="flex items-start justify-between gap-2 py-2">
                   <span className="min-w-0">
                     <span className="block text-[15px] font-semibold">{dayWords(x.date)}</span>
                     <FlatLines f={x} />
+                    <DayTaps t={taps.get(`${p.username.toLowerCase()}|${x.date}`)} />
                   </span>
                   <span className="text-lg font-bold tabular-nums text-emerald-800">{usd(x.total)}</span>
                 </li>
@@ -226,6 +248,29 @@ function FlatLines({ f }: { f: Flat }) {
   return (
     <span className="block text-[14px] text-emerald-800">
       Flat pay: {f.lines.map((l) => `${l.job} ${TASK[l.task] || l.task} ${usd(l.pay)}`).join(" · ")}
+    </span>
+  );
+}
+
+/** "Storage 7:12 AM (12 min late) → 4:40 PM (20 min early)", with where the
+ *  phone was. Day-rate workers only (2026-12-20). */
+function DayTaps({ t }: { t?: CrewDay }) {
+  if (!t) return null;
+  const off = (w?: string) => !!w && w !== "at the storage unit" && w !== "location saved";
+  const spot = (w?: string, map?: string) => w ? (map ? <a href={map} target="_blank" rel="noreferrer" className="underline underline-offset-2">{w}</a> : w) : null;
+  return (
+    <span className="mt-0.5 block text-[14px]">
+      <span className="text-muted-foreground">Storage </span>
+      <span className="font-semibold">{t.start_time}</span>
+      {t.late_min ? <span className="font-semibold text-amber-800"> ({t.late_min} min late)</span> : null}
+      {" → "}
+      {t.end_time ? <span className="font-semibold">{t.end_time}</span> : <span className="font-semibold text-amber-800">no End my day tap</span>}
+      {t.end_time && t.early_min ? <span className="font-semibold text-amber-800"> ({t.early_min} min early)</span> : null}
+      {t.start_where || t.end_where ? (
+        <span className={cn("block", off(t.start_where) || off(t.end_where) ? "text-amber-800" : "text-muted-foreground")}>
+          Start: {spot(t.start_where, t.start_map)}{t.end_where ? <> · End: {spot(t.end_where, t.end_map)}</> : null}
+        </span>
+      ) : null}
     </span>
   );
 }

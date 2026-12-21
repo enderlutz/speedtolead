@@ -67,6 +67,10 @@ function UserRow({
   const [spanish, setSpanish] = useState(!!u.spanish);
   // Their usual hourly rate: pay on a job defaults to it (Alan, 2026-10-20).
   const [rate, setRate] = useState(u.hourly_rate ? String(u.hourly_rate) : "");
+  // Day-rate workers (Alan, 2026-12-20: "$180 bucks 7am-5pm"): storage-unit
+  // taps instead of typed hours.
+  const [dayRate, setDayRate] = useState(u.day_rate ? String(u.day_rate) : "");
+  const [dayHours, setDayHours] = useState(u.day_hours || "07:00-17:00");
   // Their name as everyone sees it ("Chris Moran"); the login stays the same.
   const [displayName, setDisplayName] = useState(u.display_name || "");
   // Set a new password (a forgotten one can't be read back; it's stored scrambled).
@@ -90,7 +94,7 @@ function UserRow({
       for (const k of Object.keys(draft)) {
         if (!!draft[k] !== !!roleDefaults[k]) overrides[k] = !!draft[k];
       }
-      await api.updateUser(u.id, { role, see_all_jobs: seeAll, no_clock_in: !clockIn, spanish, hourly_rate: Math.max(0, parseFloat(rate) || 0), job_title: jobTitle, permissions: overrides, display_name: displayName.trim() || u.username, ...(newPassword.trim() ? { password: newPassword.trim() } : {}) });
+      await api.updateUser(u.id, { role, see_all_jobs: seeAll, no_clock_in: !clockIn, spanish, hourly_rate: Math.max(0, parseFloat(rate) || 0), ...(role === "worker" ? { day_rate: Math.max(0, parseFloat(dayRate) || 0), day_hours: (parseFloat(dayRate) || 0) > 0 ? dayHours.trim() : "" } : {}), job_title: jobTitle, permissions: overrides, display_name: displayName.trim() || u.username, ...(newPassword.trim() ? { password: newPassword.trim() } : {}) });
       if (newPassword.trim()) { toast.success(`New password set. ${u.display_name || u.username} logs in as ${u.username}.`); setNewPassword(""); }
       toast.success(`Saved ${u.display_name || u.username}`);
       onChanged();
@@ -203,6 +207,16 @@ function UserRow({
                 <input type="number" inputMode="decimal" min={0} step="0.5" value={rate} onChange={(e) => setRate(e.target.value)}
                        className="h-7 w-20 rounded-md border border-input bg-background px-2 text-sm tabular-nums" placeholder="16" />
                 <span className="text-muted-foreground">/hr (job pay defaults to it)</span>
+              </label>
+            ) : null}
+            {role === "worker" ? (
+              <label className="text-xs flex items-center gap-1.5" title="Paid by the day: they tap Start my day and End my day at the storage unit instead of typing hours">
+                Day rate $
+                <input type="number" inputMode="decimal" min={0} step="5" value={dayRate} onChange={(e) => setDayRate(e.target.value)}
+                       className="h-7 w-20 rounded-md border border-input bg-background px-2 text-sm tabular-nums" placeholder="0" />
+                <span className="text-muted-foreground">/day, hours</span>
+                <input value={dayHours} onChange={(e) => setDayHours(e.target.value)} placeholder="07:00-17:00"
+                       className="h-7 w-28 rounded-md border border-input bg-background px-2 text-sm tabular-nums" />
               </label>
             ) : null}
           </div>
