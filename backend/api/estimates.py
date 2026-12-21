@@ -19,6 +19,7 @@ from services.pdf_generator import generate_filled_pdf, rasterize_pdf_pages, gen
 from services.template_cache import get_template as get_cached_template
 from services.ghl import send_sms, send_email, add_contact_note, add_contact_tag, update_opportunity_stage
 from services import supabase_storage
+from services.at_fence_handoff import SISTER_LINE
 from config import get_settings as _get_settings, proposal_link
 
 
@@ -452,7 +453,7 @@ class PreviewBody(BaseModel):
     extra_fields: list[dict] | None = None
 
 
-def _send_estimate_email_copy(lead, proposal_url: str, tiers_dict: dict) -> tuple[bool, str]:
+def _send_estimate_email_copy(lead, proposal_url: str, tiers_dict: dict, from_at: bool = False) -> tuple[bool, str]:
     """Send the proposal as an email through GHL alongside the SMS send.
     Returns (sent_ok, info_message). Soft-fails when the lead has no email
     on file — we just skip the email and let the SMS path do its thing,
@@ -476,6 +477,7 @@ def _send_estimate_email_copy(lead, proposal_url: str, tiers_dict: dict) -> tupl
         f"<p>Hey {first_name},</p>"
         f"<p>Here's your estimate from Sterling Fence Staining — "
         f"three finish options laid out so you can pick what fits:</p>"
+        + (f"<p>{SISTER_LINE}</p>" if from_at else "") +
         f"<p><a href=\"{proposal_url}\" "
         f"style=\"background:#1d4ed8;color:#fff;padding:10px 18px;"
         f"text-decoration:none;border-radius:6px;display:inline-block;\">"
@@ -1060,11 +1062,8 @@ def _approve_estimate_background(
                 proposal_url=proposal_url,
             )
         if send_sms_flag and ready and not sms_block and lead.ghl_contact_id and lead.contact_phone:
-            customer_msg = (
-                f"Here it is!\n"
-                f"Sterling Fence Staining - Your Estimate\n\n"
-                f"{proposal_url}"
-            )
+            from services.at_fence_handoff import estimate_text
+            customer_msg = estimate_text(db, lead, proposal_url)
 
             if scheduled_send_at:
                 db.add(SmsQueue(
@@ -1119,7 +1118,9 @@ def _approve_estimate_background(
 
         # ── Customer email ────────────────────────────────────────────
         if also_email_flag and not scheduled_send_at and lead.ghl_contact_id:
-            email_ok, email_info = _send_estimate_email_copy(lead, proposal_url, tiers_dict)
+            from services.at_fence_handoff import came_from_at
+            email_ok, email_info = _send_estimate_email_copy(lead, proposal_url, tiers_dict,
+                                                             from_at=came_from_at(db, lead))
             log_event(
                 lead.id,
                 "estimate_emailed_to_customer" if email_ok else "estimate_email_skipped",
@@ -1498,11 +1499,8 @@ async def send_custom_proposal(lead_id: str, file: UploadFile = File(...), brick
                       {"token": token, "reason": sms_block})
         if lead.ghl_contact_id and lead.contact_phone and not sms_block:
             brand = "Sterling Brick Staining" if brick else "Sterling Fence Staining"
-            customer_msg = (
-                f"Here it is!\n"
-                f"{brand} - Your Estimate\n\n"
-                f"{proposal_url}"
-            )
+            from services.at_fence_handoff import estimate_text
+            customer_msg = estimate_text(db, lead, proposal_url, brand)
             sms_sent = send_sms(lead.ghl_contact_id, customer_msg, lead.ghl_location_id or None)
             log_event(lead.id, "estimate_sent_to_customer",
                       f"{'SMS sent' if sms_sent else 'SMS FAILED'} with CUSTOM proposal link: {proposal_url}",
@@ -2011,11 +2009,8 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
                 tiers_dict = est.to_dict()["tiers"]
                 sig_price = tiers_dict.get("signature", 0)
                 first_name = (lead.contact_name or "").split()[0].title() if lead.contact_name else "there"
-                customer_msg = (
-                    f"Here it is!\n"
-                    f"Sterling Fence Staining - Your Estimate\n\n"
-                    f"{proposal_url}"
-                )
+                from services.at_fence_handoff import estimate_text
+                customer_msg = estimate_text(db, lead, proposal_url)
                 sms_sent = send_sms(lead.ghl_contact_id, customer_msg, lead.ghl_location_id or None)
                 log_event(lead.id, "estimate_sent_to_customer",
                           f"{'SMS sent' if sms_sent else 'SMS FAILED'}: {proposal_url}")
@@ -2040,7 +2035,9 @@ def save_estimate_pdf(estimate_id: str, body: SavePdfBody, user: dict | None = D
             # missing contact_email.
             if also_email_flag and lead.ghl_contact_id:
                 tiers_dict = est.to_dict()["tiers"]
-                email_ok, email_info = _send_estimate_email_copy(lead, proposal_url, tiers_dict)
+                from services.at_fence_handoff import came_from_at
+                email_ok, email_info = _send_estimate_email_copy(lead, proposal_url, tiers_dict,
+                                                                 from_at=came_from_at(db, lead))
                 log_event(
                     lead.id,
                     "estimate_emailed_to_customer" if email_ok else "estimate_email_skipped",

@@ -87,7 +87,14 @@ ADDRESS_AUTOFIX = "address_autofix_on"
 CALL_CONSOLIDATION_DAYS = "call_consolidation_days"
 CALL_CONSOLIDATION_DAYS_DEFAULT = 2.0
 
+# 2026-12-21 (Alan): anybody who writes to A&T's Pressure Washing about a
+# fence is copied to Sterling's GHL and put on New lead with what they said
+# filled in. Nothing is sent to them (services/at_fence_handoff.py). On by
+# default because Alan asked for it to just happen; off = A&T's stay put.
+AT_FENCE_HANDOFF = "at_fence_handoff_on"
+
 _DEFAULTS = {
+    AT_FENCE_HANDOFF: "true",
     CLOSER_ROUTING: "false",
     DASHBOARD_OWNS_NEW_LEADS: "false",
     DASHBOARD_FIRST_TEXT: "false",

@@ -447,5 +447,12 @@ def minute(db) -> dict:
     except Exception as e:  # noqa: BLE001
         db.rollback()
         logger.warning(f"fast_sync: missed-ping sweep failed: {e}")
+    at_moved = 0
+    try:
+        from services.at_fence_handoff import sweep as at_fence_sweep
+        at_moved = at_fence_sweep(db)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        logger.warning(f"fast_sync: A&T fence hand-off failed: {e}")
     return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted,
-            "first_texts": first, "thank_yous": thanked, "missed_pings": missed}
+            "first_texts": first, "thank_yous": thanked, "missed_pings": missed, "at_fence_moved": at_moved}

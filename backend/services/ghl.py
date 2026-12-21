@@ -284,6 +284,7 @@ def upsert_contact(
     email: str = "",
     address: str = "",
     zip_code: str = "",
+    source: str = "",
 ) -> str | None:
     """Create-or-update a contact in the given GHL location, deduped by phone/email.
     Returns the contact ID on success, None on failure.
@@ -307,6 +308,8 @@ def upsert_contact(
         payload["address1"] = address
     if zip_code:
         payload["postalCode"] = zip_code
+    if source:
+        payload["source"] = source
 
     try:
         r = _client.post(

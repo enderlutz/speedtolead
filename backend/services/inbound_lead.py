@@ -55,7 +55,8 @@ CHOICES = {
     "service_timeline": ["As soon as possible", "Within 2 weeks", "Sometime this month", "Just planning ahead"],
 }
 HOW_WORDS = {"text": "texted us", "facebook": "messaged us on Facebook", "voicemail": "left a voicemail",
-             "call": "talked to us on the phone"}
+             "call": "talked to us on the phone",
+             "at": "asked A&T's Pressure Washing about their fence"}   # services/at_fence_handoff.py
 MISSING_WORDS = (("name", "name"), ("address", "address"), ("fence_sides", "sides"), ("fence_height", "height"),
                  ("fence_age", "age"), ("previously_stained", "stained before"))
 
@@ -411,7 +412,7 @@ def answers(facts: dict, how: str, at: datetime) -> dict:
     import clock
     a = {k: facts[k] for k in (*CHOICES, "fence_sides", "sides_wanted", "repairs") if facts.get(k)}
     if facts.get("note"):
-        a["additional_notes"] = f"{at.astimezone(clock.CENTRAL).strftime('%b %-d')} (from their {'text' if how in ('text', 'facebook') else how}): {facts['note']}"
+        a["additional_notes"] = f"{at.astimezone(clock.CENTRAL).strftime('%b %-d')} (from their {'text' if how in ('text', 'facebook', 'at') else how}): {facts['note']}"
     return a
 
 
