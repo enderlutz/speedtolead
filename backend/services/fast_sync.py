@@ -454,5 +454,8 @@ def minute(db) -> dict:
     except Exception as e:  # noqa: BLE001
         db.rollback()
         logger.warning(f"fast_sync: A&T fence hand-off failed: {e}")
+    from services import missed_call
+    silent = missed_call.minute(db)
     return {"changed": changed, "callbacks_soon": soon, "callbacks_found": found, "callbacks_alerted": alerted,
-            "first_texts": first, "thank_yous": thanked, "missed_pings": missed, "at_fence_moved": at_moved}
+            "first_texts": first, "thank_yous": thanked, "missed_pings": missed, "at_fence_moved": at_moved,
+            "missed_call_texts": silent}

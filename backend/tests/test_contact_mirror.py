@@ -347,7 +347,9 @@ def test_customers_only_leaves_out_the_june_outreach_batch(db):
         ("Real Customer", "2026-10-10T12:00:00.000Z", "", "[]"),
     ]
     for name, added, src, tags in rows:
-        db.add(Contact(id=str(_u.uuid4()), ghl_contact_id=str(_u.uuid4()), name=name, date_added=added, source=src, tags_json=tags))
+        lead = _mk_lead(db, name, "")
+        db.add(Contact(id=str(_u.uuid4()), ghl_contact_id=str(_u.uuid4()), name=name, date_added=added, source=src,
+                       tags_json=tags, lead_id=lead.id))
     db.commit()
     user = {"sub": "alanbonner", "role": "admin"}
     everyone = api_contacts.list_contacts(q=None, estimate=None, has_lead=None, customers_only=False, sort="intake", limit=100, offset=0, user=user)
@@ -355,3 +357,29 @@ def test_customers_only_leaves_out_the_june_outreach_batch(db):
     assert everyone["total"] == 3
     assert customers["total"] == 2
     assert {c["name"] for c in customers["contacts"]} == {"Akif Ahmad", "Real Customer"}
+
+
+def test_customers_only_counts_real_open_leads_only(db):
+    """The "still need an estimate" list and 3 PM text leave out callers who
+    never became a lead and anybody already won, closed or archived."""
+    import uuid as _u
+    from database import Contact
+    from api import contacts as api_contacts
+    kinds = {
+        "open lead": dict(),
+        "quiet contact row": dict(pipeline_version="contact", status="new"),
+        "won": dict(sales_stage="won"),
+        "lost": dict(sales_stage="closed"),
+        "archived": dict(status="archived"),
+    }
+    for name, kw in kinds.items():
+        lead = _mk_lead(db, name, "", **kw)
+        db.add(Contact(id=str(_u.uuid4()), ghl_contact_id=str(_u.uuid4()), name=name,
+                       date_added="2026-12-20T12:00:00Z", lead_id=lead.id))
+    db.add(Contact(id=str(_u.uuid4()), ghl_contact_id=str(_u.uuid4()), name="no lead at all",
+                   date_added="2026-12-20T12:00:00Z"))
+    db.commit()
+    user = {"sub": "alanbonner", "role": "admin"}
+    out = api_contacts.list_contacts(q=None, estimate="not_sent", has_lead=None, customers_only=True, sort="intake",
+                                     limit=100, offset=0, user=user)
+    assert {c["name"] for c in out["contacts"]} == {"open lead"}

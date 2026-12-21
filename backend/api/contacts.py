@@ -193,6 +193,27 @@ def outreach_filter():
     )
 
 
+# "Still need an estimate" counts real, open leads only (Alan, 2026-12-21: "it
+# wouldn't make sense to count, oh, 10 leads came in today and only 5 were
+# estimated when 5 of them ... were just random spam calls"). The 3 PM text
+# said 545 "all time"; 238 of those never asked us for anything (callers,
+# vendors, old customers texting about a job) and about 70 were already won,
+# lost or archived. A contact counts only when its lead is a real lead
+# (not the quiet mirror row) that isn't won, closed or archived.
+CLOSED_STATUSES = ("archived", "closed")
+CLOSED_STAGES = ("won", "closed")
+
+
+def open_leads_filter(db):
+    from database import Lead
+    open_ids = db.query(Lead.id).filter(
+        func.coalesce(Lead.pipeline_version, "") != "contact",
+        func.coalesce(Lead.status, "").notin_(CLOSED_STATUSES),
+        func.coalesce(Lead.sales_stage, "").notin_(CLOSED_STAGES),
+    )
+    return Contact.lead_id.in_(open_ids)
+
+
 def _account_filter(query, account: str):
     """Sterling's contacts, or A&T's (Alan, 2026-10-23: an "A&T's Contacts"
     tab). A contact is A&T's when it came from one of A&T's GHL accounts."""
@@ -221,7 +242,7 @@ def list_contacts(
     q: str | None = Query(None, description="name, phone or email substring"),
     estimate: str | None = Query(None, description="sent | not_sent"),
     has_lead: bool | None = Query(None),
-    customers_only: bool = Query(False, description="leave out the fence-company outreach batch"),
+    customers_only: bool = Query(False, description="real, open leads only: no outreach batch, no contacts that never became a lead, nobody won, closed or archived"),
     sort: str = Query("intake", description="intake — newest form fill first | added — GHL's own order"),
     account: str = Query("sterling", description="sterling | at (A&T's Pressure Washing)"),
     service: str | None = Query(None, description="A&T's only: fence | pressure"),
@@ -261,7 +282,7 @@ def list_contacts(
             query = query.filter(or_(*clauses))
 
         if customers_only:
-            query = query.filter(~outreach_filter())
+            query = query.filter(~outreach_filter(), open_leads_filter(db))
 
         if has_lead is True:
             query = query.filter(Contact.lead_id.isnot(None))

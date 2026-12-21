@@ -101,11 +101,17 @@ AT_FENCE_INTRO_TEXT = "at_fence_intro_text_on"
 # insurance, scams, robocalls, login codes) texting or calling Sterling or
 # A&T's is deleted from GoHighLevel by itself (services/spam_filter.py).
 SPAM_DELETE = "spam_delete_on"
+# 2026-12-21 (Alan): a new number that calls without leaving a message gets
+# three texts ("sorry we just missed your call..."), and is deleted from
+# GoHighLevel on day 4 if they never answer (services/missed_call.py).
+# followup_master_on must be on too.
+MISSED_CALL_TEXTS = "missed_call_texts_on"
 
 _DEFAULTS = {
     AT_FENCE_HANDOFF: "true",
     AT_FENCE_INTRO_TEXT: "true",
     SPAM_DELETE: "true",
+    MISSED_CALL_TEXTS: "true",
     CLOSER_ROUTING: "false",
     DASHBOARD_OWNS_NEW_LEADS: "false",
     DASHBOARD_FIRST_TEXT: "false",
