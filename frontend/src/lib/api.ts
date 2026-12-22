@@ -4283,6 +4283,9 @@ export const api = {
       { method: "POST", body: JSON.stringify({ message: message || null }) }),
   resetCompanyCamAlmostDone: (leadId: string) =>
     request<{ job: CompanyCamJob }>(`/api/company-cam/${leadId}/almost-done/reset`, { method: "POST" }),
+  /** Office: mark a job HOA / commercial (the short card) or a house job. */
+  setHoaCard: (leadId: string, on: boolean) =>
+    request<{ hoa_card: boolean }>(`/api/company-cam/${leadId}/hoa-card`, { method: "POST", body: JSON.stringify({ on }) }),
   /** `how` is required on a pressure-washing job: how the customer signed off. */
   markCompanyCamDone: (leadId: string, how?: PwFinishHow) =>
     request<{ job: CompanyCamJob; blockers: string[] }>(`/api/company-cam/${leadId}/done`,
@@ -4657,6 +4660,10 @@ export interface CompanyCamPayload {
   /** This person gets the pressure-washing screen. */
   pw_mode?: boolean;
   pw_finish_choices?: { key: PwFinishHow; label: string }[];
+  /** HOA / commercial job: the short card (2026-12-22). */
+  hoa_card?: boolean;
+  /** Its four photo steps: storage, at the job, leaving, storage. */
+  hoa_sections?: CompanyCamSection[];
 }
 
 export interface ContactPage {

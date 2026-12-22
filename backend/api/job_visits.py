@@ -164,6 +164,9 @@ def visits(db, lead_id: str, with_location: bool = False) -> list[dict]:
     for p in db.query(CompanyCamPhoto).filter(CompanyCamPhoto.lead_id == lead_id).all():
         if p.section == "fence_scope" or (p.uploaded_by or "").startswith("auto:"):
             continue
+        # Storage-unit photos (HOA card) aren't time at the job.
+        if p.section in ("storage_start", "storage_end"):
+            continue
         who = p.uploaded_sub or by_name.get((p.uploaded_by or "").strip().lower(), "")
         at = p.taken_at or p.uploaded_at or ""
         if not who or not at:
@@ -324,6 +327,11 @@ def leave(lead_id: str, body: LeaveBody, user: dict = Depends(get_current_user))
         # leaves with Finished; a cleaning day finishing is just that day.
         # Not while more staining or repair days are still on the schedule (a two-day stain).
         more_days = job is not None and any(c["date"] > day and c["task"] in FINISHING for c in _crew_entries(job))
+        # An HOA / commercial job runs for weeks: the office closes it, never
+        # a check-out (2026-12-22).
+        from services import hoa_card
+        if hoa_card.is_on(db, lead_id):
+            more_days = True
         if body.reason == "finished" and set(tasks_of(task)) & FINISHING and job is not None and not job.completed_at and not more_days:
             others = [v for v in visits(db, lead_id) if v["date"] == day and v["username"].lower() != sub.lower()
                       and v["before"] and not v["left_at"]]
@@ -379,6 +387,9 @@ def close_forgotten(db, day: str) -> list[str]:
         db.commit()
         if job.completed_at:
             continue
+        from services import hoa_card
+        if hoa_card.is_on(db, lead_id):
+            continue   # the office closes an HOA / commercial job
         # A staining or repair day that someone finished, and nobody stopped for rain or a changed job.
         if any(v["reason"] in STOPPED or v["reason"] == "other" for v in visits(db, lead_id) if v["date"] == day):
             continue

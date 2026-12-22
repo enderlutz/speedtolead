@@ -25,7 +25,7 @@ import {
   Droplets, Hammer, Search, Send, Copy, Users, ShoppingCart, MessageSquare, RotateCcw, ClipboardCheck,
   Ruler, Sparkles, Paintbrush, MapPin, Phone, Check, Ban, ImagePlus,
   Package, Hash, Hourglass, Images, Plus, X, Eye, Receipt, Waves,
-  Pencil, History, ChevronDown, ChevronUp,
+  Pencil, History, ChevronDown, ChevronUp, Warehouse, Building2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -68,8 +68,22 @@ const SECTION_LOOK: Record<string, { icon: React.ElementType; accent: Accent }> 
 
 // A washing service's before is amber like any before, its after green
 // (pw_<service>_before / pw_<service>_after, Alan 2026-10-19).
+/** Where the phone is, or nothing after 12 seconds. Never throws. */
+function phoneSpot(): Promise<{ lat?: number; lng?: number; accuracy?: number }> {
+  return new Promise((resolve) => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) return resolve({});
+    const timer = window.setTimeout(() => resolve({}), 12000);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { window.clearTimeout(timer); resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy || 0 }); },
+      () => { window.clearTimeout(timer); resolve({}); },
+      { enableHighAccuracy: true, timeout: 11000, maximumAge: 60000 },
+    );
+  });
+}
+
 const sectionLook = (key: string) =>
   SECTION_LOOK[key]
+  || (key === "storage_start" || key === "storage_end" ? { icon: Warehouse, accent: ACCENT.ink } : null)
   || (key.startsWith("pw_") && key.endsWith("_before") ? { icon: Camera, accent: ACCENT.gold }
     : key.startsWith("pw_") && key.endsWith("_after") ? { icon: Sparkles, accent: ACCENT.forest }
     : { icon: Camera, accent: ACCENT.ink });
@@ -920,6 +934,20 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         ? "El teléfono no guardó la foto. NO cierres la app hasta que diga enviada."
         : "Your phone didn't save the photo. DON'T close the app until it says sent.", { duration: 15000 });
       else if (saved) toast.success(isSpanish() ? `${saved} foto${saved === 1 ? "" : "s"} guardada${saved === 1 ? "" : "s"}. Se envían solas.` : `${saved} photo${saved === 1 ? "" : "s"} saved. ${saved === 1 ? "It sends" : "They send"} by itself.`);
+      // HOA card (2026-12-22): a storage-unit photo also starts or ends the
+      // day, with where the phone is. Never holds up the photo.
+      if (saved && !typedAt && (section === "storage_start" || section === "storage_end")) {
+        void (async () => {
+          const p = await phoneSpot();
+          try {
+            if (section === "storage_start") await api.startCrewDay(p);
+            else await api.endCrewDay(p);
+            toast.success(section === "storage_start" ? tr("Day started") : tr("Day ended. Thank you!"));
+          } catch (e) {
+            toast.error(errMessage(e, tr("The photo saved, but the day time didn't. Tell the office.")));
+          }
+        })();
+      }
     } catch (e) {
       toast.error(errMessage(e, tr("Couldn't save the photo")));
     } finally { setUploading(""); }
@@ -963,6 +991,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
     const first = new Map<string, CompanyCamPhoto>();
     for (const p of Object.values(photos).flat()) {
       if (p.section === "fence_scope" || p.uploaded_by.startsWith("auto:")) continue;
+      if (p.section === "storage_start" || p.section === "storage_end") continue;
       const at = p.taken_at || p.uploaded_at;
       if (!at) continue;
       const day = new Date(at).toDateString();
@@ -1018,11 +1047,14 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
   const withRepairs = hasRepairs(job) || Object.values(job.extras?.counts || {}).some((x) => x > 0)
     || (job.crew || []).some((c) => (c.task || "").split(",").includes("repairs"));
   const REPAIR_LABELS: Record<string, string> = { stain_before: "Before staining / repairs", stain_after: "After staining / repairs" };
-  const steps = (pwMode ? pwSecs : mixedPw ? [...sections, ...pwSecs] : sections).map((sec) => {
+  // HOA / commercial job (2026-12-22): the short card's four photo steps.
+  const hoaMode = !!data.hoa_card;
+  const hoaSecs = data.hoa_sections || [];
+  const steps = (hoaMode ? hoaSecs : pwMode ? pwSecs : mixedPw ? [...sections, ...pwSecs] : sections).map((sec) => {
     // A photo waiting to send counts: the crew moves on, it goes up by itself.
     const n = (photos[sec.key] || []).length + queued.filter((q) => q.section === sec.key).length;
     const written = sec.key === "fence_scope" && !!job.scope_explanation.trim();
-    const label = withRepairs && REPAIR_LABELS[sec.key] ? REPAIR_LABELS[sec.key] : sec.label;
+    const label = !hoaMode && withRepairs && REPAIR_LABELS[sec.key] ? REPAIR_LABELS[sec.key] : sec.label;
     return { ...sec, label, ...sectionLook(sec.key), n, done: n > 0 || written, written };
   });
   const donePct = steps.length
@@ -1674,7 +1706,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         </p>
       </div>
 
-      {!manager && !pwMode && visits ? (
+      {!manager && !pwMode && !hoaMode && visits ? (
         <>
           {visits.me && visits.me.before >= visits.need ? null : <CrewRules compact />}
           {/* No "I'm here" card (Alan, 2026-11-03): they just take 5 photos of
@@ -1697,6 +1729,8 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
             {/* Everything confirmed lands here on its own (Alan, 2026-11-12):
                 the color the office set, the confirmed measurement, the
                 gallons as buckets, and the repairs with the spare pickets. */}
+            {/* HOA / commercial: no color, sides, stain or bleach rows. */}
+            {hoaMode ? null : (<>
             <BriefRow icon="🎨" label={tr("Color")} value={(chosenStain || (job.final_color || job.color || "").trim())
               ? `${chosenStain || (job.final_color || job.color)}${job.color_shown_at || job.color_confirmed ? " ✓" : ""}` : tr("Not picked yet")} />
             <BriefRow icon="🧱" label={tr("Sides")} value={sidesLabel(estimate_sides) || tr("See the scope")} />
@@ -1742,6 +1776,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
                           return isSpanish() ? `${b} ${b === 1 ? "galón" : "galones"} de cloro` : `${b} ${b === 1 ? "gallon" : "gallons"} of bleach`;
                         })()} />
             ) : null}
+            </>)}
             {withMe.length ? <BriefRow icon="👥" label={tr("With")} value={withMe.join(", ")} /> : null}
           </div>
           {manager ? (
@@ -1757,8 +1792,28 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         </section>
       ) : null}
 
+      {/* House job or HOA / commercial (Alan, 2026-12-22). The office flips it. */}
+      {manager ? (
+        <label className={cn("flex min-h-12 cursor-pointer items-start gap-3 rounded-2xl border p-3",
+          hoaMode ? "border-gold bg-gold/10" : "border-border bg-card")}>
+          <input type="checkbox" className="mt-1 h-5 w-5 accent-amber-600" checked={hoaMode}
+                 onChange={async (e) => {
+                   const on = e.target.checked;
+                   try {
+                     await api.setHoaCard(leadId, on);
+                     await load();
+                     toast.success(on ? tr("HOA / commercial card on") : tr("Back to the house job card"));
+                   } catch (err) { toast.error(errMessage(err, tr("Couldn't change the job type"))); }
+                 }} />
+          <span>
+            <span className="flex items-center gap-1.5 text-sm font-bold"><Building2 className="h-4 w-4" /> {tr("HOA / commercial job")}</span>
+            <span className="block text-sm text-muted-foreground">{tr("The short card: a photo at the storage unit, at the job, leaving the job and back at the storage unit, plus the repair counter. Checking out never closes the job; the office does.")}</span>
+          </span>
+        </label>
+      ) : null}
+
       {/* The cleaner checks the run measurements on site (Alan, 2026-11-23). */}
-      {!manager && !pwMode && hasRuns && data.runs ? (
+      {!manager && !pwMode && !hoaMode && hasRuns && data.runs ? (
         <JobRunsCard leadId={leadId} payload={data.runs} stains={data.stain_options || []} manager={false}
                      startHeight={job.measure_height || 6} onSaved={reloadAfterRuns} />
       ) : null}
@@ -1767,7 +1822,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
           Right above "Still needed", before the cleaner's part (Alan,
           2026-12-13): open until the after-cleaning photos are in, then it
           folds up (a tap opens it again). */}
-      {!pwMode && !job.no_cleaning ? (
+      {!pwMode && !hoaMode && !job.no_cleaning ? (
         <PropertyInspectionPanel leadId={leadId} photos={photos} manager={manager}
           cleaningDone={(photos["clean_after"] || []).length > 0}
           queuedFor={(section) => queued.filter((x) => x.section === section)}
@@ -1817,7 +1872,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
       {/* Pressure washing (Alan, 2026-10-19). The office can tick services on
           any job (that's what turns a job with no fence days into a washing
           job); the crew sees only the ones picked. */}
-      {manager || pwMode || mixedPw ? (
+      {!hoaMode && (manager || pwMode || mixedPw) ? (
         <PwServicesPanel options={pwOptions} picked={job.pw_services || []} notes={job.pw_notes || {}} manager={manager} pwMode={pwMode}
                          onItems={(items) => void patch({
                            // The ticked keys the way the live server reads them, so a tick
@@ -1830,7 +1885,7 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
       ) : null}
 
       {/* Fence job with washing on it: the washing before/afters, here. */}
-      {mixedPw ? (
+      {mixedPw && !hoaMode ? (
         <section className="overflow-hidden rounded-2xl bg-gold/5 ring-2 ring-gold/50">
           <div className="flex items-center gap-3 bg-gradient-to-r from-stone-700 to-ink px-4 py-3 text-white">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/20"><Waves className="h-5 w-5" /></span>
@@ -1843,7 +1898,23 @@ export default function CompanyCamTab({ leadId, profileLink = false }: { leadId:
         </section>
       ) : null}
 
-      {pwMode ? (
+      {hoaMode ? (
+        <>
+          {/* HOA / commercial job (Alan, 2026-12-22): storage photo, job
+              photo, the repair counter, leaving photo, storage photo. No
+              cleaning, staining, color or stain steps. */}
+          {!manager ? <p className="px-1 pt-1 text-sm font-bold uppercase tracking-[0.12em] text-muted-foreground">{tr("Do this, in order")}</p> : null}
+          {renderStep("storage_start")}
+          {renderStep("stain_before")}
+          <PicketTracker leadId={job.lead_id} manager={manager} />
+          {renderStep("stain_after")}
+          {renderStep("storage_end")}
+          <p className="px-1 text-sm text-muted-foreground">
+            {tr("Your hours fill in from your first and last photo of the day: storage unit to storage unit. Then tap Log my hours on My Schedule.")}
+          </p>
+          {neighborPanel}
+        </>
+      ) : pwMode ? (
         <>
           {/* No scope, stain, gallons, sides or checklists on a washing job:
               a before and an after for each service, then "I'm finished". */}
@@ -3015,10 +3086,10 @@ type CountKey = Exclude<keyof PicketCounts, "on" | "log">;
 
 /** One block per thing the crew replaces. Pickets keep the old keys. */
 const REPAIR_COUNTS: { title: string; hint?: string; marked: CountKey; replaced: CountKey; markedLabel: string; replacedLabel: string }[] = [
-  { title: "Pickets", marked: "marked", replaced: "replaced", markedLabel: "Pickets marked", replacedLabel: "Pickets replaced" },
-  { title: "Caps", hint: "The board along the top", marked: "caps_marked", replaced: "caps_replaced", markedLabel: "Caps marked", replacedLabel: "Caps replaced" },
-  { title: "Rot boards", hint: "The board along the ground", marked: "rot_boards_marked", replaced: "rot_boards_replaced", markedLabel: "Rot boards marked", replacedLabel: "Rot boards replaced" },
-  { title: "Posts", hint: "The thick posts set in the ground", marked: "posts_marked", replaced: "posts_replaced", markedLabel: "Posts marked", replacedLabel: "Posts replaced" },
+  { title: "Pickets", marked: "marked", replaced: "replaced", markedLabel: "Pickets marked / confirmed", replacedLabel: "Pickets replaced" },
+  { title: "Caps", hint: "The board along the top", marked: "caps_marked", replaced: "caps_replaced", markedLabel: "Caps marked / confirmed", replacedLabel: "Caps replaced" },
+  { title: "Rot boards", hint: "The board along the ground", marked: "rot_boards_marked", replaced: "rot_boards_replaced", markedLabel: "Rot boards marked / confirmed", replacedLabel: "Rot boards replaced" },
+  { title: "Posts", hint: "The thick posts set in the ground", marked: "posts_marked", replaced: "posts_replaced", markedLabel: "Posts marked / confirmed", replacedLabel: "Posts replaced" },
 ];
 const COUNT_LABEL: Record<string, string> = Object.fromEntries(
   REPAIR_COUNTS.flatMap((r) => [[r.marked, r.markedLabel], [r.replaced, r.replacedLabel]]),
@@ -3075,7 +3146,7 @@ function PicketTracker({ leadId, manager }: { leadId: string; manager: boolean }
   );
   return (
     <Panel icon={Hammer} accent={ACCENT.bronze} title={tr("Repair counter")}
-           sub={tr("Tap + each time you mark one that needs replacing, and each time you replace one.")}>
+           sub={tr("Tap + each time you mark or confirm one that needs replacing, and each time you replace one.")}>
       <div className="space-y-4">
         {REPAIR_COUNTS.map((r) => (
           <section key={r.title} className="space-y-2 rounded-2xl bg-muted/30 p-2.5">

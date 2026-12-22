@@ -155,8 +155,11 @@ def _tap(user: dict, body: DayTapBody, which: str) -> dict:
     try:
         sub = str(user.get("sub") or "")
         u = crew_day.user_of(db, sub)
-        if not crew_day.is_day_rate(u):
-            raise HTTPException(400, "Start my day is only for day-rate workers.")
+        # Day-rate workers, and anyone on an HOA / commercial job's crew
+        # today (2026-12-22: their storage photo sends this tap).
+        from services import hoa_card
+        if not crew_day.is_day_rate(u) and not hoa_card.on_crew_today(db, sub, crew_day.houston_day()):
+            raise HTTPException(400, "Start my day is only for day-rate workers or an HOA job.")
         try:
             if which == "start":
                 row = crew_day.start(db, sub, str(user.get("name") or (u.display_name if u else "") or sub),
@@ -189,7 +192,9 @@ def crew_days(start: str, end: str, user: dict = Depends(require_staff)):
     del user
     db = get_db()
     try:
-        users = {u.username.lower(): u for u in db.query(crew_day.User).filter(crew_day.User.day_rate > 0).all()}
+        # Everyone with a storage day, not only day-rate workers (HOA crews
+        # paid by the hour log one too, 2026-12-22).
+        users = {u.username.lower(): u for u in db.query(crew_day.User).all()}
         rows = (db.query(crew_day.CrewDay)
                 .filter(crew_day.CrewDay.work_date >= start, crew_day.CrewDay.work_date <= end)
                 .order_by(crew_day.CrewDay.work_date, crew_day.CrewDay.username).all())

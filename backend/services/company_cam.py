@@ -1021,6 +1021,8 @@ def valid_section(key: str) -> bool:
     from services.property_care import PHOTO_PREFIX, SERVICE_KEYS as PC_KEYS
     if key.startswith(PHOTO_PREFIX) and key[len(PHOTO_PREFIX):] in PC_KEYS:
         return True   # a Property Care inspection photo (2026-12-12)
+    if key in ("storage_start", "storage_end"):
+        return True   # the HOA / commercial card's storage-unit photos (2026-12-22)
     return key in SECTION_KEYS or key in PW_SECTION_KEYS or bool(PW_CUSTOM_SECTION_RE.match(key))
 
 

@@ -28,6 +28,7 @@ from database import (
     get_db,
 )
 from api.auth import get_current_user
+from services import hoa_card
 from services.company_cam import (
     CLEANER_CHECKLIST,
     CREW_TASKS,
@@ -694,6 +695,14 @@ def _blockers(job: CompanyCamJob, photos: list[CompanyCamPhoto], has_sides: bool
         by_section[p.section] = by_section.get(p.section, 0) + 1
 
     out = []
+    # HOA / commercial card (2026-12-22): only the photo leaving the job.
+    from sqlalchemy.orm import object_session
+    from services import hoa_card
+    sess = object_session(job)
+    if sess is not None and hoa_card.is_on(sess, job.lead_id):
+        if not by_section.get("stain_after"):
+            out.append("Leaving the job: one photo.")
+        return out
     # A washing job has no scope, stain or sides: what's owed is a before and
     # an after for each service the office picked (Alan, 2026-10-19).
     if is_pw_job(job, _crew_entries(job)):
@@ -849,7 +858,31 @@ def get_company_cam(lead_id: str, user: dict = Depends(get_current_user)):
             "pw_sections": job_pw_sections(job),
             "pw_mode": _pw_view(job, user),
             "pw_finish_choices": PW_FINISH_CHOICES,
+            # HOA / commercial card (2026-12-22): the short card and its
+            # four photo steps instead of the house job's.
+            "hoa_card": hoa_card.is_on(db, lead_id),
+            "hoa_sections": hoa_card.SECTIONS,
         }
+    finally:
+        db.close()
+
+
+class HoaCardBody(BaseModel):
+    on: bool
+
+
+@router.post("/company-cam/{lead_id}/hoa-card", dependencies=[Depends(crew_guard)])
+def set_hoa_card(lead_id: str, body: HoaCardBody, user: dict = Depends(get_current_user)):
+    """Office: mark a job HOA / commercial (the short card) or back to a
+    house job. Photos and counts are never touched."""
+    if not _sees_all(user):
+        raise HTTPException(403, "Only the office changes the job type")
+    db = get_db()
+    try:
+        _lead_or_404(db, lead_id)
+        hoa_card.set_on(db, lead_id, body.on)
+        db.commit()
+        return {"hoa_card": hoa_card.is_on(db, lead_id)}
     finally:
         db.close()
 
