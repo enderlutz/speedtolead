@@ -194,6 +194,24 @@ export interface AdminUser {
   overrides: Record<string, boolean>;    // per-account permission overrides
   effective: Record<string, boolean>;    // resolved effective permissions
   created_at: string;
+  /** Account turned off: can't log in, and a logged-in phone is signed out. */
+  disabled?: boolean;
+  /** Last time they logged in or opened the app themselves ("" = never recorded). */
+  last_login_at?: string;
+}
+
+/** One login try or app open (Settings → Users → Login history). */
+export interface LoginEventRow {
+  id: string;
+  username: string;
+  typed: string;
+  name: string;
+  kind: "login" | "wrong_password" | "blocked" | "unknown_user" | "app_open" | "admin_switch" | string;
+  ok: boolean;
+  ip: string;
+  device: string;
+  by_admin: string;
+  at: string;
 }
 
 /** Minimal crew shape for the assign picker — no pay/contact data. */
@@ -1473,6 +1491,11 @@ export const api = {
       failed: number; remaining: number; pending_total: number; error: string | null;
     }>("/api/calls/transcribe-backlog/status"),
 
+  /** Login history, newest first (admin only). */
+  loginHistory: (username = "", limit = 200) =>
+    request<{ events: LoginEventRow[] }>(
+      `/api/admin/login-history?username=${encodeURIComponent(username)}&limit=${limit}`,
+    ),
   /** Mint a token to switch into another account (admin only). */
   impersonateUser: (id: string) =>
     request<{ token: string; user: { username: string; name: string; role: string } }>(

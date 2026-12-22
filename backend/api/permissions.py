@@ -23,7 +23,7 @@ import json
 import uuid
 import logging
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from pydantic import BaseModel
 import bcrypt
 
@@ -265,7 +265,23 @@ def _user_row(db, u: User) -> dict:
         "overrides": _load_overrides(u.permissions),
         "effective": effective_permissions(u.role, u.permissions, _role_override_raw(db, u.role)),
         "created_at": u.created_at or "",
+        "disabled": bool(getattr(u, "disabled", False)),
+        "last_login_at": _last_login(db, u.username),
     }
+
+
+def _last_login(db, username: str) -> str:
+    """When this person last logged in or opened the app themselves (an
+    admin's "Log in as" doesn't count). "" if never recorded."""
+    from database import LoginEvent
+    try:
+        row = (db.query(LoginEvent.at)
+               .filter(LoginEvent.username == username, LoginEvent.ok.is_(True),
+                       LoginEvent.kind.in_(("login", "app_open")), LoginEvent.by_admin == "")
+               .order_by(LoginEvent.at.desc()).first())
+        return row[0] if row else ""
+    except Exception:
+        return ""
 
 
 # ── Catalog endpoint ─────────────────────────────────────────────────────
@@ -298,6 +314,30 @@ def list_users(user: dict = Depends(require_perm("manage_users"))):
     try:
         rows = db.query(User).order_by(User.created_at.asc()).all()
         return {"users": [_user_row(db, u) for u in rows]}
+    finally:
+        db.close()
+
+
+@router.get("/admin/login-history")
+def login_history(username: str = "", limit: int = 200,
+                  user: dict = Depends(require_perm("manage_users"))):
+    """Login history, newest first (Alan, 2026-12-22). Admins only, like
+    "Log in as". Optional username filter. Never shows passwords."""
+    from database import LoginEvent
+    db = get_db()
+    try:
+        me = db.query(User).filter(User.username == user.get("sub")).first()
+        if not me or me.role != "admin":
+            raise HTTPException(403, "Only an admin can see login history.")
+        q = db.query(LoginEvent)
+        if username.strip():
+            q = q.filter(LoginEvent.username == username.strip())
+        rows = q.order_by(LoginEvent.at.desc()).limit(max(1, min(int(limit or 200), 1000))).all()
+        return {"events": [{
+            "id": r.id, "username": r.username or "", "typed": r.typed or "", "name": r.name or "",
+            "kind": r.kind, "ok": bool(r.ok), "ip": r.ip or "", "device": r.device or "",
+            "by_admin": r.by_admin or "", "at": r.at,
+        } for r in rows]}
     finally:
         db.close()
 
@@ -422,7 +462,7 @@ def delete_user(user_id: str, user: dict = Depends(require_perm("manage_users"))
 
 
 @router.post("/admin/users/{user_id}/impersonate")
-def impersonate_user(user_id: str, user: dict = Depends(require_perm("manage_users"))):
+def impersonate_user(user_id: str, request: Request = None, user: dict = Depends(require_perm("manage_users"))):
     """Mint a session token for another account so an admin can switch to it and
     act fully as that user. The token carries impersonated_by so the app shows a
     'return to your account' banner. Gated on manage_users (admin-only)."""
@@ -444,6 +484,9 @@ def impersonate_user(user_id: str, user: dict = Depends(require_perm("manage_use
         perms = perms_for_user(db, target)
         imp = {"sub": user.get("sub", ""), "name": user.get("name", "")}
         logger.info(f"[IMPERSONATE] {user.get('sub')} → {target.username}")
+        from api.auth import record_login_event
+        record_login_event("admin_switch", username=target.username, name=target.display_name or "",
+                           ok=True, request=request, by_admin=user.get("sub", ""))
         return {
             "token": make_token(target, perms, impersonated_by=imp),
             "user": {

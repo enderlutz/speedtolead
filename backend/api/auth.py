@@ -4,13 +4,13 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from jose import jwt, JWTError
 import bcrypt
 
-from database import get_db, User
+from database import get_db, User, LoginEvent
 from config import get_settings
 
 router = APIRouter()
@@ -47,15 +47,132 @@ def make_token(user: User, perms: list[str] | None = None, impersonated_by: dict
     return jwt.encode(payload, settings.auth_secret, algorithm=SECRET_ALGORITHM)
 
 
+# ── Login history (Alan, 2026-12-22) ─────────────────────────────────────
+APP_OPEN_GAP_MINUTES = 10
+
+
+def _device(ua: str) -> str:
+    """A plain label for the phone/computer: "iPhone · Safari"."""
+    u = (ua or "").lower()
+    if not u:
+        return ""
+    if "iphone" in u:
+        os_ = "iPhone"
+    elif "ipad" in u:
+        os_ = "iPad"
+    elif "android" in u:
+        os_ = "Android"
+    elif "windows" in u:
+        os_ = "Windows"
+    elif "mac os" in u or "macintosh" in u:
+        os_ = "Mac"
+    elif "linux" in u:
+        os_ = "Linux"
+    else:
+        os_ = "Other"
+    if "edg/" in u:
+        br = "Edge"
+    elif "crios" in u or ("chrome" in u and "chromium" not in u):
+        br = "Chrome"
+    elif "fxios" in u or "firefox" in u:
+        br = "Firefox"
+    elif "safari" in u:
+        br = "Safari"
+    else:
+        br = "App"
+    return f"{os_} · {br}"
+
+
+def _client_ip(request) -> str:
+    if request is None:
+        return ""
+    try:
+        fwd = request.headers.get("x-forwarded-for") or ""
+        if fwd:
+            return fwd.split(",")[0].strip()[:64]
+        return (request.client.host if request.client else "")[:64]
+    except Exception:
+        return ""
+
+
+def record_login_event(kind: str, *, username: str = "", name: str = "", typed: str = "",
+                       ok: bool = False, request=None, by_admin: str = "") -> None:
+    """Save one login-history row. Never raises: a logging problem must not
+    stop anyone logging in."""
+    try:
+        ua = ""
+        if request is not None:
+            try:
+                ua = (request.headers.get("user-agent") or "")[:400]
+            except Exception:
+                ua = ""
+        now = datetime.now(timezone.utc)
+        db = get_db()
+        try:
+            if kind == "app_open":
+                cutoff = (now - timedelta(minutes=APP_OPEN_GAP_MINUTES)).isoformat()
+                recent = db.query(LoginEvent.id).filter(
+                    LoginEvent.username == username, LoginEvent.kind == "app_open",
+                    LoginEvent.by_admin == (by_admin or ""), LoginEvent.at >= cutoff,
+                ).first()
+                if recent:
+                    return
+            db.add(LoginEvent(
+                id=str(uuid.uuid4()), username=username or "", typed=(typed or "")[:80],
+                name=name or "", kind=kind, ok=bool(ok), ip=_client_ip(request),
+                device=_device(ua), user_agent=ua, by_admin=by_admin or "", at=now.isoformat(),
+            ))
+            db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+
+
+# Deactivated accounts (Alan, 2026-12-22: "even if they try to log in, make
+# sure they don't have access"). Login already refused them, but a phone that
+# was logged in kept working: the token lasts 7 days and /auth/refresh renewed
+# it on every app load. Every request now checks the account is still on.
+# The list is cached for a short time so this isn't a database read per call.
+_DISABLED_TTL_SECONDS = 30
+_disabled_cache: dict = {"at": 0.0, "names": frozenset()}
+
+
+def _disabled_usernames() -> frozenset:
+    import time
+    now = time.monotonic()
+    if now - _disabled_cache["at"] < _DISABLED_TTL_SECONDS:
+        return _disabled_cache["names"]
+    db = get_db()
+    try:
+        rows = db.query(User.username).filter(User.disabled.is_(True)).all()
+        names = frozenset((r[0] or "").lower() for r in rows)
+    except Exception:
+        # A database blip must not log everyone out; keep the last list.
+        names = _disabled_cache["names"]
+    finally:
+        db.close()
+    _disabled_cache["at"] = now
+    _disabled_cache["names"] = names
+    return names
+
+
+def _is_disabled(payload: dict) -> bool:
+    return (payload.get("sub") or "").lower() in _disabled_usernames()
+
+
 def get_current_user(creds: HTTPAuthorizationCredentials = Depends(bearer)):
     if not creds:
         raise HTTPException(status_code=401, detail="Not authenticated")
     try:
         settings = get_settings()
         payload = jwt.decode(creds.credentials, settings.auth_secret, algorithms=[SECRET_ALGORITHM])
-        return payload
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if _is_disabled(payload):
+        raise HTTPException(status_code=401, detail="This account has been deactivated.")
+    return payload
 
 
 def get_current_user_optional(creds: HTTPAuthorizationCredentials = Depends(bearer)):
@@ -67,9 +184,11 @@ def get_current_user_optional(creds: HTTPAuthorizationCredentials = Depends(bear
     try:
         settings = get_settings()
         payload = jwt.decode(creds.credentials, settings.auth_secret, algorithms=[SECRET_ALGORITHM])
-        return payload
     except JWTError:
         return None
+    if _is_disabled(payload):
+        return None
+    return payload
 
 
 def require_admin(user: dict = Depends(get_current_user)):
@@ -103,7 +222,7 @@ def require_revenue(user: dict = Depends(get_current_user)):
 
 
 @router.post("/auth/login")
-def login(body: LoginRequest):
+def login(body: LoginRequest, request: Request = None):
     db = get_db()
     try:
         # The username as typed first; then forgiving of what a phone keyboard
@@ -115,11 +234,18 @@ def login(body: LoginRequest):
             squash = lambda v: re.sub(r"\s+", "", (v or "").lower())  # noqa: E731
             user = next((u for u in db.query(User).all() if squash(u.username) == squash(typed)), None)
         if not user:
+            record_login_event("unknown_user", typed=typed, request=request)
             raise HTTPException(status_code=401, detail="Invalid credentials")
         if not bcrypt.checkpw(body.password.encode(), user.password_hash.encode()):
+            record_login_event("wrong_password", username=user.username, name=user.display_name or "",
+                               typed=typed, request=request)
             raise HTTPException(status_code=401, detail="Invalid credentials")
         if getattr(user, "disabled", False):
+            record_login_event("blocked", username=user.username, name=user.display_name or "",
+                               typed=typed, request=request)
             raise HTTPException(status_code=403, detail="This account has been deactivated.")
+        record_login_event("login", username=user.username, name=user.display_name or "",
+                           typed=typed, ok=True, request=request)
         # Resolve effective permissions (lazy import avoids an auth↔permissions
         # import cycle) and stamp them into the token.
         from api.permissions import perms_for_user
@@ -145,7 +271,7 @@ def me(user: dict = Depends(get_current_user)):
 
 
 @router.post("/auth/refresh")
-def refresh(user: dict = Depends(get_current_user)):
+def refresh(request: Request = None, user: dict = Depends(get_current_user)):
     """Re-issue a token with freshly-resolved permissions/role so changes made
     by an admin take effect on the user's next app load — no manual logout.
     The frontend calls this on startup."""
@@ -154,10 +280,14 @@ def refresh(user: dict = Depends(get_current_user)):
         u = db.query(User).filter(User.username == user.get("sub")).first()
         if not u:
             raise HTTPException(status_code=401, detail="User no longer exists")
+        if getattr(u, "disabled", False):
+            raise HTTPException(status_code=401, detail="This account has been deactivated.")
         from api.permissions import perms_for_user
         perms = perms_for_user(db, u)
         # Carry the impersonation marker across refresh so the banner persists.
         imp = user.get("impersonated_by")
+        record_login_event("app_open", username=u.username, name=u.display_name or "", ok=True,
+                           request=request, by_admin=(imp or {}).get("sub", "") if isinstance(imp, dict) else "")
         return {
             "token": make_token(u, perms, impersonated_by=imp),
             "user": {

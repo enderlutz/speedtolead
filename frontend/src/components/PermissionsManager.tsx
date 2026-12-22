@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, useCallback } from "react";
-import { api, getCurrentUser, isImpersonating, startImpersonation, type AdminUser, type PermissionCatalog } from "@/lib/api";
+import { api, getCurrentUser, isImpersonating, startImpersonation, type AdminUser, type LoginEventRow, type PermissionCatalog } from "@/lib/api";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { Users, Trash2, Plus, ChevronDown, ChevronRight, ShieldCheck, Loader2, LogIn } from "lucide-react";
+import { Users, Trash2, Plus, ChevronDown, ChevronRight, ShieldCheck, Loader2, LogIn, History } from "lucide-react";
 
 const ROLE_LABEL: Record<string, string> = {
   admin: "Admin",
@@ -11,6 +11,91 @@ const ROLE_LABEL: Record<string, string> = {
   worker: "Worker",
   social: "Social media",
 };
+
+// Houston time, short: "Dec 21, 4:02 PM".
+function whenHouston(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-US", {
+    timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+}
+
+const LOGIN_KIND: Record<string, { label: string; tone: string }> = {
+  login: { label: "Logged in", tone: "text-emerald-700 dark:text-emerald-400" },
+  app_open: { label: "Opened the app", tone: "text-muted-foreground" },
+  wrong_password: { label: "Wrong password", tone: "text-amber-700 dark:text-amber-400" },
+  blocked: { label: "Blocked (account off)", tone: "text-red-600 dark:text-red-400" },
+  unknown_user: { label: "Unknown name", tone: "text-amber-700 dark:text-amber-400" },
+  admin_switch: { label: "Admin used Log in as", tone: "text-muted-foreground" },
+};
+
+// Every login try and app open, newest first (Alan, 2026-12-22).
+function LoginHistory({ users }: { users: AdminUser[] }) {
+  const [who, setWho] = useState("");
+  const [rows, setRows] = useState<LoginEventRow[] | null>(null);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    let live = true;
+    setRows(null);
+    setErr("");
+    api.loginHistory(who, 200)
+      .then((r) => { if (live) setRows(r.events); })
+      .catch(() => { if (live) setErr("Couldn't load login history."); });
+    return () => { live = false; };
+  }, [who]);
+
+  const nameOf = (e: LoginEventRow) => {
+    if (!e.username) return e.typed ? `"${e.typed}"` : "Unknown";
+    const u = users.find((x) => x.username === e.username);
+    return u?.display_name || e.name || e.username;
+  };
+
+  return (
+    <div className="space-y-3">
+      <label className="text-sm flex items-center gap-2">
+        <span className="text-muted-foreground">Person</span>
+        <select
+          value={who}
+          onChange={(e) => setWho(e.target.value)}
+          className="h-11 min-w-[12rem] rounded border bg-background px-2 text-sm"
+        >
+          <option value="">Everyone</option>
+          {[...users].sort((a, b) => (a.display_name || a.username).localeCompare(b.display_name || b.username)).map((u) => (
+            <option key={u.id} value={u.username}>{u.display_name || u.username}{u.disabled ? " (off)" : ""}</option>
+          ))}
+        </select>
+      </label>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      {!err && rows === null && (
+        <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+      )}
+      {rows && rows.length === 0 && (
+        <p className="text-sm text-muted-foreground">Nothing yet. History starts from December 22, 2026; older logins were never saved.</p>
+      )}
+      {rows && rows.length > 0 && (
+        <ul className="divide-y rounded-md border">
+          {rows.map((e) => {
+            const k = LOGIN_KIND[e.kind] || { label: e.kind, tone: "text-muted-foreground" };
+            return (
+              <li key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 px-3 py-2 text-sm">
+                <span className="w-32 shrink-0 tabular-nums text-muted-foreground">{whenHouston(e.at)}</span>
+                <span className="font-medium">{nameOf(e)}</span>
+                <span className={k.tone}>{k.label}{e.by_admin ? ` (${e.by_admin})` : ""}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{[e.device, e.ip].filter(Boolean).join(" · ")}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Shows logins, wrong passwords, blocked tries, and each time someone opens the app (once per 10 minutes). Houston time. Passwords are never saved.
+      </p>
+    </div>
+  );
+}
 
 // A reusable views+actions toggle grid bound to a draft map.
 function PermGrid({
@@ -138,8 +223,14 @@ function UserRow({
             {u.display_name || u.username}
             {u.username === currentUsername && <span className="ml-1.5 text-[10px] text-muted-foreground">(you)</span>}
           </div>
-          <div className="text-[11px] text-muted-foreground truncate">@{u.username}</div>
+          <div className="text-[11px] text-muted-foreground truncate">
+            @{u.username}
+            {u.last_login_at ? ` · Last in ${whenHouston(u.last_login_at)}` : " · No login saved yet"}
+          </div>
         </div>
+        {u.disabled && (
+          <span className="text-[10px] uppercase tracking-wide bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300 px-1.5 py-0.5 rounded" title="Turned off: can't log in">Off</span>
+        )}
         <span
           className="text-[10px] uppercase tracking-wide bg-muted px-1.5 py-0.5 rounded"
           title={u.job_title ? `Job title. Access is still ${ROLE_LABEL[u.role] || u.role}.` : undefined}
@@ -420,6 +511,19 @@ export default function PermissionsManager() {
           </div>
         </CardContent>
       </Card>
+
+      {me?.role === "admin" && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm sm:text-base flex items-center gap-2">
+              <History className="h-4 w-4" /> Login history
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <LoginHistory users={users} />
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader className="pb-3">

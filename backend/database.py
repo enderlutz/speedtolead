@@ -2262,6 +2262,28 @@ class HoursLog(Base):
     updated_at = Column(Text, default="")
 
 
+class LoginEvent(Base):
+    """Every login try and app open (Alan, 2026-12-22: "create a system to be
+    able to have that [login history], that'll always be good to have").
+    kind: login (worked), wrong_password, blocked (account turned off),
+    unknown_user, app_open (an already-logged-in phone opening the app, at
+    most once per 10 minutes per person) and admin_switch (an admin used
+    "Log in as"). Never the password."""
+    __tablename__ = "login_events"
+
+    id = Column(Text, primary_key=True)
+    username = Column(Text, default="", index=True)   # the account, "" if none matched
+    typed = Column(Text, default="")                   # what was typed, for unknown names
+    name = Column(Text, default="")
+    kind = Column(Text, nullable=False)
+    ok = Column(Boolean, default=False)
+    ip = Column(Text, default="")
+    device = Column(Text, default="")                  # "iPhone · Safari"
+    user_agent = Column(Text, default="")
+    by_admin = Column(Text, default="")                # who switched into it, if anyone
+    at = Column(Text, nullable=False, index=True)      # UTC ISO
+
+
 class CrewReimbursement(Base):
     """Money a worker spent out of pocket for a job and is owed back (Alan,
     2026-11-07: Brent bought the HOA column supplies at Lowe's on his own
