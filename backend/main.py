@@ -568,6 +568,29 @@ async def _qb_reconcile_loop():
             await asyncio.sleep(3600)
 
 
+async def _hoa_worker_loop():
+    """Every 5 minutes: HOA reconcile -> replies -> gated sends. Each tick is
+    a no-op unless every HOA switch and readiness item is on (Phase 2D)."""
+    from services import hoa_worker
+
+    await asyncio.sleep(600)
+    while True:
+        try:
+            def _run():
+                db = get_db()
+                try:
+                    return hoa_worker.tick(db)
+                finally:
+                    db.close()
+
+            out = await asyncio.to_thread(_run)
+            if out.get("send", {}).get("ran") or out.get("inbound", {}).get("ran"):
+                logger.info(f"[HOA WORKER] {out}")
+        except Exception as e:
+            logger.error(f"HOA worker error: {type(e).__name__}")
+        await asyncio.sleep(300)
+
+
 async def _bank_sync_loop():
     """Daily: pull the connected banks from Plaid and sort the new lines,
     around 5am Central (after the QB reconcile at 3 and the reviews at 4).
@@ -1018,6 +1041,10 @@ async def lifespan(app: FastAPI):
     video_reminders = asyncio.create_task(_video_capture_reminder_loop())
     stuck_payments = asyncio.create_task(_stuck_payment_loop())
     bank_sync = asyncio.create_task(_bank_sync_loop())
+    # HOA worker: not started unless HOA_WORKER_ENABLED=1 (off everywhere today).
+    from services import hoa_worker as _hoa_worker
+    if _hoa_worker.enabled():
+        hoa_worker_task = asyncio.create_task(_hoa_worker_loop())  # noqa: F841
     # Nudge loop disabled — was spamming Alan every 5 min
     # nudger = asyncio.create_task(_nudge_loop())
     yield
@@ -1106,6 +1133,9 @@ app.include_router(property_care.router, prefix="/api")
 # HOA / commercial research + pipeline (2026-12-19). New tables only; no send
 # worker is started: services/hoa_outreach.run_due is wired in after approval.
 app.include_router(hoa.router, prefix="/api")
+# Phase 2 (2026-12-21): public unsubscribe page + signed provider events.
+from api import hoa_public as _hoa_public  # noqa: E402
+app.include_router(_hoa_public.router, prefix="/api")
 app.include_router(crew_tasks.router, prefix="/api")
 app.include_router(pm_calendar.router, prefix="/api")
 app.include_router(pm_shopping.router, prefix="/api")

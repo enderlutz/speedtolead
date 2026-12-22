@@ -131,8 +131,9 @@ def filter_registry(raw: list[dict], source_date: str | None = None) -> tuple[li
         n = norm(x.get("name"))
         if COMMERCIAL_RE.search(n):
             priority = "exclude_commercial_review"
-        elif "woodforest" in n and ("montgomery" in (primary or "").lower() or c == "montgomery"):
-            priority = "existing_client_check"
+        # Existing clients are no longer guessed from a name keyword here
+        # (Phase 2A, 2026-12-21): services/hoa_clients.py holds proposed
+        # matches from explicit, reviewed mappings.
         elif c in CORE_CITIES and cm:
             priority = "P1_core_city"
         elif cm:

@@ -42,7 +42,11 @@ def db():
     try:
         yield session
     finally:
-        session.close()
+        # The class method, not session.close: a test may patch the instance's
+        # close to a no-op (so background code can share this session), and
+        # the autouse monkeypatch is undone only after this runs. A session
+        # left open keeps SQLite locked and the next test's drop_all fails.
+        type(session).close(session)
 
 
 @pytest.fixture(autouse=True)

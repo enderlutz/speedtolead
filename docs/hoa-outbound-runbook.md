@@ -92,3 +92,170 @@ Sequence B, residential leads, the Contacts page, payments or crew jobs.
   vendor form automatically. Vendor portals become hand tasks.
 - Never mix MUD 391 (side research) into HOA campaigns.
 - Never claim insurance cover, or use a client project as a case study, without written OK.
+
+---
+
+# Phase 2 (2026-12-21): what changed and how it is turned on
+
+Everything new ships OFF and fails closed. No production migration, import, send, discovery
+fetch, DNS change or account was made while building it.
+
+## New pieces
+
+- **Existing-client protection** (`services/hoa_clients.py`). The registry no longer marks a
+  client from a name keyword. A client is an explicit `hoa_client_mappings` row (keyed by the
+  stable registry group id) that a person confirms, linked to the project record (lead id or
+  HOA opportunity id). Watch terms (config `hoa_client_watch_terms`, set per install, never in
+  code) only PROPOSE matches; every proposal is held (`possible` / `related_entity_held`) until
+  reviewed. Look-alike names and related entities (e.g. a townhome association) are never
+  merged. Legacy keyword holds stay held until reviewed. Releasing a hold needs a reviewer and
+  a reason. Confirming a client stops any pending steps for that group.
+  Routes (admin): `GET /api/hoa/clients/review`, `PUT /api/hoa/clients/watch-terms`,
+  `POST /api/hoa/clients/apply-holds`, `POST /api/hoa/clients/{group_id}/review`.
+- **Live checks at enrollment and right before every send** (`services/hoa_guard.py`): global
+  suppression, the contact's own flag, do-not-contact, open HOA opportunities, client mappings,
+  residential overlap found now (lead/contact email, lead phone, active residential follow-up),
+  the company conversation lock. The contact row is locked (`FOR UPDATE` on Postgres) so an
+  opt-out and a send on the same person serialise. A new conflict holds the record and stops
+  its sequence; nothing is auto-released.
+- **Sender** (`services/hoa_transport.py`): provider-neutral. `DisabledTransport` is the
+  default. `SmtpRelayTransport` (TLS verified, timeouts, one recipient, truthful From/Reply-To,
+  plain text, List-Unsubscribe + List-Unsubscribe-Post) is used only when every readiness item
+  is recorded AND every env var is set. The RFC Message-ID is saved before the provider call;
+  the provider's queue id is kept apart. Outcomes: accepted (not "delivered"), deferred (4xx),
+  rejected (5xx), uncertain (anything after the body went out). Uncertain is never resent: the
+  enrollment pauses, a `reconcile_send` task opens, and sending stops until a person settles it
+  (`POST /api/hoa/sends/{id}/settle`). Steps stuck in `sending` are swept to uncertain.
+- **Daily caps** are reserved with one conditional UPDATE (`hoa_daily_caps`), so two workers
+  can never pass a cap together; a blocked step gives its slot back.
+- **Unsubscribe** (`services/hoa_unsubscribe.py`, `api/hoa_public.py`):
+  `GET /api/public/hoa/u/{ref.sig}` shows a confirm page only (link scanners can't opt anyone
+  out); `POST` (button or RFC 8058 one-click) suppresses globally, idempotently, and cancels
+  every pending step. A broken/tampered link shows a "type your email" form
+  (`POST /api/public/hoa/unsubscribe`) that answers the same way whether or not the address is
+  on file. Tokens carry no email, name or row id.
+- **Provider events** (`services/hoa_provider_events.py`): `POST /api/public/hoa/provider-events/bulko`.
+  Signature checked on the raw body first (HMAC-SHA256 over `t.body`, constant-time, 5-minute
+  window), then deduped by event id, then matched to our saved Message-ID / provider id.
+  Hard bounce, complaint and provider unsubscribe suppress; soft/block/expired stop the
+  sequence; a complaint in the pilot pauses everything; a late "delivered" never undoes a
+  bounce; unknown message ids are kept and nothing else happens. Returns 404 while
+  `HOA_WEBHOOK_SECRET` is unset.
+- **Replies** (`services/hoa_replies.py`): reads an owned reply mailbox through a source
+  interface (none ships; `DisabledMailbox`). Matches by thread headers, then sender; a reply on
+  our thread from another domain is "ambiguous" (stops that contact, asks a person). Every
+  matched reply (out-of-office, negative and referral included) stops all pending steps before
+  triage; opt-out wording suppresses. Unmatched mail keeps metadata only. If the mailbox was
+  not read in the last 30 minutes, sending stops.
+- **Discovery** (`services/hoa_discovery.py`): owner-approved source registry (terms evidence +
+  robots check date required), a bounded queue (budget per run, 10 s per host, 30-day cache,
+  backoff, 3 tries), robots.txt honoured (disallowed or unknown = held), live fetching OFF
+  (`hoa_discovery_live_fetch=0`). Records only professional contacts printed on the page next
+  to a relevant role or a vendor/procurement channel, through `record_evidence`. Routing
+  inboxes are skipped; free-mail addresses are held. Routes: `GET/POST /api/hoa/discovery/sources`,
+  `POST /api/hoa/discovery/sources/{id}/decide` and `/enqueue` (admin), `POST /api/hoa/discovery/run`
+  (admin; refuses while live fetching is off).
+- **Mailbox validation**: a contact is held until its mailbox is validated by an approved method
+  (`hoa_require_mailbox_validation=1`). MX is not validation. Catch-all and personal are held;
+  invalid is excluded. `POST /api/hoa/contacts/{id}/mailbox-validation` records a result from an
+  approved method. No address leaves the server until a validator is approved.
+- **Pilot preview** `GET /api/hoa/pilot-preview` (admin) and **coverage** `GET /api/hoa/coverage`:
+  read-only; the preview applies the batch rules and the live checks and says plainly when there
+  are fewer than 10.
+- **Worker** (`services/hoa_worker.py`, `_hoa_worker_loop` in `main.py`): started only when
+  `HOA_WORKER_ENABLED=1`. Each tick takes a cross-process lease, sweeps stuck sends, reads replies,
+  then calls `run_due`, which is a no-op unless every switch, readiness item and health gate is
+  open. New health gates: provider daily limit known, unsubscribe configured, no uncertain sends,
+  reply mailbox fresh once anything has been sent.
+- **Copy**: campaign version `2026-12-21.v3`. Only change: A2 no longer says "along with photos of
+  completed projects". The footer link is now per recipient.
+
+## Environment variable names (values never in git, logs or the UI)
+
+`HOA_TRANSPORT` (`smtp_relay`), `HOA_SMTP_PROVIDER`, `HOA_SMTP_HOST`, `HOA_SMTP_PORT`, `HOA_SMTP_TLS`
+(`starttls`|`ssl`), `HOA_SMTP_USERNAME`, `HOA_SMTP_PASSWORD`, `HOA_SMTP_TIMEOUT_SECONDS`,
+`HOA_UNSUBSCRIBE_SECRET` (32+ chars), `HOA_PUBLIC_BASE_URL` (https base that serves `/api/public/...`),
+`HOA_WEBHOOK_SECRET`, `HOA_WORKER_ENABLED`.
+
+## Readiness items (each typed and recorded by an admin: `PUT /api/hoa/readiness/{item}`)
+
+`provider_terms_confirmed`, `sender_domain_verified`, `dkim_covers_list_unsubscribe`,
+`webhook_signed_test_passed`, `reply_mailbox_ingest_tested`, `unsubscribe_link_tested`,
+`provider_daily_limit_known`, `health_check_passed`.
+
+## Order (each step is its own approval)
+
+1. Deploy with every switch off and `HOA_WORKER_ENABLED` unset. Startup adds 7 new `hoa_*` tables
+   and 7 new text columns on `hoa_outreach_events` / `hoa_contacts` (idempotent `ALTER TABLE ADD
+   COLUMN`); nothing else changes. Check `/health` and that `/api/hoa/readiness` shows `ready: false`.
+2. Dry-run import against production (no `--apply`), with the private client-watch file. Review
+   the counts and the client review report.
+3. Alan reviews the client mappings (confirm the real client with its lead id; release or keep the
+   look-alikes), then approves the import; `--apply` refuses until client matching is set up.
+4. Owner setup (separate approval): provider account, sending domain DNS, reply mailbox, env vars,
+   webhook endpoint registered with the provider. Then the owned-inbox tests: a signed test event,
+   a test reply read and matched, the unsubscribe page and one-click, the DKIM `h=` check. Record
+   each readiness item.
+5. Approve discovery sources one by one (terms + robots), then a bounded live discovery run.
+6. Mailbox validation by an approved method; pilot preview must show 10-15 appropriate contacts.
+7. Pilot batch: Alan reviews each contact, approves the batch, enrolls it.
+8. Sending approval: switches on, `HOA_WORKER_ENABLED=1`. Never on Dec 24/25 or Jan 1.
+
+## Rollback
+
+- Stop sending at once: `POST /api/hoa/pause` (or unset `HOA_WORKER_ENABLED` and restart).
+- Code: revert the Phase 2 commit. The new tables/columns are additive and unused by older code;
+  they can stay. No residential table is touched.
+- Data: an applied import is additive (`hoa_*` only). To undo it, a person deletes `hoa_*` rows by
+  `first_import_run_id`; nothing outside `hoa_*` references them.
+
+# Phase 3 (2026-12-22): Bulko relay, events, replies, mailbox checks
+
+Everything below is still OFF until each env var is set and each readiness item is recorded. Nothing sends because of this phase.
+
+## What Bulko does and doesn't do for the SMTP relay (KB read 2026-12-22)
+- Relay: `smtp.bulko.io`, 587 STARTTLS (465 TLS, 2525 fallback). Login and password are a dedicated SMTP login from Dashboard -> SMTP Relay, not an API key.
+- The 250 reply has **no provider id**. Bulko reports every event by **our Message-ID**, which we save before sending.
+- `452` = hourly limit: the step goes back to scheduled and the run stops (not a failure).
+- `550 5.1.1 Recipient suppressed` at RCPT = Bulko already blocks the address: we suppress it too (not counted as a bounce).
+- Any other 5xx after DATA is treated as policy (content filter, credits, domain) and pauses everything.
+- Our own `List-Unsubscribe` headers are always present, so Bulko adds none and **our** endpoint handles one-click.
+- Webhooks are created in the Dashboard -> Webhooks.
+  - Signing: `Bulko-Signature: t=..,v1=..`, an HMAC-SHA256 over `t.body`, with a 5-minute window.
+  - Secret shown as `whsec_...`. We accept it with or without the prefix, and the signed test proves which.
+  - Events: delivered, bounced (hard/soft/block/expired), complained, unsubscribed. Also handled: replied (stops the sequence) and resubscribed (logged, never re-enables anyone).
+- Missed webhooks: `GET /api/v1/smtp/events` (read-only key) is polled by the worker. It is deduped against webhooks by event id **and** by (message, outcome), so a bounce is counted once.
+- Suppressions: `GET /api/v1/suppressions` is pulled once a day, one way into ours.
+- **Replies are not caught by Bulko for the relay.** Its "hosted replies" and IMAP tracking are for its campaigns and connected SMTP accounts. Replies go to our Reply-To mailbox and are read here.
+- Verifier: `POST /api/v1/verify`, 1 **verification** credit per address. This is a separate balance from email credits. Unknown results are refunded, and results are kept 30 days.
+
+## Environment variable names (Railway, backend service)
+| Name | What | Secret |
+|---|---|---|
+| `HOA_TRANSPORT` | `smtp_relay` | no |
+| `HOA_SMTP_PROVIDER` | `bulko` | no |
+| `HOA_SMTP_HOST` / `HOA_SMTP_PORT` / `HOA_SMTP_TLS` | `smtp.bulko.io` / `587` / `starttls` | no |
+| `HOA_SMTP_USERNAME` / `HOA_SMTP_PASSWORD` | Bulko SMTP login | **yes** |
+| `HOA_SMTP_TIMEOUT_SECONDS` | `30` | no |
+| `HOA_UNSUBSCRIBE_SECRET` | 64 random hex characters | **yes** |
+| `HOA_PUBLIC_BASE_URL` | https host that reaches the backend `/api/public/...` | no |
+| `HOA_WEBHOOK_SECRET` | Bulko webhook signing secret | **yes** |
+| `HOA_BULKO_API_KEY` | Bulko **read-only** API key (required when provider is bulko) | **yes** |
+| `HOA_BULKO_VERIFY_API_KEY` | Bulko **full** key, only for /verify, only after written approval | **yes** |
+| `HOA_REPLY_SOURCE` | `gmail_api` (recommended) or `imap` | no |
+| `HOA_REPLY_GMAIL_USER` | the reply mailbox address | no |
+| `HOA_REPLY_GMAIL_SERVICE_ACCOUNT_JSON` | service-account key JSON (gmail.readonly via domain-wide delegation) | **yes** |
+| `HOA_REPLY_IMAP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FOLDER` | IMAP alternative (`[Gmail]/All Mail` recommended) | password **yes** |
+| `HOA_REPLY_OWN_ADDRESSES` | extra addresses of ours (comma separated), never treated as a contact's reply | no |
+| `HOA_WORKER_ENABLED` | leave unset until the sending approval | no |
+
+## New admin routes (admin only; none sends mail)
+- `GET /api/hoa/provider/status`: which keys are set (yes/no only), Bulko credit balances, reply source, reply freshness.
+- `POST /api/hoa/provider/smtp-health`: connect, TLS and login, with no message. Used for `health_check_passed`.
+- `POST /api/hoa/provider/sync`: event-log backfill, uncertain-send notes, suppression pull. All reads from Bulko.
+- `POST /api/hoa/inbound/poll`: reads the reply mailbox once (read-only). Used for `reply_mailbox_ingest_tested`.
+- `PUT /api/hoa/validation/approval`: Alan types `I approve checking up to N HOA emails with Bulko`, plus a note.
+- `POST /api/hoa/validation/run?limit=`: checks unknown mailboxes, within the approved cap only.
+
+## Rollback
+Unset `HOA_TRANSPORT` (sender disabled), unset `HOA_REPLY_SOURCE` (mailbox not read), and unset `HOA_BULKO_*`. Revert the commit if needed: the code is additive, with no new tables.

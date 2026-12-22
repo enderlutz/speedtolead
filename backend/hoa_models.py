@@ -202,6 +202,11 @@ class HoaContact(Base):
     corroborated_by = Column(Text, default="")
     corroborated_at = Column(Text, default="")
     hold_reason = Column(Text, default="research_hold")
+    # Phase 2: mailbox-level validation (MX is not this). unknown | valid |
+    # catch_all | invalid | personal | role_inappropriate
+    mailbox_validation = Column(Text, default="unknown")
+    mailbox_validated_at = Column(Text, default="")
+    mailbox_validation_source = Column(Text, default="")
     last_outreach_at = Column(Text, default="")
     reply_count = Column(Integer, default=0)
     notes = Column(Text, default="")
@@ -286,6 +291,12 @@ class HoaOutreachEvent(Base):
     provider_message_id = Column(Text, default="")
     sent_at = Column(Text, default="")
     delivery_status = Column(Text, default="")   # delivered | bounced_hard | bounced_soft
+    # Phase 2: the RFC Message-ID is made and saved BEFORE the provider call;
+    # the provider's own id (queue id / event id) is kept apart from it.
+    mime_message_id = Column(Text, default="")
+    send_outcome = Column(Text, default="")      # accepted | rejected | deferred | uncertain
+    provider_response = Column(Text, default="")
+    reconciled_at = Column(Text, default="")
     reply_at = Column(Text, default="")
     opt_out_at = Column(Text, default="")
     reason = Column(Text, default="")            # why blocked / cancelled / failed
@@ -465,3 +476,153 @@ class HoaDailySnapshot(Base):
     day = Column(Text, primary_key=True)         # Houston date
     metrics_json = Column(Text, default="{}")
     updated_at = Column(Text, default="")
+
+
+# ── Phase 2 (2026-12-21): client matching, sender safety, discovery ──────
+
+class HoaClientMapping(Base):
+    """An explicit, reviewed link between a registry association group and
+    a real customer relationship. Replaces name/keyword guessing: a group is
+    a client only when a person confirms it with evidence. A plausible match
+    is HELD (status possible) until reviewed; nothing is merged and a
+    look-alike name is never assumed to be the same association."""
+    __tablename__ = "hoa_client_mappings"
+    __table_args__ = (Index("idx_hoa_client_group", "association_group_id"),)
+
+    id = Column(Text, primary_key=True)
+    association_group_id = Column(Text, nullable=False)   # stable registry group (name + city hash)
+    association_id = Column(Text, default="")
+    status = Column(Text, default="possible")     # possible | confirmed_client | related_entity_held | not_client
+    relation = Column(Text, default="")           # current_project | past_customer | related_entity | look_alike
+    matched_by = Column(Text, default="")         # watch_term | legacy_keyword | manual
+    match_term = Column(Text, default="")
+    reason = Column(Text, default="")
+    ambiguity = Column(Text, default="")
+    lead_id = Column(Text, default="")            # durable link to the residential/commercial project record
+    opportunity_id = Column(Text, default="")     # or an HOA opportunity
+    evidence = Column(Text, default="")
+    reviewed_by = Column(Text, default="")
+    reviewed_at = Column(Text, default="")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class HoaRecipientToken(Base):
+    """Opaque per-recipient reference for the unsubscribe link. The link
+    carries `ref.signature` only: no email, no name, no ids that mean
+    anything outside this table."""
+    __tablename__ = "hoa_recipient_tokens"
+
+    ref = Column(Text, primary_key=True)
+    contact_id = Column(Text, nullable=False, unique=True)
+    created_at = Column(Text, default="")
+    used_at = Column(Text, default="")
+
+
+class HoaProviderEvent(Base):
+    """One authenticated provider webhook event, kept once (dedupe by id)."""
+    __tablename__ = "hoa_provider_events"
+
+    id = Column(Text, primary_key=True)           # provider event id
+    provider = Column(Text, default="")
+    kind = Column(Text, default="")               # delivered | bounced | complained | unsubscribed | other
+    detail_kind = Column(Text, default="")        # hard | soft | block | expired
+    message_id = Column(Text, default="")
+    outreach_event_id = Column(Text, default="")
+    occurred_at = Column(Text, default="")
+    received_at = Column(Text, default="")
+    result = Column(Text, default="")             # applied | unmatched | ignored_older | duplicate
+
+
+class HoaInboundMessage(Base):
+    """One message read from the dedicated HOA reply mailbox. Bodies of
+    unmatched mail are not kept."""
+    __tablename__ = "hoa_inbound_messages"
+
+    id = Column(Text, primary_key=True)           # mailbox message id (Message-ID header or source id)
+    source = Column(Text, default="")
+    received_at = Column(Text, default="")
+    from_norm = Column(Text, default="")
+    matched_contact_id = Column(Text, default="")
+    matched_event_id = Column(Text, default="")
+    match = Column(Text, default="")              # thread | sender | ambiguous | unmatched
+    classified_as = Column(Text, default="")      # reply | out_of_office | opt_out | unmatched
+    snippet = Column(Text, default="")            # matched replies only, trimmed
+    processed_at = Column(Text, default="")
+
+
+class HoaWorkerState(Base):
+    """Cross-process leases, mailbox cursors and health stamps."""
+    __tablename__ = "hoa_worker_state"
+
+    name = Column(Text, primary_key=True)
+    value = Column(Text, default="")
+    holder = Column(Text, default="")
+    expires_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class HoaDailyCap(Base):
+    """Per Houston day: sends reserved. Reserved with one conditional
+    UPDATE so two workers can never pass a cap together."""
+    __tablename__ = "hoa_daily_caps"
+
+    day = Column(Text, primary_key=True)
+    first_reserved = Column(Integer, default=0)
+    total_reserved = Column(Integer, default=0)
+    updated_at = Column(Text, default="")
+
+
+class HoaDiscoverySource(Base):
+    """An owner-approved discovery source. Disabled until approved with
+    terms/robots evidence; an adapter may read only URLs under `url_prefix`."""
+    __tablename__ = "hoa_discovery_sources"
+
+    id = Column(Text, primary_key=True)
+    name = Column(Text, default="")
+    adapter = Column(Text, default="")            # mgmt_company_site | association_site
+    host = Column(Text, nullable=False)
+    url_prefix = Column(Text, nullable=False)
+    start_urls_json = Column(Text, default="[]")
+    org_id = Column(Text, default="")
+    association_id = Column(Text, default="")
+    purpose = Column(Text, default="")
+    terms_url = Column(Text, default="")
+    terms_evidence = Column(Text, default="")
+    robots_checked_at = Column(Text, default="")
+    constraints = Column(Text, default="")
+    status = Column(Text, default="proposed")     # proposed | approved | denied | disabled
+    approved_by = Column(Text, default="")
+    approved_at = Column(Text, default="")
+    check_date = Column(Text, default="")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class HoaDiscoveryJob(Base):
+    """One page to read for one approved source (the discovery queue)."""
+    __tablename__ = "hoa_discovery_jobs"
+    __table_args__ = (Index("idx_hoa_disc_job", "status", "next_attempt_at"),
+                      UniqueConstraint("source_id", "url", name="uq_hoa_disc_job"))
+
+    id = Column(Text, primary_key=True)
+    source_id = Column(Text, nullable=False)
+    url = Column(Text, nullable=False)
+    status = Column(Text, default="queued")       # queued | done | held | failed
+    attempts = Column(Integer, default=0)
+    next_attempt_at = Column(Text, default="")
+    last_error = Column(Text, default="")
+    hold_reason = Column(Text, default="")
+    result_json = Column(Text, default="{}")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class HoaFetchCache(Base):
+    """What a discovery fetch returned, so the same page is not re-read."""
+    __tablename__ = "hoa_fetch_cache"
+
+    url = Column(Text, primary_key=True)
+    status = Column(Integer, default=0)
+    fetched_at = Column(Text, default="")
+    body = Column(Text, default="")               # page text, capped

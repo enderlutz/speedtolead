@@ -84,9 +84,12 @@ RAMP = {
     "month2_plus": {"label": "Month 2+ (high end)", "first": 25, "total": 100},
 }
 
-IDENTITY_FIELDS = ("from_name", "from_email", "valid_company_postal_address", "working_unsubscribe_link",
-                   "domain_auth_confirmed_by", "provider_terms_checked_by", "reply_and_bounce_routing_confirmed_by",
-                   "links_and_phone_confirmed_by", "verified_business_phone", "verified_business_website")
+# Phase 2: the unsubscribe link is made per recipient (services/hoa_unsubscribe.py),
+# so the identity holds who TESTED it instead of one shared link.
+IDENTITY_FIELDS = ("from_name", "from_email", "reply_to_email", "valid_company_postal_address",
+                   "unsubscribe_endpoint_tested_by", "domain_auth_confirmed_by", "provider_terms_checked_by",
+                   "reply_and_bounce_routing_confirmed_by", "links_and_phone_confirmed_by",
+                   "in_house_crews_statement_confirmed_by", "verified_business_phone", "verified_business_website")
 # Phone and website have approved defaults; everything else must be filled
 # and confirmed by a person.
 IDENTITY_DEFAULTS = {"verified_business_phone": BUSINESS_PHONE, "verified_business_website": WEBSITE_URL}
@@ -140,7 +143,7 @@ def daily_caps(db) -> dict:
 
 
 def switches(db) -> dict:
-    t = get_transport()
+    t = get_transport(db)
     return {
         "campaign_on": _cfg(db, CAMPAIGN_ON) == "1",
         "sender_on": _cfg(db, SENDER_ON) == "1",
@@ -178,27 +181,34 @@ def global_blocks(db) -> list[str]:
         out.append("no sender configured (provider and domain not approved yet)")
     if sw["identity_missing"]:
         out.append("sender identity incomplete: " + ", ".join(sw["identity_missing"]))
+    out += health_blocks(db)
+    return out
+
+
+def health_blocks(db, now: datetime | None = None) -> list[str]:
+    """Phase 2 gates that are about the system's health, not one contact."""
+    from services import hoa_replies, hoa_unsubscribe
+    out = []
+    if daily_caps(db)["provider_limit"] <= 0:
+        out.append("provider daily limit unknown (set hoa_provider_daily_limit from the real account)")
+    if not hoa_unsubscribe.configured():
+        out.append("unsubscribe link not configured (HOA_UNSUBSCRIBE_SECRET / HOA_PUBLIC_BASE_URL)")
+    n_unc = db.query(HoaOutreachEvent).filter(HoaOutreachEvent.status.in_(("uncertain", "sending"))).count()
+    if n_unc:
+        out.append(f"{n_unc} send(s) with an uncertain or unfinished outcome: a person reconciles them first")
+    if (db.query(HoaOutreachEvent.id).filter(HoaOutreachEvent.status == "sent").first() is not None
+            and not hoa_replies.inbound_fresh(db, now)):
+        out.append("reply mailbox not read in the last 30 minutes: sending waits so no reply is missed")
     return out
 
 
 # ── Transport (who actually sends) ───────────────────────────────────────
 
-class TransportError(Exception):
-    """kind: auth | rejected | policy | temporary. The first three pause everything."""
-    def __init__(self, msg: str, kind: str = "temporary"):
-        super().__init__(msg)
-        self.kind = kind
-
-
-class DisabledTransport:
-    """The only transport this build ships. A real one (a verified sending
-    domain on an approved provider, with bounce/complaint/reply webhooks) is
-    plugged in only after Alan approves it."""
-    name = "none"
-    configured = False
-
-    def send(self, *, to: str, subject: str, body: str, headers: dict) -> str:  # pragma: no cover - never reached
-        raise TransportError("No HOA sender is configured", "policy")
+# Transports live in services/hoa_transport.py (Phase 2). DisabledTransport
+# is the default; a real relay is used only when readiness() is complete.
+from services.hoa_transport import (  # noqa: E402
+    ACCEPTED, DEFERRED, REJECTED, UNCERTAIN, DisabledTransport, SendResult, TransportError,
+)
 
 
 class MockTransport:
@@ -210,23 +220,32 @@ class MockTransport:
         self.sent: list[dict] = []
         self.fail = fail
 
-    def send(self, *, to: str, subject: str, body: str, headers: dict) -> str:
+    def send(self, *, to: str, subject: str, body: str, headers: dict, message_id: str = ""):
+        if self.fail == "uncertain":
+            return SendResult(UNCERTAIN, response="mock: connection dropped after DATA")
         if self.fail:
             raise TransportError("mock failure", self.fail)
-        self.sent.append({"to": to, "subject": subject, "body": body, "headers": headers})
+        self.sent.append({"to": to, "subject": subject, "body": body, "headers": headers, "message_id": message_id})
         return f"mock-{len(self.sent)}"
 
 
-_TRANSPORT = DisabledTransport()
+_TRANSPORT = None   # tests set a MockTransport here; production reads readiness
 
 
-def get_transport():
-    return _TRANSPORT
+def get_transport(db=None):
+    if _TRANSPORT is not None:
+        return _TRANSPORT
+    if db is None:
+        return DisabledTransport()
+    from services.hoa_transport import from_config
+    return from_config(db)
 
 
 # ── Campaigns (V2 text, verbatim from the brief) ─────────────────────────
 
-CAMPAIGN_VERSION = "2026-12-19.v2"
+# v3 (2026-12-21): only change from v2 is A2 no longer promises "photos of
+# completed projects" (not verified); the footer link is per recipient.
+CAMPAIGN_VERSION = "2026-12-21.v3"
 
 FOOTER = (
     "Alan Bonner\n"
@@ -256,7 +275,7 @@ CAMPAIGNS: dict[str, dict] = {
              "I know choosing a contractor for your community is a big decision, especially when you're "
              "responsible for residents' experiences and the HOA's budget.\n\n"
              "I wanted to share our Google reviews so you can see what our previous customers have to say about "
-             "our work, along with photos of completed projects.\n\n"
+             "our work.\n\n"
              f"{GOOGLE_REVIEWS_URL}\n\n"
              "We handle cleaning, repairs and staining ourselves, so your community only has to coordinate with "
              "one contractor.\n\n"
@@ -335,7 +354,9 @@ def hoa_display_name(a: HoaAssociation | None) -> str:
     return _LEGAL_SUFFIX_RE.sub("", (a.legal_name or "").strip()).strip(" ,")
 
 
-def merge_values(db, contact: HoaContact, association: HoaAssociation | None, org: HoaMgmtOrg | None) -> dict:
+def merge_values(db, contact: HoaContact, association: HoaAssociation | None, org: HoaMgmtOrg | None,
+                 *, create_link: bool = False) -> dict:
+    from services.hoa_unsubscribe import link_for
     ident = identity(db)
     company = ((org.name if org else "") or hoa_display_name(association) or "").strip()
     first = (contact.first_name or "").strip()
@@ -349,7 +370,7 @@ def merge_values(db, contact: HoaContact, association: HoaAssociation | None, or
         "verified_business_phone": ident["verified_business_phone"],
         "verified_business_website": ident["verified_business_website"],
         "valid_company_postal_address": ident["valid_company_postal_address"],
-        "working_unsubscribe_link": ident["working_unsubscribe_link"],
+        "working_unsubscribe_link": link_for(db, contact, create=create_link) if contact is not None else "",
     }
 
 
@@ -368,15 +389,17 @@ def render(template: str, values: dict) -> tuple[str, list[str]]:
     return _FIELD_RE.sub(sub, template), sorted(set(missing))
 
 
-def compose(db, custom: tuple[str, str] | None, contact, association, org, campaign_key: str, step: int) -> dict:
+def compose(db, custom: tuple[str, str] | None, contact, association, org, campaign_key: str, step: int,
+            *, create_link: bool = False) -> dict:
     steps = {d: (s, b) for d, s, b in CAMPAIGNS[campaign_key]["steps"]}
     subj_t, body_t = steps[step]
     if step == 1 and custom and custom[0] and custom[1]:
         subj_t, body_t = custom
-    values = merge_values(db, contact, association, org)
+    values = merge_values(db, contact, association, org, create_link=create_link)
     subject, m1 = render(subj_t, values)
     body, m2 = render(body_t + "\n\n" + FOOTER, values)
-    return {"subject": subject, "body": body, "unresolved": sorted(set(m1 + m2))}
+    return {"subject": subject, "body": body, "unresolved": sorted(set(m1 + m2)),
+            "unsubscribe_url": values.get("working_unsubscribe_link", "")}
 
 
 # ── Houston business days ────────────────────────────────────────────────
@@ -654,6 +677,8 @@ def _enroll(db, m: HoaBatchMember, *, by: str, start: datetime | None) -> HoaEnr
         raise Blocked(["no such contact"])
     a = db.get(HoaAssociation, m.association_id) if m.association_id else None
     reasons = contact_blocks(db, c, association=a, campaign_key=m.campaign_key)
+    from services import hoa_guard
+    reasons += hoa_guard.live_blocks(db, c, association=a, campaign_key=m.campaign_key)
     if db.query(HoaEnrollment).filter(HoaEnrollment.contact_id == c.id).first():
         reasons.append("contacted before (no re-enrollment)")
     org = db.get(HoaMgmtOrg, c.org_id) if c.org_id else None
@@ -733,17 +758,55 @@ def _stop(db, e: HoaEnrollment, reason: str) -> None:
             org.lock_contact_id, org.lock_since = "", ""
 
 
-def _claim(db, ev_id: str, now: datetime) -> bool:
-    """Atomic: only one worker (or retry) can move a step to 'sending'."""
+def _claim(db, ev_id: str, now: datetime, message_id: str = "") -> bool:
+    """Atomic: only one worker (or retry) can move a step to 'sending'. The
+    RFC Message-ID is saved in the same write, BEFORE any provider call."""
     n = (db.query(HoaOutreachEvent)
          .filter(HoaOutreachEvent.id == ev_id, HoaOutreachEvent.status == "scheduled")
          .update({"status": "sending", "updated_at": now_iso(), "attempted_at": now.isoformat(),
-                  "attempted_day": now.astimezone(HOUSTON).date().isoformat()}, synchronize_session=False))
+                  "attempted_day": now.astimezone(HOUSTON).date().isoformat(),
+                  "mime_message_id": message_id}, synchronize_session=False))
     db.commit()
     return n == 1
 
 
-ATTEMPTED = ("sending", "sent", "failed")
+ATTEMPTED = ("sending", "sent", "failed", "uncertain")
+
+
+def make_message_id(ev_id: str, now: datetime, domain: str = "") -> str:
+    dom = (domain or "sterlingfencetx.com").split("@")[-1]
+    return f"<hoa.{ev_id}.{int(now.timestamp())}@{dom}>"
+
+
+def reserve_slot(db, day: str, first: bool, caps: dict) -> bool:
+    """One conditional UPDATE: a slot exists only if the reserved count is
+    still under the cap. Two workers can never both pass."""
+    from sqlalchemy.exc import IntegrityError
+    from hoa_models import HoaDailyCap
+    if db.get(HoaDailyCap, day) is None:
+        try:
+            db.add(HoaDailyCap(day=day, first_reserved=0, total_reserved=0, updated_at=now_iso()))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+    q = db.query(HoaDailyCap).filter(HoaDailyCap.day == day, HoaDailyCap.total_reserved < caps["total"])
+    vals = {"total_reserved": HoaDailyCap.total_reserved + 1, "updated_at": now_iso()}
+    if first:
+        q = q.filter(HoaDailyCap.first_reserved < caps["first"])
+        vals["first_reserved"] = HoaDailyCap.first_reserved + 1
+    n = q.update(vals, synchronize_session=False)
+    db.commit()
+    return n == 1
+
+
+def release_slot(db, day: str, first: bool) -> None:
+    from hoa_models import HoaDailyCap
+    vals = {"total_reserved": HoaDailyCap.total_reserved - 1, "updated_at": now_iso()}
+    if first:
+        vals["first_reserved"] = HoaDailyCap.first_reserved - 1
+    db.query(HoaDailyCap).filter(HoaDailyCap.day == day, HoaDailyCap.total_reserved > 0).update(
+        vals, synchronize_session=False)
+    db.commit()
 
 
 def day_counts(db, day: str) -> dict:
@@ -754,11 +817,27 @@ def day_counts(db, day: str) -> dict:
             "last_at": max((r.attempted_at for r in rows if r.attempted_at), default="")}
 
 
+def _hold_uncertain(db, ev: HoaOutreachEvent, e: HoaEnrollment | None, why: str) -> None:
+    """Outcome unknown: never resent automatically. The enrollment pauses
+    and a person reconciles it (provider events may settle it first)."""
+    ev.status, ev.send_outcome, ev.reason, ev.updated_at = "uncertain", UNCERTAIN, why[:300], now_iso()
+    if e is not None and e.status == "active":
+        e.status, e.stop_reason = "paused", "uncertain send outcome: reconcile before anything else"
+    key = f"uncertain:{ev.id}"
+    if db.query(HoaTask).filter(HoaTask.dedupe_key == key).first() is None:
+        db.add(HoaTask(id=str(uuid.uuid4()), dedupe_key=key, kind="reconcile_send", contact_id=ev.contact_id,
+                       org_id=ev.org_id or "", title="A send's outcome is unknown. Check the provider log for this "
+                       "Message-ID, then mark it sent or not sent. Never resend without checking.",
+                       due_at=now_iso(), status="open", created_at=now_iso()))
+    audit(db, "system", "send_uncertain", ev.id, why=why[:300])
+
+
 def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) -> dict:
     """Send what is due, if — and only if — every gate is open. With any
     switch off this returns at once and touches nothing."""
+    from services import hoa_guard
     now = now or datetime.now(timezone.utc)
-    transport = transport or get_transport()
+    transport = transport or get_transport(db)
     sw = switches(db)
     if sw["pause_reason"]:
         return {"ran": False, "why": f"paused: {sw['pause_reason']}", "sent": 0}
@@ -768,6 +847,9 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
         return {"ran": False, "why": "no sender configured", "sent": 0}
     if sw["identity_missing"]:
         return {"ran": False, "why": "sender identity incomplete", "sent": 0}
+    hb = health_blocks(db, now)
+    if hb:
+        return {"ran": False, "why": "; ".join(hb), "sent": 0}
     local = now.astimezone(HOUSTON)
     if not is_business_day(local.date()) or not (SEND_START <= local.time() <= SEND_END):
         return {"ran": False, "why": "outside Houston business hours", "sent": 0}
@@ -779,31 +861,28 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
            .filter(HoaOutreachEvent.status == "scheduled", HoaOutreachEvent.scheduled_for <= now.isoformat())
            .order_by(HoaOutreachEvent.step.desc(), HoaOutreachEvent.scheduled_for).limit(limit).all())
     # Follow-ups first: they finish conversations already started.
-    sent = blocked = failed = deferred = 0
+    sent = blocked = failed = deferred = uncertain = 0
     ident = identity(db)
     for ev in due:
-        if counts["total"] >= caps["total"]:
-            deferred += 1
-            continue
-        if ev.step == 1 and counts["first"] >= caps["first"]:
-            deferred += 1
-            continue
         if ev.contact_id in counts["contacts"]:
             deferred += 1          # never two emails to one person in a day
             continue
         if last_at is not None and gap and (now - last_at).total_seconds() < gap:
             deferred += 1          # no bursts: the next one waits for a later run
             continue
-        if not _claim(db, ev.id, now):
+        is_first = ev.step == 1
+        if not reserve_slot(db, today, is_first, caps):
+            deferred += 1          # cap reached (atomic, across workers)
             continue
-        counts["total"] += 1
-        counts["first"] += int(ev.step == 1)
+        if not _claim(db, ev.id, now, make_message_id(ev.id, now, ident.get("from_email", ""))):
+            release_slot(db, today, is_first)
+            continue
         counts["contacts"].add(ev.contact_id)
         last_at = now
         ev = db.get(HoaOutreachEvent, ev.id)
         db.refresh(ev)
         e = db.get(HoaEnrollment, ev.enrollment_id)
-        c = db.get(HoaContact, ev.contact_id)
+        c = hoa_guard.lock_contact(db, ev.contact_id)      # serialises with an opt-out on this contact
         a = db.get(HoaAssociation, e.association_id) if e and e.association_id else None
         org = db.get(HoaMgmtOrg, c.org_id) if c and c.org_id else None
         reasons = []
@@ -813,30 +892,37 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
             reasons.append("contact gone")
         else:
             reasons += contact_blocks(db, c, association=a, campaign_key=ev.campaign_key)
-        if org is not None and org.lock_contact_id and org.lock_contact_id != ev.contact_id and not org.independent_managers_ok:
-            reasons.append("company conversation lock held by another contact")
+            reasons += hoa_guard.live_blocks(db, c, association=a, campaign_key=ev.campaign_key)
         custom = (e.custom_subject_1, e.custom_body_1) if e is not None else None
-        msg = compose(db, custom, c, a, org, ev.campaign_key, ev.step) if c is not None else {"unresolved": ["contact"]}
+        msg = (compose(db, custom, c, a, org, ev.campaign_key, ev.step, create_link=True)
+               if c is not None else {"unresolved": ["contact"]})
         if msg["unresolved"]:
             reasons.append("unresolved merge fields: " + ", ".join(msg["unresolved"]))
         if reasons:
             # A blocked step never reached the provider: it doesn't use the cap.
-            ev.status, ev.reason, ev.updated_at = "blocked", "; ".join(reasons), now_iso()
-            counts["total"] -= 1
-            counts["first"] -= int(ev.step == 1)
+            ev.status, ev.reason, ev.updated_at = "blocked", "; ".join(dict.fromkeys(reasons)), now_iso()
+            if e is not None and e.status == "active" and any(
+                    r.startswith(("existing client", "possible existing client", "open HOA opportunity",
+                                  "residential overlap", "suppressed", "contact suppressed")) for r in reasons):
+                _stop(db, e, "conflict found at send: " + reasons[0])
             audit(db, "system", "send_blocked", ev.id, reasons=reasons)
             db.commit()
+            release_slot(db, today, is_first)
             blocked += 1
             continue
         ev.subject, ev.body, ev.attempts = msg["subject"], msg["body"], (ev.attempts or 0) + 1
+        headers = {"_from_name": ident["from_name"], "_from_email": ident["from_email"],
+                   "Reply-To": ident.get("reply_to_email") or ident["from_email"],
+                   "_unsubscribe_url": msg.get("unsubscribe_url", ""),
+                   "From": f"{ident['from_name']} <{ident['from_email']}>",
+                   "List-Unsubscribe": f"<{msg.get('unsubscribe_url', '')}>",
+                   "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                   "X-Sterling-Campaign": f"hoa:{ev.campaign_key}:{ev.campaign_version}:{ev.step}"}
         try:
-            mid = transport.send(to=c.email, subject=msg["subject"], body=msg["body"], headers={
-                "From": f"{ident['from_name']} <{ident['from_email']}>",
-                "List-Unsubscribe": f"<{ident['working_unsubscribe_link']}>",
-                "X-Sterling-Campaign": f"hoa:{ev.campaign_key}:{ev.campaign_version}:{ev.step}",
-            })
-        except Exception as exc:  # a failed send is not retried by itself: a person looks
-            ev.status, ev.reason, ev.updated_at = "failed", str(exc)[:300], now_iso()
+            res = transport.send(to=c.email, subject=msg["subject"], body=msg["body"], headers=headers,
+                                 message_id=ev.mime_message_id)
+        except TransportError as exc:  # definitely not handed over: not retried by itself, a person looks
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "failed", "not_accepted", str(exc)[:300], now_iso()
             audit(db, "system", "send_failed", ev.id, error=str(exc)[:300])
             db.commit()
             failed += 1
@@ -844,7 +930,54 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
                 risk_pause(db, f"provider {exc.kind} error: {str(exc)[:120]}")
                 break
             continue
-        ev.status, ev.provider, ev.provider_message_id = "sent", transport.name, mid
+        except Exception as exc:  # noqa: BLE001 - unknown = maybe handed over: uncertain, never resent
+            _hold_uncertain(db, ev, e, f"{type(exc).__name__} during send")
+            db.commit()
+            uncertain += 1
+            break
+        if isinstance(res, str):
+            res = SendResult(ACCEPTED, provider_message_id=res)
+        ev.provider_response = (res.response or "")[:300]
+        if res.outcome == UNCERTAIN:
+            _hold_uncertain(db, ev, e, res.response or "uncertain")
+            db.commit()
+            uncertain += 1
+            break                     # stop the run: a person looks before anything else goes
+        if res.outcome == DEFERRED and (res.extra or {}).get("rate_limited"):
+            # Provider's hourly limit: NOT accepted, so it is safe to try at a
+            # later run. Back to scheduled, slot returned, stop this run.
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "scheduled", "", "", now_iso()
+            ev.attempts = max(0, (ev.attempts or 1) - 1)
+            audit(db, "system", "send_rate_limited", ev.id, response=(res.response or "")[:120])
+            db.commit()
+            release_slot(db, today, is_first)
+            deferred += 1
+            break
+        if res.outcome == REJECTED and res.kind == "suppressed":
+            # The provider already blocks this address (an earlier bounce,
+            # complaint or unsubscribe there). Ours follows; not a new bounce.
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "failed", REJECTED, (res.response or "")[:300], now_iso()
+            if db.get(HoaSuppression, c.email_norm) is None:
+                db.add(HoaSuppression(email_norm=c.email_norm, reason="provider_suppressed", source="provider_rcpt",
+                                      created_at=now_iso()))
+            c.suppressed, c.suppressed_reason, c.send_approved = 1, "provider_suppressed", 0
+            if e is not None and e.status == "active":
+                _stop(db, e, "do_not_contact (provider suppression list)")
+            audit(db, "system", "send_refused_suppressed", ev.id)
+            db.commit()
+            failed += 1
+            continue
+        if res.outcome in (REJECTED, DEFERRED):
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "failed", res.outcome, (res.response or "")[:300], now_iso()
+            audit(db, "system", "send_failed", ev.id, outcome=res.outcome, kind=res.kind)
+            db.commit()
+            failed += 1
+            if res.outcome == REJECTED and res.kind in ("auth", "policy"):
+                risk_pause(db, f"provider refused ({res.kind}): {(res.response or '')[:120]}")
+                break
+            continue
+        ev.status, ev.send_outcome, ev.provider = "sent", ACCEPTED, getattr(transport, "provider", "") or transport.name
+        ev.provider_message_id = res.provider_message_id or ""
         ev.sent_at = ev.updated_at = now.isoformat()
         c.last_outreach_at = ev.sent_at
         if e is not None:
@@ -855,8 +988,58 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
         audit(db, "system", "sent", ev.id, step=ev.step, campaign=ev.campaign_key)
         db.commit()
         sent += 1
+    today_counts = day_counts(db, today)
     return {"ran": True, "sent": sent, "blocked": blocked, "failed": failed, "deferred": deferred,
-            "caps": caps, "today": {"first": counts["first"], "total": counts["total"]}}
+            "uncertain": uncertain, "caps": caps, "today": {"first": today_counts["first"], "total": today_counts["total"]}}
+
+
+def reconcile_stuck(db, now: datetime | None = None, *, older_than_minutes: int = 15, lookup=None) -> dict:
+    """A step left in 'sending' (a crash mid-send) is never resent. If the
+    provider can tell us (lookup(message_id) -> accepted|rejected|unknown) we
+    settle it; otherwise it becomes 'uncertain' and waits for a person."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(minutes=older_than_minutes)).isoformat()
+    out = {"settled_sent": 0, "settled_not_sent": 0, "uncertain": 0}
+    for ev in db.query(HoaOutreachEvent).filter(HoaOutreachEvent.status == "sending",
+                                                HoaOutreachEvent.attempted_at <= cutoff).all():
+        verdict = "unknown"
+        if lookup is not None:
+            try:
+                verdict = lookup(ev.mime_message_id) or "unknown"
+            except Exception:  # noqa: BLE001
+                verdict = "unknown"
+        if verdict == "accepted":
+            ev.status, ev.send_outcome, ev.reconciled_at, ev.sent_at = "sent", ACCEPTED, now_iso(), ev.attempted_at
+            out["settled_sent"] += 1
+        elif verdict == "rejected":
+            ev.status, ev.send_outcome, ev.reconciled_at = "failed", REJECTED, now_iso()
+            out["settled_not_sent"] += 1
+        else:
+            _hold_uncertain(db, ev, db.get(HoaEnrollment, ev.enrollment_id), "left in 'sending' (worker stopped mid-send)")
+            out["uncertain"] += 1
+    if any(out.values()):
+        audit(db, "system", "reconcile_stuck", "", **out)
+    db.commit()
+    return out
+
+
+def settle_uncertain(db, event_id: str, *, by: str, outcome: str, note: str) -> HoaOutreachEvent:
+    """A person's decision after checking the provider log. 'sent' or
+    'not_sent'; neither resends anything. The paused enrollment stays paused
+    until Alan resumes it."""
+    ev = db.get(HoaOutreachEvent, event_id)
+    if ev is None or ev.status not in ("uncertain", "sending"):
+        raise Blocked(["not an uncertain send"])
+    if outcome not in ("sent", "not_sent") or not (note or "").strip():
+        raise Blocked(["say sent or not_sent, with a note"])
+    if outcome == "sent":
+        ev.status, ev.send_outcome, ev.sent_at = "sent", ACCEPTED, ev.attempted_at
+    else:
+        ev.status, ev.send_outcome = "failed", "not_sent_confirmed"
+    ev.reconciled_at, ev.reason = now_iso(), f"settled by {by}: {note}"[:300]
+    audit(db, by, "settle_uncertain", ev.id, outcome=outcome, note=note)
+    db.commit()
+    return ev
 
 
 # ── Risk pause ───────────────────────────────────────────────────────────
@@ -922,6 +1105,9 @@ def record_inbound(db, email: str, kind: str, *, detail: str = "", provider_mess
     at = at or datetime.now(timezone.utc)
     e_norm = (email or "").strip().lower()
     c = db.query(HoaContact).filter(HoaContact.email_norm == e_norm).first() if e_norm else None
+    if c is not None:
+        from services.hoa_guard import lock_contact
+        c = lock_contact(db, c.id) or c      # serialises with a send in progress
     db.add(HoaInboundEvent(id=str(uuid.uuid4()), email_norm=e_norm, contact_id=c.id if c else "", kind=kind,
                            sentiment=sentiment if kind == "reply" else "", detail=detail[:2000],
                            provider_message_id=provider_message_id, received_at=at.isoformat()))
@@ -941,7 +1127,8 @@ def record_inbound(db, email: str, kind: str, *, detail: str = "", provider_mess
                 if a is not None and a.status in ("outreach", "approved_batch", "eligible"):
                     a.status = "responded"
         if provider_message_id:
-            ev = db.query(HoaOutreachEvent).filter(HoaOutreachEvent.provider_message_id == provider_message_id).first()
+            ev = (db.query(HoaOutreachEvent).filter(HoaOutreachEvent.provider_message_id == provider_message_id).first()
+                  or db.query(HoaOutreachEvent).filter(HoaOutreachEvent.mime_message_id == provider_message_id).first())
             if ev is not None:
                 if kind == "reply":
                     ev.reply_at = at.isoformat()
@@ -981,6 +1168,8 @@ def record_delivery(db, provider_message_id: str, status: str) -> bool:
     ev = db.query(HoaOutreachEvent).filter(HoaOutreachEvent.provider_message_id == provider_message_id).first()
     if ev is None or status not in ("delivered", "bounced_soft", "bounced_hard"):
         return False
+    if status == "delivered" and (ev.delivery_status or "").startswith("bounced"):
+        return True          # out of order: a bounce is never undone by a later "delivered"
     ev.delivery_status, ev.updated_at = status, now_iso()
     db.commit()
     if status == "bounced_hard":
@@ -1127,3 +1316,69 @@ def snapshot_today(db) -> dict:
         row.metrics_json, row.updated_at = json.dumps(m), now_iso()
     db.commit()
     return m
+
+
+# ── Pilot preview (Phase 2C): writes nothing ─────────────────────────────
+
+def pilot_preview(db, size: int = 15) -> dict:
+    """Who WOULD go in a pilot batch right now, with the same one-per-company,
+    one-per-person and never-contacted rules as build_batch, using a fresh
+    screening and the live send-time checks. Nothing is written or approved.
+    Fewer than 10 = say so; never loosen a rule to reach a number."""
+    from collections import Counter
+    from services import hoa_guard
+    ctx = el._context(db)
+    contacts_busy, orgs_busy, people_busy = _active_conversation_keys(db)
+    ever = {e.contact_id for e in db.query(HoaEnrollment)}
+    rows, held = [], Counter()
+    for c in db.query(HoaContact).all():
+        r = el.classify(db, c, ctx=ctx)
+        if r["eligibility"] != "eligible":
+            for x in r["reasons"] or ["community_hold"]:
+                held[x] += 1
+            continue
+        a = db.get(HoaAssociation, r["best_association_id"]) if r["best_association_id"] else None
+        live = hoa_guard.live_blocks(db, c, association=a, campaign_key=r["suggested_campaign"], hold=False)
+        if live:
+            held["live_check: " + live[0]] += 1
+            continue
+        rows.append((c, r, a))
+
+    def rank(t):
+        c, r, a = t
+        return (el.TIER_RANK.get(a.tier if a else "", 3), el.PRIORITY_RANK.get(a.priority if a else "", 5),
+                0 if r["channel_purpose"] == "named_professional" else 1, c.name or c.email)
+
+    picked, skipped = [], Counter()
+    for c, r, a in sorted(rows, key=rank):
+        if len(picked) >= min(size, 15):
+            break
+        if c.id in contacts_busy or c.id in ever:
+            skipped["already contacted or queued"] += 1
+            continue
+        if c.org_id and c.org_id in orgs_busy:
+            skipped["same company already picked (one conversation per company)"] += 1
+            continue
+        if c.org_id and c.name and (c.org_id, c.name.strip().lower()) in people_busy:
+            skipped["same person already picked"] += 1
+            continue
+        campaign = r["suggested_campaign"] or "A_community_manager"
+        if campaign == "A_community_manager" and a is None:
+            skipped["campaign A without a usable community"] += 1
+            continue
+        picked.append({"contact_id": c.id, "org_id": c.org_id, "campaign": campaign,
+                       "association_id": a.id if (a and campaign == "A_community_manager") else "",
+                       "channel_purpose": r["channel_purpose"], "source_use": r["source_use"]})
+        contacts_busy.add(c.id)
+        o = ctx["orgs"].get(c.org_id) if c.org_id else None
+        if c.org_id and not (o is not None and o.independent_managers_ok):
+            orgs_busy.add(c.org_id)
+        if c.org_id and c.name:
+            people_busy.add((c.org_id, c.name.strip().lower()))
+    n = len(picked)
+    return {"would_pick": n, "campaign_A": sum(1 for p in picked if p["campaign"] == "A_community_manager"),
+            "campaign_B": sum(1 for p in picked if p["campaign"] == "B_mgmt_company"), "picked": picked,
+            "eligible_before_dedupe": len(rows), "held_by_reason": dict(held), "skipped": dict(skipped),
+            "enough_for_pilot": n >= 10,
+            "note": ("Fewer than 10 appropriate contacts: do not launch; widen approved discovery instead."
+                     if n < 10 else "Enough for a 10-15 pilot; Alan still reviews each one.")}

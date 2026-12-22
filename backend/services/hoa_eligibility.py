@@ -31,7 +31,7 @@ DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9
 
 # Community-level states that keep every contact of that community out.
 BLOCKING_MARKERS = {"existing_customer", "do_not_contact", "disqualified_non_wood", "commercial_review",
-                    "material_transition", "stain_policy", "vendor_only"}
+                    "material_transition", "stain_policy", "vendor_only", "client_review"}
 CLOSED_HOLDS = {"no_fit_after_reply", "no_interest"}
 LATER_STAGES = {"approved_batch", "outreach", "responded", "commercial_qualification", "walkthrough_scheduled",
                 "proposal_sent", "board_decision", "won", "lost", "nurture"}
@@ -40,6 +40,7 @@ EARLY_STAGES = {"imported", "contact_discovery", "eligibility_checked", "eligibl
                 "research", "qualified", "approved_for_outreach"}
 
 EXCLUDE = {
+    "mailbox_invalid", "inappropriate_mailbox",
     "routing_only_mailbox", "suppressed", "invalid_email_syntax", "domain_cannot_receive_mail",
     "marked_wrong_or_stale", "management_company_existing_client", "active_opportunity",
 }
@@ -63,7 +64,14 @@ REASONS = {
     "name_does_not_match_email": "Email does not match the listed name",
     "residential_overlap_review": "Also a residential customer or lead: needs review",
     "all_linked_communities_held": "Every community it is linked to is held",
+    # Phase 2C: mailbox-level validation (a domain MX check is not this)
+    "mailbox_not_validated": "Mailbox not validated by an approved method yet",
+    "mailbox_catch_all": "Domain accepts any address (catch-all): can't confirm this mailbox",
+    "mailbox_invalid": "Mailbox does not exist",
+    "personal_mailbox_needs_review": "Personal/free-mail address: needs review",
+    "inappropriate_mailbox": "Not an appropriate professional mailbox",
 }
+REQUIRE_VALIDATION = "hoa_require_mailbox_validation"   # "1" (default) = unknown mailboxes are held
 COMMUNITY_REASONS = {
     "community_existing_client": "existing client",
     "community_no_fit": "known no-fit",
@@ -72,6 +80,8 @@ COMMUNITY_REASONS = {
     "community_in_conversation": "already in a conversation",
     "community_geography_review": "geography needs review (city/ZIP fallback)",
     "community_commercial_review": "commercial property held",
+    "community_client_review": "possible existing client: held until a person reviews it",
+    "community_do_not_contact": "do not contact",
 }
 TIER_RANK = {"A": 0, "B": 1, "C": 2, "": 3, "hold": 9}
 PRIORITY_RANK = {"P1_core_city": 0, "P2_county_match": 1, "P3_geography_review": 2}
@@ -227,6 +237,18 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
             reasons.append("domain_cannot_receive_mail")
         elif dc == "error":
             reasons.append("domain_check_failed")
+    mv = c.mailbox_validation or "unknown"
+    if c.email_norm:
+        if mv == "invalid":
+            reasons.append("mailbox_invalid")
+        elif mv == "role_inappropriate":
+            reasons.append("inappropriate_mailbox")
+        elif mv == "catch_all":
+            reasons.append("mailbox_catch_all")
+        elif mv == "personal":
+            reasons.append("personal_mailbox_needs_review")
+        elif mv != "valid" and ctx.get("require_validation", True):
+            reasons.append("mailbox_not_validated")
     if c.suppressed or (c.email_norm and c.email_norm in ctx["suppressed"]):
         reasons.append("suppressed")
     if c.verification_status in ("wrong_person", "stale"):
@@ -283,7 +305,10 @@ def _context(db) -> dict:
         links.setdefault(l.contact_id, []).append(l.association_id)
     ids = {i for v in links.values() for i in v}
     assoc = {a.id: a for a in db.query(HoaAssociation).filter(HoaAssociation.id.in_(ids))} if ids else {}
-    return {"opp_assoc": opp_assoc, "opp_contacts": opp_contacts, "links": links, "assoc": assoc,
+    from database import SystemConfig
+    rv = db.get(SystemConfig, REQUIRE_VALIDATION)
+    return {"require_validation": not (rv is not None and rv.value == "0"),
+            "opp_assoc": opp_assoc, "opp_contacts": opp_contacts, "links": links, "assoc": assoc,
             "orgs": {o.id: o for o in db.query(HoaMgmtOrg)},
             "suppressed": {s.email_norm for s in db.query(HoaSuppression)}}
 

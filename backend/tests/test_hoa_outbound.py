@@ -28,6 +28,15 @@ from services import hoa_registry as reg
 CERT = "https://example.test/certs/{}.pdf"
 
 
+@pytest.fixture(autouse=True)
+def _v2_rules_without_mailbox_validation(db):
+    """These V2 tests predate Phase 2's mailbox-validation rule; they run
+    with it off. tests/test_hoa_phase2.py covers the rule itself (on)."""
+    from database import SystemConfig
+    db.add(SystemConfig(key=el.REQUIRE_VALIDATION, value="0"))
+    db.commit()
+
+
 def raw_row(name, city, county, zip_="77429", type_="POA", cert=None):
     return {"name": name, "city": city, "county": county, "zip": zip_, "type": type_,
             "certificate": {"url": cert or CERT.format(uuid.uuid4().hex[:8])}}
@@ -72,7 +81,8 @@ def test_registry_filter_matches_the_appendix_rules():
     assert by_name["Fallback Village HOA"]["priority"] == "P3_geography_review"
     assert by_name["Fallback Village HOA"]["geography_status"] == "city_zip_fallback_review"
     assert by_name["Northside Business Park POA"]["priority"] == "exclude_commercial_review"
-    assert by_name["Woodforest Owners Association"]["priority"] == "existing_client_check"
+    # Phase 2A: no name keyword marks a client any more (services/hoa_clients.py does, by review).
+    assert by_name["Woodforest Owners Association"]["priority"] != "existing_client_check"
     assert by_name["Inner Loop POA"]["priority"] == "P2_county_match"
     oaks = [r for r in rows if r["association_name"].startswith("Test Oaks")]
     assert oaks[0]["priority"] == "P1_core_city"
@@ -113,12 +123,15 @@ def test_import_is_idempotent_and_dry_run_writes_nothing(db):
 
 
 def test_unknown_geography_and_held_priorities_stay_held(db):
+    from services import hoa_clients
+    hoa_clients.set_watch_terms(db, ["woodforest"], by="tester")
     rows, summary = registry_rows()
     imp.import_registry(db, rows, summary, dry_run=False)
     fb = db.query(hm.HoaAssociation).filter(hm.HoaAssociation.legal_name == "Fallback Village HOA").one()
     assert fb.geography_status == "city_zip_fallback_review" and fb.county == ""
     wf = db.query(hm.HoaAssociation).filter(hm.HoaAssociation.legal_name.like("Woodforest%")).one()
-    assert wf.existing_client == 1 and wf.marker == "existing_customer"
+    # A watch-term match is HELD for review, never marked a client by itself.
+    assert wf.existing_client == 0 and wf.marker == "client_review" and wf.status == "held"
     bp = db.query(hm.HoaAssociation).filter(hm.HoaAssociation.legal_name.like("Northside%")).one()
     assert bp.marker == "commercial_review" and bp.hold_reason == "commercial_review"
 
@@ -214,7 +227,8 @@ def test_one_contact_for_many_hoas_and_across_both_seed_sets(db):
 
 IDENT = {"from_name": "Test Sender", "from_email": "sender@example.test",
          "valid_company_postal_address": "1 Test Way, Testville, TX 00000",
-         "working_unsubscribe_link": "https://example.test/unsub", "domain_auth_confirmed_by": "tester",
+         "reply_to_email": "replies@example.test", "unsubscribe_endpoint_tested_by": "tester",
+         "domain_auth_confirmed_by": "tester", "in_house_crews_statement_confirmed_by": "tester",
          "provider_terms_checked_by": "tester", "reply_and_bounce_routing_confirmed_by": "tester",
          "links_and_phone_confirmed_by": "tester"}
 MONDAY_10AM = datetime(2027, 1, 11, 16, 0, tzinfo=timezone.utc)   # Mon 10:00 Houston
@@ -251,6 +265,13 @@ def _many(db, n):
 
 
 def _all_on(db, monkeypatch, transport):
+    # Phase 2 health gates: a per-recipient unsubscribe link, a known
+    # provider limit and a fresh reply mailbox (tests stub the mailbox).
+    from services import hoa_replies
+    monkeypatch.setenv("HOA_UNSUBSCRIBE_SECRET", "t" * 40)
+    monkeypatch.setenv("HOA_PUBLIC_BASE_URL", "https://example.test")
+    monkeypatch.setattr(hoa_replies, "inbound_fresh", lambda db, now=None: True)
+    ho.set_cfg(db, ho.PROVIDER_DAILY_LIMIT, "100")
     ho.set_cfg(db, ho.IDENTITY, json.dumps(IDENT))
     ho.set_cfg(db, ho.CAMPAIGN_ON, "1")
     ho.set_cfg(db, ho.SENDER_ON, "1")
@@ -349,7 +370,9 @@ def test_known_no_fit_prohibitions_existing_clients_and_geography_stay_out(db):
     # Registry-only communities: P1/P2 wait in contact discovery; held ones stay held.
     st = {x.legal_name: x.status for x in db.query(hm.HoaAssociation)}
     assert st["Inner Loop POA"] == "contact_discovery" and st["Fallback Village HOA"] == "held"   # P3: geography first
-    assert st["Woodforest Owners Association"] == "held" and st["Northside Business Park POA"] == "held"
+    # Phase 2A: a look-alike name is no longer held as a "client" by keyword; it waits for discovery
+    # like any other community unless a reviewed mapping or a watch-term hold says otherwise.
+    assert st["Woodforest Owners Association"] == "contact_discovery" and st["Northside Business Park POA"] == "held"
 
 
 def test_residential_customer_and_suppressed_addresses_are_excluded(db):
@@ -487,7 +510,9 @@ def test_a_full_send_happens_once_even_with_retries_and_failures(db, monkeypatch
     assert r1["sent"] == 1 and r2["sent"] == 0 and len(t.sent) == 1
     body = t.sent[0]["body"]
     assert "Hi Pat," in body and "{{" not in body and "reply unsubscribe" in body
-    assert t.sent[0]["headers"]["List-Unsubscribe"] == "<https://example.test/unsub>"
+    assert t.sent[0]["headers"]["List-Unsubscribe"].startswith("<https://example.test/api/public/hoa/u/")
+    assert t.sent[0]["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    assert t.sent[0]["message_id"].startswith("<hoa.") and "example.test" not in t.sent[0]["body"].split("use ")[0]
     db.add(hm.HoaOutreachEvent(id="dup", idempotency_key="other-key", contact_id=c.id, campaign_key="A_community_manager",
                                campaign_version=ho.CAMPAIGN_VERSION, step=1))
     with pytest.raises(Exception):
@@ -587,6 +612,8 @@ def test_unresolved_merge_fields_block_the_send(db, monkeypatch):
 # ── Templates ────────────────────────────────────────────────────────────
 
 def test_previews_for_both_campaigns_links_footer_and_case_study(db, monkeypatch):
+    monkeypatch.setenv("HOA_UNSUBSCRIBE_SECRET", "t" * 40)
+    monkeypatch.setenv("HOA_PUBLIC_BASE_URL", "https://example.test")
     c, a = _one_hoa(db)
     ho.set_cfg(db, ho.IDENTITY, json.dumps(IDENT))
     for key in ("A_community_manager", "B_mgmt_company"):

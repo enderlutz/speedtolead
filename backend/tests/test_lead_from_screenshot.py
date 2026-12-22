@@ -16,6 +16,10 @@ STAFF = {"sub": "alanbonner", "name": "Alan", "role": "admin"}
 def ghl(monkeypatch):
     calls = []
     import services.ghl as g
+    from config import get_settings
+    # Never lean on a real .env: without this the test only passed on a
+    # machine holding the live GHL location id, and failed everywhere else.
+    monkeypatch.setattr(get_settings(), "ghl_location_id", "loc-test")
     monkeypatch.setattr(g, "upsert_contact", lambda loc, **kw: calls.append(("upsert", kw)) or "ghl-new-1")
     monkeypatch.setattr(g, "add_contact_note", lambda cid, body, location_id=None: calls.append(("note", body)) or "n1")
     return calls
