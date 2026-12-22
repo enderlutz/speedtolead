@@ -1320,3 +1320,94 @@ def run_discovery(budget: int = 5, user: dict = Depends(require_admin)):
         return disc.run_queue(db, fetcher, budget=max(1, min(budget, 20)), by=_who(user))
     finally:
         db.close()
+
+
+# ── Phase 3 (2026-12-22): Bulko relay, reply mailbox, verification ───────
+# Admin only. None of these send mail. Bulko calls use the READ-ONLY key,
+# except validation/run, which needs Alan's written approval and a cap.
+
+@router.get("/provider/status")
+def provider_status(user: dict = Depends(require_admin)):
+    from services import hoa_bulko, hoa_replies
+    db = get_db()
+    try:
+        mb = hoa_replies.mailbox_from_env()
+        return {**hoa_bulko.status(db), "reply_source": mb.name, "reply_source_configured": mb.configured,
+                "reply_fresh": hoa_replies.inbound_fresh(db)}
+    finally:
+        db.close()
+
+
+@router.post("/provider/smtp-health")
+def smtp_health(user: dict = Depends(require_admin)):
+    """Connect + TLS + login, no message. For the health_check_passed item."""
+    from services.hoa_transport import SmtpRelayTransport
+    t = SmtpRelayTransport.from_env()
+    if not t.configured:
+        raise HTTPException(409, "SMTP settings are not all set on the server")
+    ok, why = t.health_check()
+    return {"ok": ok, "detail": why, "host": t.host, "port": t.port, "tls": t.tls}
+
+
+@router.post("/provider/sync")
+def provider_sync(user: dict = Depends(require_admin)):
+    """Read Bulko's event log + suppression list into ours (one way)."""
+    from services import hoa_bulko, hoa_worker
+    api = hoa_worker.provider_api()
+    if api is None:
+        raise HTTPException(409, "Bulko is not the configured provider or HOA_BULKO_API_KEY is not set")
+    db = get_db()
+    try:
+        try:
+            return {"events": hoa_bulko.poll_events(db, api), "uncertain": hoa_bulko.annotate_uncertain(db, api),
+                    "suppressions": hoa_bulko.pull_suppressions(db, api, by=_who(user))}
+        except hoa_bulko.BulkoError as e:
+            raise HTTPException(502, f"Bulko said {e.code or e.status}")
+    finally:
+        db.close()
+
+
+@router.post("/inbound/poll")
+def inbound_poll(user: dict = Depends(require_admin)):
+    """Read the reply mailbox once (read-only). For reply_mailbox_ingest_tested."""
+    from services import hoa_replies
+    db = get_db()
+    try:
+        return hoa_replies.ingest(db, hoa_replies.mailbox_from_env())
+    finally:
+        db.close()
+
+
+class ValidationApprovalIn(BaseModel):
+    confirmation: str
+    max_checks: int
+    note: str
+
+
+@router.put("/validation/approval")
+def put_validation_approval(body: ValidationApprovalIn, user: dict = Depends(require_admin)):
+    """Alan's written OK to send contact emails to Bulko's verifier, capped."""
+    from services import hoa_bulko
+    want = f"I approve checking up to {body.max_checks} HOA emails with Bulko"
+    if body.confirmation != want:
+        raise HTTPException(400, f'Type "{want}" and add a note')
+    db = get_db()
+    try:
+        return hoa_bulko.set_approval(db, by=_who(user), max_checks=body.max_checks, note=body.note)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.post("/validation/run")
+def run_validation(limit: int = 10, user: dict = Depends(require_admin)):
+    from services import hoa_bulko
+    db = get_db()
+    try:
+        v = hoa_bulko.BulkoVerifier(db)
+        if not v.configured:
+            raise HTTPException(409, "needs HOA_BULKO_VERIFY_API_KEY on the server and a written approval with a cap")
+        return disc.validate_pending(db, v, limit=max(1, min(limit, 100)), by=_who(user))
+    finally:
+        db.close()

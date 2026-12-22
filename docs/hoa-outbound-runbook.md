@@ -208,3 +208,54 @@ fetch, DNS change or account was made while building it.
   they can stay. No residential table is touched.
 - Data: an applied import is additive (`hoa_*` only). To undo it, a person deletes `hoa_*` rows by
   `first_import_run_id`; nothing outside `hoa_*` references them.
+
+# Phase 3 (2026-12-22): Bulko relay, events, replies, mailbox checks
+
+Everything below is still OFF until each env var is set and each readiness item is recorded. Nothing sends because of this phase.
+
+## What Bulko does and doesn't do for the SMTP relay (KB read 2026-12-22)
+- Relay: `smtp.bulko.io`, 587 STARTTLS (465 TLS, 2525 fallback). Login and password are a dedicated SMTP login from Dashboard -> SMTP Relay, not an API key.
+- The 250 reply has **no provider id**. Bulko reports every event by **our Message-ID**, which we save before sending.
+- `452` = hourly limit: the step goes back to scheduled and the run stops (not a failure).
+- `550 5.1.1 Recipient suppressed` at RCPT = Bulko already blocks the address: we suppress it too (not counted as a bounce).
+- Any other 5xx after DATA is treated as policy (content filter, credits, domain) and pauses everything.
+- Our own `List-Unsubscribe` headers are always present, so Bulko adds none and **our** endpoint handles one-click.
+- Webhooks are created in the Dashboard -> Webhooks.
+  - Signing: `Bulko-Signature: t=..,v1=..`, an HMAC-SHA256 over `t.body`, with a 5-minute window.
+  - Secret shown as `whsec_...`. We accept it with or without the prefix, and the signed test proves which.
+  - Events: delivered, bounced (hard/soft/block/expired), complained, unsubscribed. Also handled: replied (stops the sequence) and resubscribed (logged, never re-enables anyone).
+- Missed webhooks: `GET /api/v1/smtp/events` (read-only key) is polled by the worker. It is deduped against webhooks by event id **and** by (message, outcome), so a bounce is counted once.
+- Suppressions: `GET /api/v1/suppressions` is pulled once a day, one way into ours.
+- **Replies are not caught by Bulko for the relay.** Its "hosted replies" and IMAP tracking are for its campaigns and connected SMTP accounts. Replies go to our Reply-To mailbox and are read here.
+- Verifier: `POST /api/v1/verify`, 1 **verification** credit per address. This is a separate balance from email credits. Unknown results are refunded, and results are kept 30 days.
+
+## Environment variable names (Railway, backend service)
+| Name | What | Secret |
+|---|---|---|
+| `HOA_TRANSPORT` | `smtp_relay` | no |
+| `HOA_SMTP_PROVIDER` | `bulko` | no |
+| `HOA_SMTP_HOST` / `HOA_SMTP_PORT` / `HOA_SMTP_TLS` | `smtp.bulko.io` / `587` / `starttls` | no |
+| `HOA_SMTP_USERNAME` / `HOA_SMTP_PASSWORD` | Bulko SMTP login | **yes** |
+| `HOA_SMTP_TIMEOUT_SECONDS` | `30` | no |
+| `HOA_UNSUBSCRIBE_SECRET` | 64 random hex characters | **yes** |
+| `HOA_PUBLIC_BASE_URL` | https host that reaches the backend `/api/public/...` | no |
+| `HOA_WEBHOOK_SECRET` | Bulko webhook signing secret | **yes** |
+| `HOA_BULKO_API_KEY` | Bulko **read-only** API key (required when provider is bulko) | **yes** |
+| `HOA_BULKO_VERIFY_API_KEY` | Bulko **full** key, only for /verify, only after written approval | **yes** |
+| `HOA_REPLY_SOURCE` | `gmail_api` (recommended) or `imap` | no |
+| `HOA_REPLY_GMAIL_USER` | the reply mailbox address | no |
+| `HOA_REPLY_GMAIL_SERVICE_ACCOUNT_JSON` | service-account key JSON (gmail.readonly via domain-wide delegation) | **yes** |
+| `HOA_REPLY_IMAP_HOST` / `_PORT` / `_USERNAME` / `_PASSWORD` / `_FOLDER` | IMAP alternative (`[Gmail]/All Mail` recommended) | password **yes** |
+| `HOA_REPLY_OWN_ADDRESSES` | extra addresses of ours (comma separated), never treated as a contact's reply | no |
+| `HOA_WORKER_ENABLED` | leave unset until the sending approval | no |
+
+## New admin routes (admin only; none sends mail)
+- `GET /api/hoa/provider/status`: which keys are set (yes/no only), Bulko credit balances, reply source, reply freshness.
+- `POST /api/hoa/provider/smtp-health`: connect, TLS and login, with no message. Used for `health_check_passed`.
+- `POST /api/hoa/provider/sync`: event-log backfill, uncertain-send notes, suppression pull. All reads from Bulko.
+- `POST /api/hoa/inbound/poll`: reads the reply mailbox once (read-only). Used for `reply_mailbox_ingest_tested`.
+- `PUT /api/hoa/validation/approval`: Alan types `I approve checking up to N HOA emails with Bulko`, plus a note.
+- `POST /api/hoa/validation/run?limit=`: checks unknown mailboxes, within the approved cap only.
+
+## Rollback
+Unset `HOA_TRANSPORT` (sender disabled), unset `HOA_REPLY_SOURCE` (mailbox not read), and unset `HOA_BULKO_*`. Revert the commit if needed: the code is additive, with no new tables.

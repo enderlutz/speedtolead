@@ -943,6 +943,30 @@ def run_due(db, now: datetime | None = None, transport=None, limit: int = 50) ->
             db.commit()
             uncertain += 1
             break                     # stop the run: a person looks before anything else goes
+        if res.outcome == DEFERRED and (res.extra or {}).get("rate_limited"):
+            # Provider's hourly limit: NOT accepted, so it is safe to try at a
+            # later run. Back to scheduled, slot returned, stop this run.
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "scheduled", "", "", now_iso()
+            ev.attempts = max(0, (ev.attempts or 1) - 1)
+            audit(db, "system", "send_rate_limited", ev.id, response=(res.response or "")[:120])
+            db.commit()
+            release_slot(db, today, is_first)
+            deferred += 1
+            break
+        if res.outcome == REJECTED and res.kind == "suppressed":
+            # The provider already blocks this address (an earlier bounce,
+            # complaint or unsubscribe there). Ours follows; not a new bounce.
+            ev.status, ev.send_outcome, ev.reason, ev.updated_at = "failed", REJECTED, (res.response or "")[:300], now_iso()
+            if db.get(HoaSuppression, c.email_norm) is None:
+                db.add(HoaSuppression(email_norm=c.email_norm, reason="provider_suppressed", source="provider_rcpt",
+                                      created_at=now_iso()))
+            c.suppressed, c.suppressed_reason, c.send_approved = 1, "provider_suppressed", 0
+            if e is not None and e.status == "active":
+                _stop(db, e, "do_not_contact (provider suppression list)")
+            audit(db, "system", "send_refused_suppressed", ev.id)
+            db.commit()
+            failed += 1
+            continue
         if res.outcome in (REJECTED, DEFERRED):
             ev.status, ev.send_outcome, ev.reason, ev.updated_at = "failed", res.outcome, (res.response or "")[:300], now_iso()
             audit(db, "system", "send_failed", ev.id, outcome=res.outcome, kind=res.kind)

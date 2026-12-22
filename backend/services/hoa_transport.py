@@ -27,6 +27,15 @@ Environment (names only):
   HOA_UNSUBSCRIBE_SECRET   HMAC key for unsubscribe links (32+ chars)
   HOA_PUBLIC_BASE_URL      https base the unsubscribe link lives under
   HOA_WEBHOOK_SECRET       provider webhook signing secret
+  HOA_BULKO_API_KEY        Bulko READ-ONLY API key (event log, suppressions,
+                           balance); required when HOA_SMTP_PROVIDER=bulko
+
+Bulko relay replies (KB, 2026-12-22): 250 accepted (no provider id: Bulko
+reports by OUR Message-ID); 452 hourly limit (not accepted: the step goes
+back to scheduled and the run stops); 535 bad login; "550 5.1.1 Recipient
+suppressed" at RCPT (Bulko already blocks this address: we suppress it too,
+it is not counted as a bounce); other 550 = domain not verified, content
+filter or no credits (policy: everything pauses).
 """
 from __future__ import annotations
 
@@ -78,6 +87,8 @@ def env(name: str) -> str:
 def missing_env() -> list[str]:
     need = ["HOA_SMTP_HOST", "HOA_SMTP_PORT", "HOA_SMTP_TLS", "HOA_SMTP_USERNAME", "HOA_SMTP_PASSWORD",
             "HOA_UNSUBSCRIBE_SECRET", "HOA_PUBLIC_BASE_URL", "HOA_WEBHOOK_SECRET"]
+    if env("HOA_SMTP_PROVIDER").lower() == "bulko":
+        need.append("HOA_BULKO_API_KEY")
     out = [n for n in need if not env(n)]
     if env("HOA_TRANSPORT") != "smtp_relay":
         out.insert(0, "HOA_TRANSPORT")
@@ -192,9 +203,9 @@ class SmtpRelayTransport:
                 m = _QUEUE_ID.search(text)
                 return SendResult(ACCEPTED, provider_message_id=m.group(1) if m else "", response=text)
             if 400 <= code < 500:
-                return SendResult(DEFERRED, response=text)
+                return SendResult(DEFERRED, response=text, extra=_limit_flag(code, text))
             if 500 <= code < 600:
-                return SendResult(REJECTED, response=text, kind="policy" if code in (550, 554) and "5.7" in text else "recipient")
+                return SendResult(REJECTED, response=text, kind=_data_kind(code, text))
             return SendResult(UNCERTAIN, response=f"unexpected reply {code}")
         except smtplib.SMTPAuthenticationError:
             raise TransportError("SMTP authentication failed", "auth")
@@ -217,8 +228,30 @@ class SmtpRelayTransport:
     def _refused(code: int, resp, kind: str) -> SendResult:
         text = (resp or b"").decode("utf-8", "replace")[:200] if isinstance(resp, bytes) else str(resp)[:200]
         if 400 <= int(code) < 500:
-            return SendResult(DEFERRED, response=f"{code} {text}")
+            return SendResult(DEFERRED, response=f"{code} {text}", extra=_limit_flag(int(code), text))
+        if kind == "recipient" and "suppressed" in text.lower():
+            kind = "suppressed"
         return SendResult(REJECTED, response=f"{code} {text}", kind=kind)
+
+
+def _limit_flag(code: int, text: str) -> dict:
+    t = text.lower()
+    return {"rate_limited": True} if code == 452 or "limit" in t or "rate" in t else {}
+
+
+_RECIPIENT_HINTS = ("5.1.1", "5.1.2", "5.1.10", "user unknown", "no such user", "mailbox unavailable", "does not exist")
+
+
+def _data_kind(code: int, text: str) -> str:
+    """A 5xx after DATA from a relay is almost always about us (content
+    filter, credits, domain), so it pauses everything; only a clear
+    recipient answer is treated as one address."""
+    t = text.lower()
+    if "suppressed" in t:
+        return "suppressed"
+    if any(h in t for h in _RECIPIENT_HINTS):
+        return "recipient"
+    return "policy"
 
 
 def readiness(db) -> dict:

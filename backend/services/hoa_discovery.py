@@ -385,14 +385,33 @@ def set_validation(db, contact_id: str, state: str, *, by: str, source: str) -> 
 
 
 def validate_pending(db, validator, *, limit: int = 25, by: str = "system") -> dict:
+    """Check unknown mailboxes with an APPROVED validator. A validator may
+    return a state, (state, note), or None (temporary: left unknown). It may
+    cap the run with remaining() and stop it by raising."""
     if not getattr(validator, "configured", False):
         return {"ran": False, "why": "no approved mailbox validator"}
-    n = 0
+    rem = getattr(validator, "remaining", None)
+    if rem is not None:
+        limit = min(limit, int(rem()))
+    out = {"ran": True, "checked": 0, "skipped": 0, "stopped": ""}
+    if limit <= 0:
+        return {**out, "stopped": "approved budget used up"}
     for c in db.query(HoaContact).filter(HoaContact.email_norm.isnot(None),
-                                         HoaContact.mailbox_validation.in_(("", "unknown"))).limit(limit):
-        set_validation(db, c.id, validator.check(c.email_norm), by=by, source=validator.name)
-        n += 1
-    return {"ran": True, "checked": n}
+                                         HoaContact.mailbox_validation.in_(("", "unknown"))).limit(limit).all():
+        try:
+            res = validator.check(c.email_norm)
+        except Exception as e:  # noqa: BLE001 - out of credits / rate limit / bad key: stop, don't guess
+            out["stopped"] = str(e)[:200]
+            break
+        if res is None:
+            out["skipped"] += 1
+            continue
+        state, note = res if isinstance(res, tuple) else (res, validator.name)
+        set_validation(db, c.id, state, by=by, source=note or validator.name)
+        out["checked"] += 1
+    audit(db, by, "validate_pending", "", **{k: v for k, v in out.items() if k != "ran"})
+    db.commit()
+    return out
 
 
 # ── Coverage ─────────────────────────────────────────────────────────────

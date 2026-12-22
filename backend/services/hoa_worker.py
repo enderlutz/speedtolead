@@ -61,9 +61,44 @@ def tick(db, *, now: datetime | None = None, transport=None, mailbox=None, looku
     if not acquire(db, holder=holder, now=now):
         return {"ran": False, "why": "another worker holds the lease"}
     try:
+        api = provider_api()
+        if lookup is None and api is not None:
+            from services import hoa_bulko
+            lookup = lambda mid: hoa_bulko.lookup(api, mid)  # noqa: E731
         out = {"ran": True, "reconcile": ho.reconcile_stuck(db, now, lookup=lookup)}
-        out["inbound"] = hoa_replies.ingest(db, mailbox or hoa_replies.DisabledMailbox(), now=now)
+        if api is not None:
+            out["provider"] = _provider_sync(db, api, now)
+        out["inbound"] = hoa_replies.ingest(db, mailbox or hoa_replies.mailbox_from_env(), now=now)
         out["send"] = ho.run_due(db, now=now, transport=transport)
         return out
     finally:
         release(db, holder=holder)
+
+
+def provider_api():
+    """Bulko read-only API when Bulko is the configured relay, else None."""
+    from services.hoa_transport import env
+    if env("HOA_SMTP_PROVIDER").lower() != "bulko" or not env("HOA_BULKO_API_KEY"):
+        return None
+    from services.hoa_bulko import BulkoApi
+    return BulkoApi.read_only_from_env()
+
+
+def _provider_sync(db, api, now) -> dict:
+    """Backfill missed webhooks and annotate uncertain sends. A failure here
+    never sends anything; it is only reported."""
+    from services import hoa_bulko
+    out = {}
+    try:
+        out["events"] = hoa_bulko.poll_events(db, api, now=now)
+        out["uncertain"] = hoa_bulko.annotate_uncertain(db, api)
+        from services.hoa_replies import _state
+        day = _state(db, "bulko_suppressions_pulled")
+        if day.value != now.date().isoformat():          # once a day is plenty
+            out["suppressions"] = hoa_bulko.pull_suppressions(db, api)
+            day.value, day.updated_at = now.date().isoformat(), now_iso()
+            db.commit()
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        out["error"] = type(e).__name__
+    return out
