@@ -1,5 +1,6 @@
 """Picket counter on a job card (Alan, 2026-12-21): Pickets marked and
-Pickets replaced, turned on per job by the office, counted by the crew."""
+Pickets replaced, turned on per job by the office, counted by the crew.
+Later the same day: caps, rot boards and posts are counted the same way."""
 import json
 import sys
 import uuid
@@ -35,7 +36,11 @@ def tap(lead, what, change, user=CREW):
 
 
 def test_off_until_the_office_turns_it_on(db, lead):
-    assert pt.get_pickets(lead.id, user=CREW) == {"on": False, "marked": 0, "replaced": 0, "log": []}
+    assert pt.get_pickets(lead.id, user=CREW) == {
+        "on": False, "marked": 0, "replaced": 0,
+        "caps_marked": 0, "caps_replaced": 0, "rot_boards_marked": 0, "rot_boards_replaced": 0,
+        "posts_marked": 0, "posts_replaced": 0, "log": [],
+    }
     with pytest.raises(HTTPException) as e:
         tap(lead, "marked", 1)
     assert e.value.status_code == 409
@@ -72,3 +77,50 @@ def test_turning_it_off_keeps_the_counts_and_bad_taps_are_refused(db, lead):
     # Another job's counts are its own.
     saved = json.loads(SystemConfig.get(db, pt.KEY))
     assert list(saved) == [lead.id]
+
+
+@pytest.mark.parametrize("item", ["caps", "rot_boards", "posts"])
+def test_caps_rot_boards_and_posts_count_like_pickets(db, lead, item):
+    pt.switch_pickets(lead.id, pt.Switch(on=True), user=OFFICE)
+    tap(lead, f"{item}_marked", 5)
+    tap(lead, f"{item}_marked", 1)
+    tap(lead, f"{item}_marked", -1)
+    tap(lead, f"{item}_replaced", 1)
+    s = tap(lead, f"{item}_replaced", -4)                                 # only 1 to take back
+    assert (s[f"{item}_marked"], s[f"{item}_replaced"]) == (5, 0)
+    assert [(l["what"], l["change"]) for l in s["log"]] == [
+        (f"{item}_replaced", -1), (f"{item}_replaced", 1), (f"{item}_marked", -1), (f"{item}_marked", 1), (f"{item}_marked", 5),
+    ]
+    assert all(l["by"] == "New Hand" for l in s["log"])
+    s = tap(lead, f"{item}_replaced", -1)                                 # nothing to take back: no log line
+    assert s[f"{item}_replaced"] == 0 and len(s["log"]) == 5
+    # Each count is its own: the pickets and the other items didn't move.
+    others = {k: v for k, v in s.items() if k not in ("on", "log", f"{item}_marked")}
+    assert set(others.values()) == {0}
+
+
+def test_the_old_picket_taps_still_work_next_to_the_new_counts(db, lead):
+    pt.switch_pickets(lead.id, pt.Switch(on=True), user=OFFICE)
+    tap(lead, "marked", 3)
+    tap(lead, "replaced", 2)
+    tap(lead, "caps_marked", 4)
+    tap(lead, "posts_replaced", 1)
+    s = pt.get_pickets(lead.id, user=CREW)
+    assert (s["marked"], s["replaced"]) == (3, 2)
+    assert (s["caps_marked"], s["posts_replaced"], s["rot_boards_marked"]) == (4, 1, 0)
+    for bad in ("caps", "posts_painted", "rot_board_marked"):
+        with pytest.raises(HTTPException) as e:
+            tap(lead, bad, 1)
+        assert e.value.status_code == 400
+
+
+def test_the_crew_sees_counts_only_never_money(db, lead):
+    pt.switch_pickets(lead.id, pt.Switch(on=True), user=OFFICE)
+    for w in pt.WHAT:
+        tap(lead, w, 2)
+    s = pt.get_pickets(lead.id, user=CREW)
+    money = ("price", "cost", "amount", "total", "pay", "rate", "dollar", "revenue")
+    keys = set(s) | {k for l in s["log"] for k in l}
+    assert not [k for k in keys if any(m in k.lower() for m in money)]
+    assert "$" not in json.dumps(s)
+    assert all(isinstance(s[w], int) for w in pt.WHAT)

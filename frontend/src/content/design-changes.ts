@@ -10,6 +10,8 @@ export type DesignChange = {
 };
 
 export const DESIGN_CHANGES: DesignChange[] = [
+  { date: "2026-12-21", title: "The job card's picket counter now counts caps, rot boards and posts too",
+    what: "Crew screen only, nothing a customer sees. When the office taps \"Add a repair counter\" on a job, the crew's box (now called \"Repair counter\") has four parts: Pickets, Caps (the board along the top), Rot boards (the board along the ground) and Posts. Each has a \"marked\" count and a \"replaced\" count with big -, +1 and +5 buttons, plus \"Still to replace\". Counts never go below zero. The note to stain both sides of every new picket stays under Pickets. In Spanish for Spanish-speaking crew. The office also sees who counted what and when. Counts only, no prices. Picket counts already saved are kept." },
   { date: "2026-12-21", title: "Only new estimates get the New Year's special; older ones keep Christmas",
     what: "Estimates sent from December 21 on show the red, white and blue New Year's box, \"Book by Thursday, December 31\". Estimates sent before December 21 keep the gold Christmas box, \"Book by Friday, December 25\", and after the 25th that box goes away for them. The texts that name the deadline and Stella's call-back scripts follow the same rule, by the day each customer's estimate link was made." },
   { date: "2026-12-21", title: "The free second coat is now the New Year's special, starting today",

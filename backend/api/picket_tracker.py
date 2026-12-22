@@ -7,7 +7,15 @@ when, so the office can see how many are marked and how many are done.
 
 Kept in system_config "picket_tracker" = {"<lead_id>": {"on": true,
 "marked": 0, "replaced": 0, "log": [{at, by, what, change}]}} so no table
-changes. Counts never go below zero."""
+changes. Counts never go below zero.
+
+Same day, later (Alan): the crew also counts caps (the board along the top),
+rot boards (the board along the ground) and posts, each "marked" and
+"replaced" like the pickets. Pickets keep their old keys "marked" and
+"replaced" so nothing saved or sent before changes; the others are
+"caps_marked", "caps_replaced", "rot_boards_marked", "rot_boards_replaced",
+"posts_marked", "posts_replaced" in the same per-job dict. Counts only,
+never a price: the crew sees this."""
 from __future__ import annotations
 
 import json
@@ -23,7 +31,9 @@ from database import SystemConfig, get_db
 router = APIRouter()
 
 KEY = "picket_tracker"
-WHAT = ("marked", "replaced")
+# Pickets keep the original keys; caps, rot boards and posts are prefixed.
+EXTRA_ITEMS = ("caps", "rot_boards", "posts")
+WHAT = ("marked", "replaced") + tuple(f"{i}_{s}" for i in EXTRA_ITEMS for s in ("marked", "replaced"))
 LOG_KEEP = 300
 
 
@@ -54,12 +64,11 @@ def _save(db, row, data: dict) -> None:
 
 def state(db, lead_id: str) -> dict:
     t = _all(_row(db)).get(lead_id) or {}
-    return {
-        "on": bool(t.get("on")),
-        "marked": int(t.get("marked") or 0),
-        "replaced": int(t.get("replaced") or 0),
-        "log": list(reversed((t.get("log") or [])[-30:])),
-    }
+    out: dict = {"on": bool(t.get("on"))}
+    for w in WHAT:
+        out[w] = int(t.get(w) or 0)
+    out["log"] = list(reversed((t.get("log") or [])[-30:]))
+    return out
 
 
 class Tap(BaseModel):
@@ -84,7 +93,7 @@ def get_pickets(lead_id: str, user: dict = Depends(get_current_user)):
 @router.post("/company-cam/{lead_id}/pickets", dependencies=[Depends(crew_guard)])
 def tap_pickets(lead_id: str, body: Tap, user: dict = Depends(get_current_user)):
     if body.what not in WHAT:
-        raise HTTPException(400, "what must be marked or replaced")
+        raise HTTPException(400, "what must be one of: " + ", ".join(WHAT))
     if body.change == 0 or abs(body.change) > 500:
         raise HTTPException(400, "change must be between -500 and 500, not 0")
     db = get_db()
@@ -94,7 +103,7 @@ def tap_pickets(lead_id: str, body: Tap, user: dict = Depends(get_current_user))
         data = _all(row)
         t = data.get(lead_id) or {}
         if not t.get("on"):
-            raise HTTPException(409, "The picket counter is off for this job")
+            raise HTTPException(409, "The repair counter is off for this job")
         before = int(t.get(body.what) or 0)
         after = max(0, before + body.change)
         if after != before:
@@ -113,7 +122,7 @@ def tap_pickets(lead_id: str, body: Tap, user: dict = Depends(get_current_user))
 @router.post("/company-cam/{lead_id}/pickets/on", dependencies=[Depends(crew_guard)])
 def switch_pickets(lead_id: str, body: Switch, user: dict = Depends(get_current_user)):
     if not _sees_all(user):
-        raise HTTPException(403, "Only the office turns the picket counter on or off")
+        raise HTTPException(403, "Only the office turns the repair counter on or off")
     db = get_db()
     try:
         _lead_or_404(db, lead_id)
