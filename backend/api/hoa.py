@@ -1079,3 +1079,244 @@ def add_suppression(body: SuppressIn, user: dict = Depends(require_admin)):
         return ho.record_inbound(db, body.email, "do_not_contact", detail=f"added by {_who(user)}", by=_who(user))
     finally:
         db.close()
+
+
+
+# ── Phase 2 (2026-12-21): client review, readiness, discovery, coverage ──
+# Admin only for anything that changes a decision. Secrets are never
+# returned: readiness lists missing environment variable NAMES only.
+
+from services import hoa_clients, hoa_discovery as disc  # noqa: E402
+from services.hoa_transport import READINESS_ITEMS, readiness as _readiness  # noqa: E402
+
+
+class WatchIn(BaseModel):
+    terms: list[str]
+
+
+class ClientReviewIn(BaseModel):
+    status: str
+    reason: str
+    lead_id: str = ""
+    opportunity_id: str = ""
+    relation: str = ""
+    evidence: str = ""
+
+
+@router.get("/clients/review")
+def client_review(user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return hoa_clients.review_report(db)
+    finally:
+        db.close()
+
+
+@router.put("/clients/watch-terms")
+def put_watch_terms(body: WatchIn, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return {"terms": hoa_clients.set_watch_terms(db, body.terms, by=_who(user))}
+    finally:
+        db.close()
+
+
+@router.post("/clients/apply-holds")
+def apply_client_holds(user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return hoa_clients.apply_holds(db, by=_who(user))
+    finally:
+        db.close()
+
+
+@router.post("/clients/{group_id}/review")
+def review_client(group_id: str, body: ClientReviewIn, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        m = hoa_clients.review(db, group_id, by=_who(user), status=body.status, reason=body.reason,
+                               lead_id=body.lead_id, opportunity_id=body.opportunity_id, relation=body.relation,
+                               evidence=body.evidence)
+        return {"group": m.association_group_id, "status": m.status, "reviewed_by": m.reviewed_by}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.get("/coverage")
+def get_coverage(user: dict = Depends(_hoa)):
+    db = get_db()
+    try:
+        return disc.coverage(db)
+    finally:
+        db.close()
+
+
+@router.get("/pilot-preview")
+def get_pilot_preview(size: int = 15, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return ho.pilot_preview(db, size=size)
+    finally:
+        db.close()
+
+
+class ReadinessIn(BaseModel):
+    confirmation: str
+    note: str
+
+
+@router.get("/readiness")
+def get_readiness(user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        r = _readiness(db)
+        from services import hoa_unsubscribe
+        return {**r, "unsubscribe_configured": hoa_unsubscribe.configured(), "health_blocks": ho.health_blocks(db),
+                "global_blocks": ho.global_blocks(db)}
+    finally:
+        db.close()
+
+
+@router.put("/readiness/{item}")
+def put_readiness(item: str, body: ReadinessIn, user: dict = Depends(require_admin)):
+    """Record one tested readiness item. Typed confirmation required."""
+    from database import SystemConfig
+    if item not in READINESS_ITEMS:
+        raise HTTPException(404, "unknown item")
+    if body.confirmation != f"I tested {item}" or not body.note.strip():
+        raise HTTPException(400, f'Type "I tested {item}" and say what you checked')
+    db = get_db()
+    try:
+        row = db.get(SystemConfig, "hoa_provider_readiness")
+        cur = json.loads(row.value) if row is not None and row.value else {}
+        cur[item] = f"{_who(user)} · {datetime.now(timezone.utc).date().isoformat()} · {body.note.strip()[:300]}"
+        if row is None:
+            db.add(SystemConfig(key="hoa_provider_readiness", value=json.dumps(cur), updated_at=ho.now_iso()))
+        else:
+            row.value, row.updated_at = json.dumps(cur), ho.now_iso()
+        el.audit(db, _who(user), "readiness_item", item, note=body.note[:300])
+        db.commit()
+        return _readiness(db)
+    finally:
+        db.close()
+
+
+class SettleIn(BaseModel):
+    outcome: str
+    note: str
+
+
+@router.post("/sends/{event_id}/settle")
+def settle_send(event_id: str, body: SettleIn, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        ev = ho.settle_uncertain(db, event_id, by=_who(user), outcome=body.outcome, note=body.note)
+        return {"id": ev.id, "status": ev.status}
+    except ho.Blocked as e:
+        raise HTTPException(400, "; ".join(e.reasons))
+    finally:
+        db.close()
+
+
+class ValidationIn(BaseModel):
+    state: str
+    source: str
+
+
+@router.post("/contacts/{cid}/mailbox-validation")
+def set_mailbox_validation(cid: str, body: ValidationIn, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        c = disc.set_validation(db, cid, body.state, by=_who(user), source=body.source)
+        return {"id": c.id, "mailbox_validation": c.mailbox_validation, "eligibility": c.eligibility}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+class SourceIn(BaseModel):
+    name: str
+    adapter: str
+    url_prefix: str
+    start_urls: list[str]
+    purpose: str
+    terms_url: str = ""
+    constraints: str = ""
+    org_id: str = ""
+    association_id: str = ""
+
+
+class SourceDecisionIn(BaseModel):
+    approve: bool
+    terms_evidence: str = ""
+    robots_checked_at: str = ""
+    note: str = ""
+
+
+def _src(s) -> dict:
+    return {k: getattr(s, k) for k in ("id", "name", "adapter", "host", "url_prefix", "purpose", "terms_url",
+                                       "terms_evidence", "robots_checked_at", "constraints", "status", "approved_by",
+                                       "approved_at", "check_date", "org_id", "association_id")} | {
+        "start_urls": json.loads(s.start_urls_json or "[]")}
+
+
+@router.get("/discovery/sources")
+def list_sources(user: dict = Depends(_hoa)):
+    from hoa_models import HoaDiscoverySource
+    db = get_db()
+    try:
+        return {"sources": [_src(s) for s in db.query(HoaDiscoverySource).order_by(HoaDiscoverySource.created_at)],
+                "live_fetch_enabled": disc.live_fetch_enabled(db)}
+    finally:
+        db.close()
+
+
+@router.post("/discovery/sources")
+def propose_source(body: SourceIn, user: dict = Depends(_hoa)):
+    db = get_db()
+    try:
+        return _src(disc.propose_source(db, by=_who(user), **body.model_dump()))
+    except disc.SourceNotAllowed as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.post("/discovery/sources/{sid}/decide")
+def decide_source(sid: str, body: SourceDecisionIn, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return _src(disc.decide_source(db, sid, by=_who(user), approve=body.approve, terms_evidence=body.terms_evidence,
+                                       robots_checked_at=body.robots_checked_at, note=body.note))
+    except disc.SourceNotAllowed as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.post("/discovery/sources/{sid}/enqueue")
+def enqueue_source(sid: str, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return {"queued": disc.enqueue(db, sid, by=_who(user))}
+    except disc.SourceNotAllowed as e:
+        raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+@router.post("/discovery/run")
+def run_discovery(budget: int = 5, user: dict = Depends(require_admin)):
+    """Reads approved sources only, and only once live fetching is approved."""
+    db = get_db()
+    try:
+        try:
+            fetcher = disc.LiveFetcher(db)
+        except disc.SourceNotAllowed as e:
+            raise HTTPException(409, str(e))
+        return disc.run_queue(db, fetcher, budget=max(1, min(budget, 20)), by=_who(user))
+    finally:
+        db.close()

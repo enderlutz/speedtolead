@@ -281,6 +281,12 @@ def import_registry(db, rows: list[dict], summary: dict, *, dry_run: bool = True
                  "A certificate we hold is not in the newest registry export. Check whether a newer filing replaced it.",
                  association_id=src.association_id):
             counts["certificate_review_tasks"] += 1
+    # Existing-client protection (Phase 2A): hold proposed matches and keep
+    # every reviewed decision; never release a hold here.
+    from services import hoa_clients
+    db.flush()
+    held = hoa_clients.apply_holds(db, by=run_by or "import", commit=False)
+    counts["client_match_holds_added"] = held["mappings_added"]
     return _finish(db, run, counts, dry_run)
 
 

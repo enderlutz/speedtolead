@@ -5377,6 +5377,17 @@ def init_db():
 def _run_migrations():
     """Idempotent ALTER TABLE migrations for columns added after initial schema."""
     inspector = inspect(_engine)
+    # HOA phase 2 (2026-12-21): new HOA-only columns. Text/no-default-side-effects;
+    # the residential tables are untouched.
+    for _tbl, _cols in (("hoa_outreach_events", ("mime_message_id", "send_outcome", "provider_response", "reconciled_at")),
+                        ("hoa_contacts", ("mailbox_validation", "mailbox_validated_at", "mailbox_validation_source"))):
+        if inspector.has_table(_tbl):
+            _have = {c["name"] for c in inspector.get_columns(_tbl)}
+            for _col in _cols:
+                if _col not in _have:
+                    _dflt = "'unknown'" if _col == "mailbox_validation" else "''"
+                    with _engine.begin() as conn:
+                        conn.execute(text(f"ALTER TABLE {_tbl} ADD COLUMN {_col} TEXT DEFAULT {_dflt}"))
     if inspector.has_table("google_reviews"):
         grc = {c["name"] for c in inspector.get_columns("google_reviews")}
         if "photos" not in grc:

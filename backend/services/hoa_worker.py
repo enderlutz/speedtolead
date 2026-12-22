@@ -1,0 +1,69 @@
+"""HOA worker tick (Phase 2D, 2026-12-21). Disabled by default.
+
+The server starts the loop only when HOA_WORKER_ENABLED=1 (unset in every
+environment today). Even then, each tick is a no-op unless every send gate
+in hoa_outreach.run_due is open; firing while OFF is never permission.
+
+One tick, under a cross-process lease (one conditional UPDATE, so two
+server processes or a restart overlap can't both run):
+  1. settle steps left in 'sending' (never resent; uncertain = a person);
+  2. read the reply mailbox (when one is approved and configured);
+  3. run_due (all gates, caps reserved atomically, live checks per send).
+"""
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy.exc import IntegrityError
+
+from hoa_models import HoaWorkerState
+from services.hoa_eligibility import now_iso
+
+LEASE = "send_worker_lease"
+HOLDER = f"{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+
+def enabled() -> bool:
+    return (os.environ.get("HOA_WORKER_ENABLED") or "").strip() == "1"
+
+
+def acquire(db, *, holder: str = HOLDER, ttl_seconds: int = 240, now: datetime | None = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    if db.get(HoaWorkerState, LEASE) is None:
+        try:
+            db.add(HoaWorkerState(name=LEASE, value="", holder="", expires_at="", updated_at=now_iso()))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+    exp = (now + timedelta(seconds=ttl_seconds)).isoformat()
+    n = (db.query(HoaWorkerState)
+         .filter(HoaWorkerState.name == LEASE,
+                 (HoaWorkerState.holder == holder) | (HoaWorkerState.holder == "") |
+                 (HoaWorkerState.expires_at < now.isoformat()))
+         .update({"holder": holder, "expires_at": exp, "updated_at": now_iso()}, synchronize_session=False))
+    db.commit()
+    return n == 1
+
+
+def release(db, *, holder: str = HOLDER) -> None:
+    db.query(HoaWorkerState).filter(HoaWorkerState.name == LEASE, HoaWorkerState.holder == holder).update(
+        {"holder": "", "expires_at": ""}, synchronize_session=False)
+    db.commit()
+
+
+def tick(db, *, now: datetime | None = None, transport=None, mailbox=None, lookup=None,
+         holder: str = HOLDER) -> dict:
+    from services import hoa_outreach as ho
+    from services import hoa_replies
+    now = now or datetime.now(timezone.utc)
+    if not acquire(db, holder=holder, now=now):
+        return {"ran": False, "why": "another worker holds the lease"}
+    try:
+        out = {"ran": True, "reconcile": ho.reconcile_stuck(db, now, lookup=lookup)}
+        out["inbound"] = hoa_replies.ingest(db, mailbox or hoa_replies.DisabledMailbox(), now=now)
+        out["send"] = ho.run_due(db, now=now, transport=transport)
+        return out
+    finally:
+        release(db, holder=holder)
