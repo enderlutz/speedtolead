@@ -426,7 +426,7 @@ def test_all_eight_emails_render_with_a_working_link_and_no_open_fields(db, monk
             assert m["unresolved"] == [] and "/api/public/hoa/u/" in m["body"] and "{{" not in m["body"]
             assert "photos of completed projects" not in m["body"]
             n += 1
-    assert n == 8 and ho.CAMPAIGN_VERSION == "2026-12-21.v3"
+    assert n == 8 and ho.CAMPAIGN_VERSION == "2026-12-22.v4"
 
 
 def test_without_the_unsubscribe_secret_nothing_can_render_for_sending(db):

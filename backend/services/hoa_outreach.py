@@ -53,6 +53,8 @@ APPROVED_LINKS = (HOA_PAGE_URL, GOOGLE_REVIEWS_URL, WEBSITE_URL)
 BUSINESS_PHONE = "(832) 334-6528"
 CASE_STUDY_DEFAULT = "a large, phased community fence restoration project"
 CASE_STUDY_APPROVED = "a 3.6-mile community fence project at Woodridge Forest"
+ASSESSMENT_DEFAULT = "a fence condition assessment"
+ASSESSMENT_APPROVED = "a complimentary fence condition assessment"
 PROPOSED_SENDER = {"from_name": "Alan Bonner | Sterling Fence Staining", "from_email": "alan@hoa.sterlingfencetx.com",
                    "reply_to_email": "hoa@sterlingfencetx.com",
                    "status": "proposed: sending domain verified at Bulko 2026-12-22; the reply mailbox and mail "
@@ -70,11 +72,12 @@ PROVIDER_DAILY_LIMIT = "hoa_provider_daily_limit"
 MIN_GAP_SECONDS = "hoa_min_gap_seconds"
 PAUSE_REASON = "hoa_pause_reason"
 CASE_STUDY_OK = "hoa_case_study_approved"
+ASSESSMENT_OK = "hoa_assessment_offer_approved"   # "complimentary" only after Alan approves the offer
 BATCH_MAX = "hoa_batch_max"
 DISCOVERY_SOURCES = "hoa_discovery_sources"
 DEFAULTS = {CAMPAIGN_ON: "0", SENDER_ON: "0", DRY_RUN: "1", PILOT_CAP: "15", IDENTITY: "{}",
             RAMP_PHASE: "pilot", PROVIDER_DAILY_LIMIT: "0", MIN_GAP_SECONDS: "300", PAUSE_REASON: "",
-            CASE_STUDY_OK: "0", BATCH_MAX: "25", DISCOVERY_SOURCES: "[]"}
+            CASE_STUDY_OK: "0", ASSESSMENT_OK: "0", BATCH_MAX: "25", DISCOVERY_SOURCES: "[]"}
 
 # Conservative proposed caps (brief V2 §7). Not permission, not a delivery
 # promise; a smaller provider limit always wins. Never ramps by itself.
@@ -163,6 +166,8 @@ def switches(db) -> dict:
         "pause_reason": _cfg(db, PAUSE_REASON),
         "case_study_approved": _cfg(db, CASE_STUDY_OK) == "1",
         "case_study_text": case_study_text(db),
+        "assessment_offer_approved": _cfg(db, ASSESSMENT_OK) == "1",
+        "assessment_offer_text": assessment_offer_text(db),
         "discovery_sources": json.loads(_cfg(db, DISCOVERY_SOURCES) or "[]"),
         "approved_links": list(APPROVED_LINKS),
     }
@@ -243,11 +248,15 @@ def get_transport(db=None):
     return from_config(db)
 
 
-# ── Campaigns (V2 text, verbatim from the brief) ─────────────────────────
+# ── Campaigns ────────────────────────────────────────────────────────────
 
-# v3 (2026-12-21): only change from v2 is A2 no longer promises "photos of
-# completed projects" (not verified); the footer link is per recipient.
-CAMPAIGN_VERSION = "2026-12-21.v3"
+# v4 (2026-12-22): rewritten for launch. Campaign A is about one community's
+# fence; Campaign B is about a long-term vendor relationship with a
+# management company. One ask per email, written as Alan. No numbers, review
+# counts, savings or guarantees: the only project detail is the case-study
+# line, which stays generic until the client approves (CASE_STUDY_OK), and
+# "complimentary" appears only once Alan approves the offer (ASSESSMENT_OK).
+CAMPAIGN_VERSION = "2026-12-22.v4"
 
 FOOTER = (
     "Alan Bonner\n"
@@ -264,45 +273,37 @@ CAMPAIGNS: dict[str, dict] = {
         "steps": [
             (1, "Fence maintenance at {{hoa_name}}",
              "Hi {{first_name_or_team}},\n\n"
-             "My name is Alan, owner of Sterling Fence Staining here in Houston.\n\n"
-             "We help HOAs restore community fences through professional cleaning, staining and wood repairs, "
-             "helping extend the life of existing fences without the expense of unnecessary replacement. Our own "
-             "crews handle the work.\n\n"
-             "Here's an example of our HOA work:\n"
+             "I'm Alan, owner of Sterling Fence Staining here in Houston. We clean, repair and stain wood fences "
+             "for HOAs with our own crews, so the community works with one contractor from start to finish.\n\n"
+             "A community fence that looks tired is often still solid and can be restored instead of replaced. "
+             "Here's how we handle HOA projects:\n"
              f"{HOA_PAGE_URL}\n\n"
-             "Does your community maintain any wooden perimeter or common-area fencing that may need cleaning, "
-             "staining or repairs in 2027?"),
+             "Does {{hoa_name}} have any wood perimeter or common-area fence that's due for cleaning, staining "
+             "or repairs?"),
             (5, "A little more about Sterling",
              "Hi {{first_name_or_team}},\n\n"
-             "I know choosing a contractor for your community is a big decision, especially when you're "
-             "responsible for residents' experiences and the HOA's budget.\n\n"
-             "I wanted to share our Google reviews so you can see what our previous customers have to say about "
-             "our work.\n\n"
+             "Choosing a fence contractor means answering to the board and the residents, so I wanted to share "
+             "what our customers say about us:\n"
              f"{GOOGLE_REVIEWS_URL}\n\n"
-             "We handle cleaning, repairs and staining ourselves, so your community only has to coordinate with "
-             "one contractor.\n\n"
-             "Happy to help whenever your next fence maintenance project comes up."),
-            (12, "Restoring before replacing",
+             "Our own crews do the cleaning, the wood repairs and the staining, and you have one person to call "
+             "the whole way through.\n\n"
+             "Is fence work something {{hoa_name}} is planning for an upcoming budget?"),
+            (12, "Restore before you replace",
              "Hi {{first_name_or_team}},\n\n"
-             "One thing we often see with community fences is that sections which appear to need replacement can "
-             "sometimes be restored instead.\n\n"
-             "We can help your board identify:\n\n"
-             "- Sections that can be restored.\n"
-             "- Pickets, posts and other components that need repairs.\n"
-             "- Areas that should be prioritized.\n"
-             "- Options for completing work in phases to accommodate your budget.\n\n"
-             "We're currently taking this approach on {{approved_hoa_case_study_text}}.\n\n"
-             "I'd be happy to put together a complimentary assessment and proposal that you can present to your "
-             "board."),
-            (24, "A resource for your next HOA project",
+             "Before a board budgets for a new fence, it helps to know how much of the old one is still sound. "
+             "We walk the fence and put together an itemized, board-ready proposal that shows:\n\n"
+             "- Which sections only need cleaning and stain\n"
+             "- Which pickets, posts and rails need repair, counted and priced\n"
+             "- What to do first, and how to split the work into phases that fit the budget\n\n"
+             "We're taking this approach right now on {{approved_hoa_case_study_text}}.\n\n"
+             "Would {{assessment_offer}} at {{hoa_name}} be useful for your next board meeting?"),
+            (24, "Fence maintenance at {{hoa_name}}, whenever it's time",
              "Hi {{first_name_or_team}},\n\n"
-             "Even if fence maintenance isn't on your immediate agenda, I'd love for Sterling to be a resource "
-             "whenever your community starts planning its next project.\n\n"
-             "Whether you need budget estimates, a second opinion, fence repairs or a complete restoration, we're "
-             "happy to help.\n\n"
-             "You can also explore our previous work here:\n"
+             "This is my last note for now. If fence work isn't on the agenda yet, I'd still be glad to help when "
+             "it is, whether that's a budget number, a second opinion on a replacement quote or a repair list.\n\n"
+             "You can see more of our work here:\n"
              f"{WEBSITE_URL}\n\n"
-             "Are you the best person to contact regarding community fence maintenance?"),
+             "Are you the right person to talk to about fence maintenance at {{hoa_name}}?"),
         ],
     },
     "B_mgmt_company": {
@@ -310,32 +311,37 @@ CAMPAIGNS: dict[str, dict] = {
         "steps": [
             (1, "Houston HOA fence maintenance vendor",
              "Hi {{first_name_or_team}},\n\n"
-             "I'm Alan, owner of Sterling Fence Staining. We specialize in cleaning, staining and repairing wooden "
-             "HOA fencing across Greater Houston using our own crews.\n\n"
-             "Our HOA project examples are here:\n"
+             "I'm Alan, owner of Sterling Fence Staining. We clean, repair and stain wood HOA fences across "
+             "Greater Houston with our own crews, so your managers have one contractor to call for all three.\n\n"
+             "We're looking to be a long-term vendor for management companies: someone your team can hand any "
+             "community's fence to without having to chase. Here's how we handle HOA projects:\n"
              f"{HOA_PAGE_URL}\n\n"
-             "Who would be the best person on your team to speak with about vendor approval and upcoming fence "
-             "maintenance projects for your communities?"),
+             "Who on your team handles vendor approval for fence work?"),
             (5, "A little more about Sterling",
              "Hi {{first_name_or_team}},\n\n"
-             "We handle cleaning, staining and scoped repairs ourselves so community managers only have to "
-             "coordinate with one contractor. Here's what our previous customers have to say:\n"
+             "When you bring a vendor to your boards, their work reflects on you. Here's what our customers say "
+             "about us:\n"
              f"{GOOGLE_REVIEWS_URL}\n\n"
-             "Is there an approved vendor process we should follow to be considered for future work?"),
-            (12, "Helping your HOA boards plan fence maintenance",
+             "Every community gets the same thing from us: one point of contact, our own crews doing the "
+             "cleaning, repairs and staining, and an itemized proposal the board can follow.\n\n"
+             "Is there a vendor approval process we should start now, so we're ready when one of your "
+             "communities needs fence work?"),
+            (12, "Board-ready fence proposals for your communities",
              "Hi {{first_name_or_team}},\n\n"
-             "Rather than replacing a weathered wood fence prematurely, boards can often prioritize repairs and "
-             "restore sound sections. We can document conditions and prepare phased, itemized proposals to help "
-             "with budgeting.\n\n"
-             "We're currently taking this approach on {{approved_hoa_case_study_text}}.\n\n"
-             "Would a complimentary fence assessment be useful for any of the communities you manage?"),
-            (24, "A resource for your communities",
+             "A weathered wood fence often gets budgeted for replacement when much of it can still be restored. "
+             "We walk the fence, count and price the repairs, and give you an itemized proposal, split into "
+             "phases when the budget needs it, that you can take straight to the board.\n\n"
+             "We're taking this approach right now on {{approved_hoa_case_study_text}}.\n\n"
+             "Is there a community in your portfolio where {{assessment_offer}} would help with an upcoming "
+             "budget?"),
+            (24, "A fence contractor for your communities",
              "Hi {{first_name_or_team}},\n\n"
-             "Even if fence maintenance isn't an immediate priority, we'd love to be considered whenever a "
-             "community you manage needs cleaning, staining or wood repairs.\n\n"
-             "Our previous work is here:\n"
+             "Last note from me for now. We're after long-term relationships with management companies, not "
+             "one-off jobs: one contractor your managers can call for cleaning, staining and wood repairs at "
+             "any community you oversee.\n\n"
+             "More of our work is here:\n"
              f"{WEBSITE_URL}\n\n"
-             "Would it make sense to connect before your next bidding or budget cycle?"),
+             "Would a 15-minute call before your next budget cycle make sense?"),
         ],
     },
 }
@@ -346,6 +352,10 @@ _LEGAL_SUFFIX_RE = re.compile(r",?\s*\b(inc|incorporated|corp|corporation|llc)\b
 
 def case_study_text(db) -> str:
     return CASE_STUDY_APPROVED if _cfg(db, CASE_STUDY_OK) == "1" else CASE_STUDY_DEFAULT
+
+
+def assessment_offer_text(db) -> str:
+    return ASSESSMENT_APPROVED if _cfg(db, ASSESSMENT_OK) == "1" else ASSESSMENT_DEFAULT
 
 
 def hoa_display_name(a: HoaAssociation | None) -> str:
@@ -369,6 +379,7 @@ def merge_values(db, contact: HoaContact, association: HoaAssociation | None, or
         "first_name_or_team": first or (f"{company} team" if company else ""),
         "company": company,
         "approved_hoa_case_study_text": case_study_text(db),
+        "assessment_offer": assessment_offer_text(db),
         "verified_business_phone": ident["verified_business_phone"],
         "verified_business_website": ident["verified_business_website"],
         "valid_company_postal_address": ident["valid_company_postal_address"],

@@ -2,6 +2,7 @@
 launch tests. Made-up addresses only; the sender is a mock, no network.
 """
 import json
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -200,3 +201,59 @@ def test_gmail_oauth_source_is_off_unless_fully_configured(monkeypatch):
     assert hoa_replies.mailbox_from_env().name == "none"                            # which mailbox is required
     monkeypatch.setenv("HOA_REPLY_GMAIL_USER", "hoa@example.test")
     assert hoa_replies.mailbox_from_env().name == "gmail_oauth"
+
+
+# ── v4 email text (2026-12-22) ───────────────────────────────────────────
+
+def _all_eight(db, c, a):
+    out = {}
+    for key in ho.CAMPAIGNS:
+        for day, _s, _b in ho.CAMPAIGNS[key]["steps"]:
+            out[(key, day)] = ho.compose(db, None, c, a, None, key, day, create_link=True)
+    return out
+
+
+def test_v4_emails_one_ask_each_no_made_up_numbers_and_approvals_gate_the_claims(db, monkeypatch):
+    _ready(db, monkeypatch)
+    c, a = _hoa_with_contact(db)
+    msgs = _all_eight(db, c, a)
+    assert len(msgs) == 8 and ho.CAMPAIGN_VERSION == "2026-12-22.v4"
+    for (key, day), m in msgs.items():
+        body = m["body"].split("Alan Bonner\nOwner | Sterling Fence Staining")[0]
+        assert m["unresolved"] == [] and "{{" not in m["body"]
+        words = re.sub(r"https?://\S+", "", body)                                   # the reviews link has a ?
+        assert words.count("?") == 1 and words.rstrip().endswith("?"), (key, day)   # one ask, at the end
+        low = m["body"].lower()
+        for banned in ("%", "guarantee", "save you", "savings", "stars", "five-star", "5-star", "warranty",
+                       "this year", "next year", "last year"):                   # evergreen: no budget year
+            assert banned not in low, (key, day, banned)
+        assert not re.search(r"\b20[0-9]{2}\b", re.sub(r"https?://\S+", "", body)), (key, day)
+        assert "complimentary" not in low and "woodridge" not in low and "3.6" not in low
+        assert "/api/public/hoa/u/" in m["body"] and "1 Test Way, Testville, TX 00000" in m["body"]
+    a_bodies = " ".join(msgs[("A_community_manager", d)]["body"] for d in ho.STEP_DAYS)
+    b_bodies = " ".join(msgs[("B_mgmt_company", d)]["body"] for d in ho.STEP_DAYS)
+    assert a.display_name in a_bodies and "communities" in b_bodies
+    assert ho.ASSESSMENT_DEFAULT in msgs[("A_community_manager", 12)]["body"]
+
+    ho.set_cfg(db, ho.ASSESSMENT_OK, "1")
+    ho.set_cfg(db, ho.CASE_STUDY_OK, "1")
+    after = _all_eight(db, c, a)
+    for key in ho.CAMPAIGNS:
+        b = after[(key, 12)]["body"]
+        assert ho.ASSESSMENT_APPROVED in b and ho.CASE_STUDY_APPROVED in b
+    assert ho.switches(db)["assessment_offer_approved"] is True
+
+
+def test_assessment_offer_needs_a_typed_approval(db, monkeypatch):
+    import api.hoa as api_hoa
+    app = FastAPI()
+    app.include_router(api_hoa.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    monkeypatch.setattr(api_hoa, "get_db", lambda: db)
+    monkeypatch.setattr(type(db), "close", lambda self: None)
+    cl = TestClient(app)
+    assert cl.put("/api/hoa/switches", json={"assessment_offer_approved": True}).status_code == 400
+    assert ho.switches(db)["assessment_offer_approved"] is False
+    ok = cl.put("/api/hoa/switches", json={"assessment_offer_approved": True,
+                                           "confirm": api_hoa.CONFIRM_ASSESSMENT})
+    assert ok.status_code == 200 and ho.switches(db)["assessment_offer_approved"] is True

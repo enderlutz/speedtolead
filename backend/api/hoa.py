@@ -59,6 +59,7 @@ OPP_STAGES = ["commercial_qualification", "walkthrough_scheduled", "proposal_sen
 CONFIRM_BATCH = "I approve this HOA batch"
 CONFIRM_RAMP = "I approve the HOA ramp"
 CONFIRM_CASE_STUDY = "Woodridge Forest is approved for outreach"
+CONFIRM_ASSESSMENT = "I approve offering a complimentary fence assessment"
 MARKERS = ["", "existing_customer", "disqualified_non_wood", "vendor_only", "do_not_contact", "ownership_unknown",
            "material_transition", "commercial_review", "stain_policy"]
 
@@ -640,6 +641,7 @@ class SwitchesIn(BaseModel):
     provider_daily_limit: int | None = None
     min_gap_seconds: int | None = None
     case_study_approved: bool | None = None
+    assessment_offer_approved: bool | None = None
     confirm: str = ""
 
 
@@ -666,6 +668,12 @@ def put_switches(body: SwitchesIn, user: dict = Depends(require_admin)):
             ho.set_cfg(db, ho.CASE_STUDY_OK, "1", by=who)
         elif body.case_study_approved is False:
             ho.set_cfg(db, ho.CASE_STUDY_OK, "0", by=who)
+        if body.assessment_offer_approved:
+            if body.confirm.strip() != CONFIRM_ASSESSMENT:
+                raise HTTPException(400, f'Type "{CONFIRM_ASSESSMENT}" to put "complimentary" in the emails')
+            ho.set_cfg(db, ho.ASSESSMENT_OK, "1", by=who)
+        elif body.assessment_offer_approved is False:
+            ho.set_cfg(db, ho.ASSESSMENT_OK, "0", by=who)
         if body.campaign_on is not None:
             ho.set_cfg(db, ho.CAMPAIGN_ON, "1" if body.campaign_on else "0", by=who)
             if body.campaign_on:

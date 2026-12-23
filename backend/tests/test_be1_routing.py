@@ -220,6 +220,12 @@ def test_concurrent_claim_exactly_one(db):
     import database
     _team(db)
     lead = _lead(db)
+    # Read the id here, on the test's own thread. The test's session expired
+    # the lead when it committed, so touching lead.id inside a worker thread
+    # reloads it through this shared session from two threads at once, which
+    # SQLAlchemy refuses ("concurrent operations are not permitted"); one
+    # thread then died with no result. Each thread uses only its own session.
+    lead_id = lead.id
     barrier = threading.Barrier(2)
     results: dict[str, bool] = {}
 
@@ -233,7 +239,7 @@ def test_concurrent_claim_exactly_one(db):
             barrier.wait()
             for _ in range(20):                          # SQLite may say "locked": retry like a tap would
                 try:
-                    results[name] = st.claim(s, lead.id, name)
+                    results[name] = st.claim(s, lead_id, name)
                     break
                 except OperationalError:
                     s.rollback()
