@@ -393,6 +393,7 @@ def set_validation(db, contact_id: str, state: str, *, by: str, source: str) -> 
 # for a person, and their address is not sent to the verifier), and anyone
 # tied to an existing or possible customer or a homeowner lead.
 _NO_CHECK_REASONS = ("community_existing_client", "community_client_review", "management_company_existing_client",
+                     "management_company_client_review",
                      "residential_overlap_review", "active_opportunity")
 
 

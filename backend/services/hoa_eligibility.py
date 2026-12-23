@@ -66,6 +66,7 @@ REASONS = {
     "name_does_not_match_email": "Email does not match the listed name",
     "residential_overlap_review": "Also a residential customer or lead: needs review",
     "all_linked_communities_held": "Every community it is linked to is held",
+    "management_company_client_review": "Company name looks like a client management company: held until a person reviews it",
     # Phase 2C: mailbox-level validation (a domain MX check is not this)
     "mailbox_not_validated": "Mailbox not validated by an approved method yet",
     "mailbox_catch_all": "Domain accepts any address (catch-all): can't confirm this mailbox",
@@ -273,8 +274,14 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
     if c.residential_overlap and not c.residential_overlap.startswith("reviewed"):
         reasons.append("residential_overlap_review")
     org = ctx["orgs"].get(c.org_id)
-    if org is not None and org.existing_client:
+    mm = ""
+    if ctx.get("client_mgmt"):
+        from services.hoa_clients import mgmt_match
+        mm = mgmt_match(ctx["client_mgmt"], org.name if org is not None else "", c.email_norm or c.email or "")
+    if (org is not None and org.existing_client) or mm == "client":
         reasons.append("management_company_existing_client")
+    elif mm == "review":
+        reasons.append("management_company_client_review")
     if c.id in ctx["opp_contacts"]:
         reasons.append("active_opportunity")
 
@@ -302,6 +309,11 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
             "source_use": su, "channel_purpose": cp}
 
 
+def _client_mgmt(db) -> dict:
+    from services.hoa_clients import client_mgmt
+    return client_mgmt(db)
+
+
 def _context(db) -> dict:
     opp_assoc, opp_contacts = _open_opps(db)
     links: dict[str, list[str]] = {}
@@ -314,6 +326,7 @@ def _context(db) -> dict:
     return {"require_validation": not (rv is not None and rv.value == "0"),
             "opp_assoc": opp_assoc, "opp_contacts": opp_contacts, "links": links, "assoc": assoc,
             "orgs": {o.id: o for o in db.query(HoaMgmtOrg)},
+            "client_mgmt": _client_mgmt(db),
             "suppressed": {s.email_norm for s in db.query(HoaSuppression)}}
 
 

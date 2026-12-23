@@ -1131,6 +1131,34 @@ def put_watch_terms(body: WatchIn, user: dict = Depends(require_admin)):
         db.close()
 
 
+class ClientMgmtIn(BaseModel):
+    names: list[str] = []
+    domains: list[str] = []
+
+
+@router.get("/clients/mgmt")
+def get_client_mgmt(user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return hoa_clients.client_mgmt(db)
+    finally:
+        db.close()
+
+
+@router.put("/clients/mgmt")
+def put_client_mgmt(body: ClientMgmtIn, user: dict = Depends(require_admin)):
+    """Management companies that are clients: their contacts are never
+    cold-emailed. Re-screens right away so nothing waits on the next run."""
+    db = get_db()
+    try:
+        out = hoa_clients.set_client_mgmt(db, body.names, body.domains, by=_who(user))
+        from services import hoa_eligibility as el
+        el.screen_all(db, by=_who(user))
+        return out
+    finally:
+        db.close()
+
+
 @router.post("/clients/apply-holds")
 def apply_client_holds(user: dict = Depends(require_admin)):
     db = get_db()

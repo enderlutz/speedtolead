@@ -550,7 +550,8 @@ def test_switches_start_off_and_nothing_sends(db, monkeypatch):
     assert (sw["campaign_on"], sw["sender_on"], sw["dry_run"]) == (False, False, True)
     assert sw["transport"] == "none" and not sw["transport_ready"] and sw["case_study_approved"] is False
     assert sw["caps"]["phase"] == "pilot" and sw["pause_reason"] == ""
-    assert "from_email" in sw["identity_missing"] and "valid_company_postal_address" in sw["identity_missing"]
+    assert "valid_company_postal_address" in sw["identity_missing"]           # never defaulted
+    assert sw["identity"]["from_email"] == "alan@hoa.sterlingfencetx.com"   # approved default (2026-12-22)
     c, a, e = _setup_enrolled(db, monkeypatch, ho.MockTransport())
     ho.set_cfg(db, ho.CAMPAIGN_ON, "0")
     t = ho.MockTransport()

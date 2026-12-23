@@ -56,6 +56,61 @@ def watch_terms(db) -> list[str]:
     return [_norm(t) for t in terms if _norm(t)]
 
 
+# Management companies that already work with us (2026-12-22). Kept in
+# config, never in this public code: {"names": [...], "domains": [...]}.
+# A contact at one of these domains, or at a company whose name matches one
+# exactly, is never cold-emailed and never sent to a paid check. A company
+# whose name only partly matches is held until a person reviews it.
+MGMT_KEY = "hoa_client_mgmt"
+
+
+def _domain(d: str) -> str:
+    d = (d or "").strip().lower().lstrip("@")
+    return d[4:] if d.startswith("www.") else d
+
+
+def client_mgmt(db) -> dict:
+    row = db.get(SystemConfig, MGMT_KEY)
+    try:
+        d = json.loads(row.value) if row is not None and row.value else {}
+    except ValueError:
+        d = {}
+    return {"set": row is not None,
+            "names": sorted({stem(n) for n in d.get("names", []) if stem(n)}),
+            "domains": sorted({_domain(x) for x in d.get("domains", []) if _domain(x)})}
+
+
+def set_client_mgmt(db, names: list[str], domains: list[str], *, by: str) -> dict:
+    clean = {"names": sorted({(n or "").strip() for n in names if stem(n or "")}),
+             "domains": sorted({_domain(x) for x in domains if _domain(x)})}
+    row = db.get(SystemConfig, MGMT_KEY)
+    if row is None:
+        db.add(SystemConfig(key=MGMT_KEY, value=json.dumps(clean), updated_at=now_iso()))
+    else:
+        row.value, row.updated_at = json.dumps(clean), now_iso()
+    audit(db, by, "client_mgmt", "", names=len(clean["names"]), domains=len(clean["domains"]))
+    db.commit()
+    return client_mgmt(db)
+
+
+def mgmt_match(cfg: dict, org_name: str, email: str) -> str:
+    """'client' (exclude), 'review' (hold for a person) or ''."""
+    dom = _domain((email or "").rsplit("@", 1)[-1]) if "@" in (email or "") else ""
+    if dom and any(dom == d or dom.endswith("." + d) for d in cfg.get("domains", [])):
+        return "client"
+    s = stem(org_name or "")
+    if not s:
+        return ""
+    words = set(s.split())
+    for n in cfg.get("names", []):
+        if s == n:
+            return "client"
+        first = n.split()[0]
+        if first in words:          # shares the distinctive word: maybe the same company
+            return "review"
+    return ""
+
+
 def set_watch_terms(db, terms: list[str], *, by: str) -> list[str]:
     clean = sorted({_norm(t) for t in terms if _norm(t)})
     row = db.get(SystemConfig, WATCH_KEY)

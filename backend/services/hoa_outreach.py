@@ -57,8 +57,8 @@ ASSESSMENT_DEFAULT = "a fence condition assessment"
 ASSESSMENT_APPROVED = "a complimentary fence condition assessment"
 PROPOSED_SENDER = {"from_name": "Alan Bonner | Sterling Fence Staining", "from_email": "alan@hoa.sterlingfencetx.com",
                    "reply_to_email": "hoa@sterlingfencetx.com",
-                   "status": "proposed: sending domain verified at Bulko 2026-12-22; the reply mailbox and mail "
-                             "to the From address are not set up yet. The identity a person confirms is what sends."}
+                   "status": "approved by Alan 2026-12-22 (also the identity defaults); sending domain verified at "
+                             "Bulko. The reply mailbox and mail to the From address are not set up yet."}
 
 # ── Switches ─────────────────────────────────────────────────────────────
 
@@ -72,12 +72,13 @@ PROVIDER_DAILY_LIMIT = "hoa_provider_daily_limit"
 MIN_GAP_SECONDS = "hoa_min_gap_seconds"
 PAUSE_REASON = "hoa_pause_reason"
 CASE_STUDY_OK = "hoa_case_study_approved"
-ASSESSMENT_OK = "hoa_assessment_offer_approved"   # "complimentary" only after Alan approves the offer
+ASSESSMENT_OK = "hoa_assessment_offer_approved"   # "complimentary" in the emails; Alan approved it in
+# writing 2026-12-22 ("I approve offering a complimentary fence assessment"), so it defaults on.
 BATCH_MAX = "hoa_batch_max"
 DISCOVERY_SOURCES = "hoa_discovery_sources"
 DEFAULTS = {CAMPAIGN_ON: "0", SENDER_ON: "0", DRY_RUN: "1", PILOT_CAP: "15", IDENTITY: "{}",
             RAMP_PHASE: "pilot", PROVIDER_DAILY_LIMIT: "0", MIN_GAP_SECONDS: "300", PAUSE_REASON: "",
-            CASE_STUDY_OK: "0", ASSESSMENT_OK: "0", BATCH_MAX: "25", DISCOVERY_SOURCES: "[]"}
+            CASE_STUDY_OK: "0", ASSESSMENT_OK: "1", BATCH_MAX: "25", DISCOVERY_SOURCES: "[]"}
 
 # Conservative proposed caps (brief V2 §7). Not permission, not a delivery
 # promise; a smaller provider limit always wins. Never ramps by itself.
@@ -95,9 +96,13 @@ IDENTITY_FIELDS = ("from_name", "from_email", "reply_to_email", "valid_company_p
                    "unsubscribe_endpoint_tested_by", "domain_auth_confirmed_by", "provider_terms_checked_by",
                    "reply_and_bounce_routing_confirmed_by", "links_and_phone_confirmed_by",
                    "in_house_crews_statement_confirmed_by", "verified_business_phone", "verified_business_website")
-# Phone and website have approved defaults; everything else must be filled
-# and confirmed by a person.
-IDENTITY_DEFAULTS = {"verified_business_phone": BUSINESS_PHONE, "verified_business_website": WEBSITE_URL}
+# Sender, phone and website were approved by Alan in writing (2026-12-22).
+# The postal address and every "tested/confirmed by" item must still be
+# filled and confirmed by a person; until then nothing can send.
+IDENTITY_DEFAULTS = {"verified_business_phone": BUSINESS_PHONE, "verified_business_website": WEBSITE_URL,
+                     "from_name": "Alan Bonner | Sterling Fence Staining",
+                     "from_email": "alan@hoa.sterlingfencetx.com",
+                     "reply_to_email": "hoa@sterlingfencetx.com"}
 
 
 def now_iso() -> str:
@@ -122,12 +127,21 @@ def set_cfg(db, key: str, value: str, *, by: str = "system", commit: bool = True
         db.commit()
 
 
+# The footer's mailing address comes from the server setting below (never
+# from this public code), so it can be swapped for a business mailbox
+# without touching the emails. An address saved in the dashboard settings
+# wins over it.
+POSTAL_ADDRESS_ENV = "HOA_POSTAL_ADDRESS"
+
+
 def identity(db) -> dict:
+    import os
     try:
         d = json.loads(_cfg(db, IDENTITY) or "{}")
     except ValueError:
         d = {}
-    return {k: ((d.get(k) or "").strip() or IDENTITY_DEFAULTS.get(k, "")) for k in IDENTITY_FIELDS}
+    defaults = dict(IDENTITY_DEFAULTS, valid_company_postal_address=os.environ.get(POSTAL_ADDRESS_ENV, "").strip())
+    return {k: ((d.get(k) or "").strip() or defaults.get(k, "")) for k in IDENTITY_FIELDS}
 
 
 def identity_missing(db) -> list[str]:

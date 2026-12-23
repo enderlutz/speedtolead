@@ -110,10 +110,14 @@ def live_blocks(db, c: HoaContact, *, association: HoaAssociation | None, campai
         if hold and not (c.residential_overlap or "").startswith(res):
             c.residential_overlap = f"{res} (found live)"
             c.eligibility, c.hold_reason = "held", "residential_overlap_review"
+    org = db.get(HoaMgmtOrg, c.org_id) if c.org_id else None
+    from services.hoa_clients import client_mgmt, mgmt_match
+    mm = mgmt_match(client_mgmt(db), org.name if org is not None else "", c.email_norm or c.email or "")
+    if (org is not None and org.existing_client) or mm == "client":
+        out.append("management company is an existing client")
+    elif mm == "review":
+        out.append("company may be a client management company: held for review")
     if c.org_id:
-        org = db.get(HoaMgmtOrg, c.org_id)
-        if org is not None and org.existing_client:
-            out.append("management company is an existing client")
         if org is not None and org.lock_contact_id and org.lock_contact_id != c.id and not org.independent_managers_ok:
             out.append("company conversation lock held by another contact")
     return out

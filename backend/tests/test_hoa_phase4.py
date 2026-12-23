@@ -216,6 +216,9 @@ def _all_eight(db, c, a):
 def test_v4_emails_one_ask_each_no_made_up_numbers_and_approvals_gate_the_claims(db, monkeypatch):
     _ready(db, monkeypatch)
     c, a = _hoa_with_contact(db)
+    assert ho.switches(db)["assessment_offer_approved"] is True       # Alan approved it in writing 2026-12-22
+    assert ho.ASSESSMENT_APPROVED in _all_eight(db, c, a)[("B_mgmt_company", 12)]["body"]
+    ho.set_cfg(db, ho.ASSESSMENT_OK, "0")                              # the switch still turns it off
     msgs = _all_eight(db, c, a)
     assert len(msgs) == 8 and ho.CAMPAIGN_VERSION == "2026-12-22.v4"
     for (key, day), m in msgs.items():
@@ -252,8 +255,76 @@ def test_assessment_offer_needs_a_typed_approval(db, monkeypatch):
     monkeypatch.setattr(api_hoa, "get_db", lambda: db)
     monkeypatch.setattr(type(db), "close", lambda self: None)
     cl = TestClient(app)
+    assert cl.put("/api/hoa/switches", json={"assessment_offer_approved": False}).status_code == 200
     assert cl.put("/api/hoa/switches", json={"assessment_offer_approved": True}).status_code == 400
     assert ho.switches(db)["assessment_offer_approved"] is False
     ok = cl.put("/api/hoa/switches", json={"assessment_offer_approved": True,
                                            "confirm": api_hoa.CONFIRM_ASSESSMENT})
     assert ok.status_code == 200 and ho.switches(db)["assessment_offer_approved"] is True
+
+
+# ── Client management companies (2026-12-22) ─────────────────────────────
+
+def test_client_mgmt_company_by_domain_or_exact_name_is_excluded_lookalike_held(db, monkeypatch):
+    from services import hoa_clients, hoa_discovery as disc, hoa_guard
+    t = _ready(db, monkeypatch)
+    c, a = _hoa_with_contact(db)                                   # company "Mgmt One", eligible today
+    assert c.eligibility == "eligible"
+    assert hoa_clients.mgmt_match({"names": [], "domains": []}, "Mgmt One", c.email_norm) == ""
+
+    hoa_clients.set_client_mgmt(db, [], ["mgmt-one.test"], by="alan")    # by email domain
+    el.screen_all(db)
+    db.refresh(c)
+    assert c.eligibility == "excluded" and "management_company_existing_client" in c.eligibility_reasons_json
+    assert all(x.id != c.id for x in disc.validation_queue(db))          # never sent to a paid check
+    assert "management company is an existing client" in hoa_guard.live_blocks(db, c, association=a, campaign_key="A_community_manager")
+
+    hoa_clients.set_client_mgmt(db, ["Mgmt One Association Management"], [], by="alan")   # same name, legal words differ
+    assert hoa_clients.mgmt_match(hoa_clients.client_mgmt(db), "MGMT ONE Association Management, Inc.", "x@other.test") == "client"
+    hoa_clients.set_client_mgmt(db, ["Mgmt One Association Management"], [], by="alan")
+    assert hoa_clients.mgmt_match(hoa_clients.client_mgmt(db), "Mgmt Partners Group", "x@other.test") == "review"
+    assert hoa_clients.mgmt_match(hoa_clients.client_mgmt(db), "Summgmt Services", "x@other.test") == ""
+
+    hoa_clients.set_client_mgmt(db, ["Mgmt Partners"], [], by="alan")    # only a look-alike now: held, not excluded
+    el.screen_all(db)
+    db.refresh(c)
+    assert c.eligibility == "held" and "management_company_client_review" in c.eligibility_reasons_json
+    assert all(x.id != c.id for x in disc.validation_queue(db))
+
+    hoa_clients.set_client_mgmt(db, [], [], by="alan")                   # cleared on purpose: eligible again
+    el.screen_all(db)
+    db.refresh(c)
+    assert c.eligibility == "eligible"
+    assert hoa_clients.client_mgmt(db)["set"] is True
+
+
+def test_client_mgmt_api_is_admin_only_and_rescreens(db, monkeypatch):
+    import api.hoa as api_hoa
+    _ready(db, monkeypatch)
+    c, a = _hoa_with_contact(db)
+    app = FastAPI()
+    app.include_router(api_hoa.router, prefix="/api")
+    who = {"u": VA}
+    app.dependency_overrides[get_current_user] = lambda: who["u"]
+    monkeypatch.setattr(api_hoa, "get_db", lambda: db)
+    monkeypatch.setattr(type(db), "close", lambda self: None)
+    cl = TestClient(app)
+    assert cl.put("/api/hoa/clients/mgmt", json={"domains": ["mgmt-one.test"]}).status_code == 403
+    who["u"] = ADMIN
+    r = cl.put("/api/hoa/clients/mgmt", json={"names": [], "domains": ["@MGMT-ONE.test"]})
+    assert r.status_code == 200 and r.json()["domains"] == ["mgmt-one.test"]
+    db.refresh(c)
+    assert c.eligibility == "excluded"
+
+
+def test_postal_address_comes_from_the_server_setting_and_a_saved_one_wins(db, monkeypatch):
+    monkeypatch.delenv("HOA_POSTAL_ADDRESS", raising=False)
+    assert "valid_company_postal_address" in ho.identity_missing(db)          # nothing set: every send blocked
+    monkeypatch.setenv("HOA_POSTAL_ADDRESS", "  100 Example Rd, Testville, TX 00000 ")
+    assert ho.identity(db)["valid_company_postal_address"] == "100 Example Rd, Testville, TX 00000"
+    _ready(db, monkeypatch)                                                     # saves IDENT, which has its own address
+    assert ho.identity(db)["valid_company_postal_address"] == IDENT["valid_company_postal_address"]
+    ho.set_cfg(db, ho.IDENTITY, json.dumps({k: v for k, v in IDENT.items() if k != "valid_company_postal_address"}))
+    c, a = _hoa_with_contact(db)
+    m = ho.compose(db, None, c, a, None, "A_community_manager", 1, create_link=True)
+    assert m["unresolved"] == [] and "100 Example Rd, Testville, TX 00000" in m["body"]   # templates unchanged

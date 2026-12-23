@@ -291,3 +291,14 @@ comes before the checks, not after.
 | `HOA_REPLY_OAUTH_REFRESH_TOKEN` | Granted once by signing in as the HOA mailbox user (for example through the OAuth Playground with "use your own OAuth credentials"). Secret. |
 
 Domain-wide delegation (`HOA_REPLY_SOURCE=gmail_api`) is no longer recommended: its key can read every mailbox in the Workspace.
+
+## Client management companies (2026-12-22)
+
+A management company that already works with us is never cold-emailed. The list lives in the database setting `hoa_client_mgmt` (`{"names": [...], "domains": [...]}`), never in this repository.
+
+- Contacts at a listed email domain, or at a company whose name matches a listed name (legal words like "Association", "Inc." ignored), are **excluded** and never sent to a paid email check. The pre-send check blocks them too.
+- A company that only shares the main word of a listed name is **held** until a person reviews it.
+- Set it with `scripts/hoa_import.py --client-mgmt <private file>` or `PUT /api/hoa/clients/mgmt` (admin; re-screens right away).
+- `--apply` refuses to import until the list is set (an empty list only on purpose), the same way it refuses without `--client-watch`.
+
+Sender identity defaults (from name, From, Reply-To, phone, website) were approved on 2026-12-22. The postal address is never defaulted: it must be an address that receives USPS mail. The "complimentary" assessment wording is on by default since the same approval; `PUT /api/hoa/switches {"assessment_offer_approved": false}` turns it off.

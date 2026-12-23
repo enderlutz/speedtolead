@@ -42,6 +42,8 @@ def main() -> int:
                     help="with --screen: one free DNS MX lookup per email domain (contacts nobody)")
     ap.add_argument("--production-approved", action="store_true")
     ap.add_argument("--client-watch", help="JSON list of name stems that may be existing clients (private file)")
+    ap.add_argument("--client-mgmt", help='JSON {"names": [...], "domains": [...]} of client management '
+                    "companies (private file)")
     a = ap.parse_args()
 
     if not a.db.startswith("sqlite:///") and not a.production_approved:
@@ -77,6 +79,13 @@ def main() -> int:
             from services import hoa_clients
             if a.client_watch:
                 hoa_clients.set_watch_terms(db, json.loads(pathlib.Path(a.client_watch).read_text()), by="cli")
+            if a.client_mgmt:
+                cm = json.loads(pathlib.Path(a.client_mgmt).read_text())
+                hoa_clients.set_client_mgmt(db, cm.get("names", []), cm.get("domains", []), by="cli")
+            if not dry and not hoa_clients.client_mgmt(db)["set"]:
+                print("Refusing --apply: client management companies are not set up (give --client-mgmt; an "
+                      "empty list is allowed only on purpose).", file=sys.stderr)
+                return 3
             if (not dry and not hoa_clients.watch_terms(db)
                     and not db.query(hoa_models.HoaClientMapping).first()):
                 print("Refusing --apply: existing-client matching is not set up (give --client-watch or review "
