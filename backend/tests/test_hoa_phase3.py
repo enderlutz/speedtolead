@@ -262,6 +262,28 @@ def test_verifier_needs_a_key_and_a_written_capped_approval(db, monkeypatch):
     assert disc.validate_pending(db, v)["stopped"]                             # cap reached: no more calls
 
 
+def test_paid_checks_skip_excluded_and_suppressed_contacts_and_plan_is_free(db):
+    f = FakeBulko()
+    keep, _ = _hoa_with_contact(db, valid=False)
+    out_, _ = _hoa_with_contact(db, name="Routing Hills Association", email="info@route-only.test", valid=False)
+    sup, _ = _hoa_with_contact(db, name="Quiet Pines Association", email="opted.out@mgmt-two.test", valid=False)
+    free, _ = _hoa_with_contact(db, name="Juno Glen Association", email="board.member@juno.com", valid=False)
+    cust, _ = _hoa_with_contact(db, name="Client Park Association", email="mgr@client-mgmt.test", valid=False)
+    out_.eligibility = "excluded"
+    sup.suppressed = 1
+    cust.eligibility_reasons_json = '["mailbox_not_validated", "residential_overlap_review"]'
+    db.commit()
+    plan = disc.validation_plan(db)
+    assert plan["emails"] == ["pat.tester@mgmt-one.test"] and plan["max_credits"] == 1
+    assert plan["skipped"] == {"excluded": 1, "suppressed": 1, "free_mail_or_personal": 1,
+                               "existing_customer_or_homeowner": 1}
+    assert f.calls == []                                                       # the plan calls nothing
+    bk.set_approval(db, by="alan", max_checks=10, note="pilot")
+    disc.validate_pending(db, bk.BulkoVerifier(db, _api(f)), limit=10, by="alan")
+    sent = [json.loads(r.content)["email"] for r in f.calls if r.url.path.endswith("/verify")]
+    assert sent == ["pat.tester@mgmt-one.test"]     # never excluded, opted-out, personal or customer-linked
+
+
 @pytest.mark.parametrize("result,state", [
     ({"status": "valid"}, "valid"), ({"status": "accept_all"}, "catch_all"), ({"status": "invalid"}, "invalid"),
     ({"status": "valid", "flags": ["disposable"]}, "invalid"), ({"status": "valid", "free": True}, "personal"),

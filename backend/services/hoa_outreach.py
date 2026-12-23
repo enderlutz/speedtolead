@@ -53,8 +53,10 @@ APPROVED_LINKS = (HOA_PAGE_URL, GOOGLE_REVIEWS_URL, WEBSITE_URL)
 BUSINESS_PHONE = "(832) 334-6528"
 CASE_STUDY_DEFAULT = "a large, phased community fence restoration project"
 CASE_STUDY_APPROVED = "a 3.6-mile community fence project at Woodridge Forest"
-PROPOSED_SENDER = {"from_name": "Alan Bonner | Sterling Fence Staining", "from_email": "hoa@sterlingfencetx.com",
-                   "status": "proposed only: not created, not verified"}
+PROPOSED_SENDER = {"from_name": "Alan Bonner | Sterling Fence Staining", "from_email": "alan@hoa.sterlingfencetx.com",
+                   "reply_to_email": "hoa@sterlingfencetx.com",
+                   "status": "proposed: sending domain verified at Bulko 2026-12-22; the reply mailbox and mail "
+                             "to the From address are not set up yet. The identity a person confirms is what sends."}
 
 # ── Switches ─────────────────────────────────────────────────────────────
 

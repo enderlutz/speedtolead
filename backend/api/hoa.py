@@ -1,6 +1,8 @@
 """HOA / Commercial routes (brief V2, 2026-12-19). Research, screening,
-batches, preview, pipeline and audit. Nothing here sends an email: a batch
-only plans steps, and the send worker is not started by the server.
+batches, preview, pipeline and audit. Nothing here sends a campaign email: a
+batch only plans steps, and the send worker is not started by the server.
+The one exception is POST /hoa/owner-test/send (admin, typed confirmation):
+one test email to an address listed in HOA_TEST_RECIPIENTS on the server.
 
   hoa_commercial (VA or admin):
     GET   /api/hoa/summary, /metrics, /audit
@@ -1396,6 +1398,41 @@ def put_validation_approval(body: ValidationApprovalIn, user: dict = Depends(req
         return hoa_bulko.set_approval(db, by=_who(user), max_checks=body.max_checks, note=body.note)
     except ValueError as e:
         raise HTTPException(400, str(e))
+    finally:
+        db.close()
+
+
+class OwnerTestIn(BaseModel):
+    to: str
+    campaign_key: str = "A_community_manager"
+    step: int = 1
+    confirmation: str
+
+
+@router.post("/owner-test/send")
+def post_owner_test(body: OwnerTestIn, user: dict = Depends(require_admin)):
+    """One real campaign email to an owner test address (HOA_TEST_RECIPIENTS on
+    the server), with the campaign still off. For the launch tests only."""
+    from services import hoa_owner_test as ot
+    want = f"Send one HOA test email to {body.to.strip().lower()}"
+    if body.confirmation.strip() != want:
+        raise HTTPException(400, f'Type "{want}"')
+    db = get_db()
+    try:
+        return ot.send(db, body.to, by=_who(user), campaign_key=body.campaign_key, step=body.step)
+    except ot.OwnerTestRefused as e:
+        raise HTTPException(409, str(e))
+    finally:
+        db.close()
+
+
+@router.get("/validation/plan")
+def get_validation_plan(user: dict = Depends(require_admin)):
+    """Free: who the next approved check run would send to Bulko, and the most
+    credits it could use. Calls nothing outside."""
+    db = get_db()
+    try:
+        return disc.validation_plan(db)
     finally:
         db.close()
 

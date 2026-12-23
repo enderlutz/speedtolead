@@ -60,7 +60,11 @@ ROUTING_LOCAL = re.compile(r"^(webmaster|web|noreply|no-reply|donotreply|billing
                            r"compliance|violations|arc|architectural|resales?|closings?|estoppel|privacy|legal|hr|jobs|"
                            r"careers|postmaster|abuse)(\b|[._-])", re.I)
 FREEMAIL = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "live.com", "msn.com",
-            "comcast.net", "att.net", "sbcglobal.net", "protonmail.com", "proton.me", "ymail.com", "me.com"}
+            "comcast.net", "att.net", "sbcglobal.net", "protonmail.com", "proton.me", "ymail.com", "me.com",
+            # Phase 4: common ISP / webmail domains that were missing (a published juno.com inbox showed up)
+            "juno.com", "netzero.net", "netzero.com", "mail.com", "gmx.com", "gmx.us", "zoho.com", "zohomail.com",
+            "verizon.net", "earthlink.net", "cox.net", "charter.net", "bellsouth.net", "windstream.net",
+            "frontier.com", "rocketmail.com", "pm.me", "hotmail.co.uk", "googlemail.com", "rcn.com", "q.com"}
 EMAIL_RE = re.compile(r"(?<![\w.+-])([a-z0-9][a-z0-9._%+-]{0,63}@[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?![\w-])", re.I)
 _BLOCK_TAGS = re.compile(r"(?i)<\s*(br|/p|/div|/li|/tr|/td|/h[1-6]|/section|/article|p|div|li|tr|h[1-6])\b[^>]*>")
 _TAG = re.compile(r"<[^>]+>")
@@ -384,6 +388,51 @@ def set_validation(db, contact_id: str, state: str, *, by: str, source: str) -> 
     return c
 
 
+# Never spend a paid check on (Phase 4): excluded contacts, suppressed ones,
+# free-mail / ISP addresses (likely private personal inboxes: they stay held
+# for a person, and their address is not sent to the verifier), and anyone
+# tied to an existing or possible customer or a homeowner lead.
+_NO_CHECK_REASONS = ("community_existing_client", "community_client_review", "management_company_existing_client",
+                     "residential_overlap_review", "active_opportunity")
+
+
+def _check_skip(c) -> str:
+    if c.eligibility == "excluded":
+        return "excluded"
+    if c.suppressed:
+        return "suppressed"
+    if (c.email_norm or "").rsplit("@", 1)[-1] in FREEMAIL:
+        return "free_mail_or_personal"
+    if any(r in (c.eligibility_reasons_json or "") for r in _NO_CHECK_REASONS):
+        return "existing_customer_or_homeowner"
+    return ""
+
+
+def _unchecked(db):
+    return (db.query(HoaContact)
+            .filter(HoaContact.email_norm.isnot(None), HoaContact.email_norm != "",
+                    HoaContact.mailbox_validation.in_(("", "unknown")))
+            .order_by(HoaContact.created_at, HoaContact.id))
+
+
+def validation_queue(db) -> list:
+    """Contacts a paid mailbox check may be spent on, in a repeatable order."""
+    return [c for c in _unchecked(db).all() if not _check_skip(c)]
+
+
+def validation_plan(db) -> dict:
+    """Free preview of the next check run: who would be checked, who is left
+    out and why, and the most credits it could use (1 per address; Bulko
+    refunds 'unknown'). Sends nothing anywhere."""
+    from collections import Counter
+    rows = _unchecked(db).all()
+    skipped = Counter(r for r in (_check_skip(c) for c in rows) if r)
+    q = [c for c in rows if not _check_skip(c)]
+    emails = sorted({c.email_norm for c in q})
+    return {"contacts": len(q), "unique_emails": len(emails), "max_credits": len(emails),
+            "skipped_excluded": skipped.get("excluded", 0), "skipped": dict(skipped), "emails": emails}
+
+
 def validate_pending(db, validator, *, limit: int = 25, by: str = "system") -> dict:
     """Check unknown mailboxes with an APPROVED validator. A validator may
     return a state, (state, note), or None (temporary: left unknown). It may
@@ -396,8 +445,7 @@ def validate_pending(db, validator, *, limit: int = 25, by: str = "system") -> d
     out = {"ran": True, "checked": 0, "skipped": 0, "stopped": ""}
     if limit <= 0:
         return {**out, "stopped": "approved budget used up"}
-    for c in db.query(HoaContact).filter(HoaContact.email_norm.isnot(None),
-                                         HoaContact.mailbox_validation.in_(("", "unknown"))).limit(limit).all():
+    for c in validation_queue(db)[:limit]:
         try:
             res = validator.check(c.email_norm)
         except Exception as e:  # noqa: BLE001 - out of credits / rate limit / bad key: stop, don't guess

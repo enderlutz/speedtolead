@@ -334,11 +334,48 @@ class GmailApiMailbox:
             return out, str(got[-1][0] if got else last_ms)
 
 
+class GmailOAuthMailbox(GmailApiMailbox):
+    """Phase 4 (2026-12-22): gmail.readonly through an OAuth refresh token that
+    the HOA mailbox user granted to an Internal OAuth client. Unlike domain-wide
+    delegation, the token can only ever read the one mailbox that signed in.
+    Refuses to read if the token is broader than gmail.readonly or belongs to a
+    different address than HOA_REPLY_GMAIL_USER."""
+    name = "gmail_oauth"
+
+    def __init__(self, *, client_id: str, client_secret: str, refresh_token: str, user: str,
+                 page: int = 50, http=None):
+        self._cid, self._csec, self._rt = client_id, client_secret, refresh_token
+        self.user, self.page, self._http = (user or "").strip().lower(), page, http
+        self.configured = bool(client_id and client_secret and refresh_token and self.user)
+
+    def _token(self, client) -> str:
+        r = client.post(self.TOKEN_URL, data={"grant_type": "refresh_token", "client_id": self._cid,
+                                              "client_secret": self._csec, "refresh_token": self._rt})
+        if r.status_code != 200:
+            raise RuntimeError(f"token refused ({r.status_code})")
+        tok = r.json()
+        scopes = set(str(tok.get("scope", "")).split())
+        if scopes != {self.SCOPE}:
+            raise RuntimeError("token must be gmail.readonly only")
+        access = tok["access_token"]
+        p = client.get(f"{self.API}/profile", headers={"Authorization": f"Bearer {access}"})
+        if p.status_code != 200:
+            raise RuntimeError(f"profile check failed ({p.status_code})")
+        if (p.json().get("emailAddress") or "").strip().lower() != self.user:
+            raise RuntimeError("token belongs to a different mailbox than HOA_REPLY_GMAIL_USER")
+        return access
+
+
 def mailbox_from_env():
     """The configured reply source, or DisabledMailbox. Names only, no values."""
     from services.hoa_transport import env
     kind = env("HOA_REPLY_SOURCE").lower()
-    if kind == "gmail_api":
+    if kind == "gmail_oauth":
+        mb = GmailOAuthMailbox(client_id=env("HOA_REPLY_OAUTH_CLIENT_ID"),
+                               client_secret=env("HOA_REPLY_OAUTH_CLIENT_SECRET"),
+                               refresh_token=env("HOA_REPLY_OAUTH_REFRESH_TOKEN"),
+                               user=env("HOA_REPLY_GMAIL_USER"))
+    elif kind == "gmail_api":
         mb = GmailApiMailbox(service_account_json=env("HOA_REPLY_GMAIL_SERVICE_ACCOUNT_JSON"),
                              user=env("HOA_REPLY_GMAIL_USER"))
     elif kind == "imap":

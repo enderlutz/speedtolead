@@ -5,7 +5,9 @@ import os
 import subprocess
 import sys
 import textwrap
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 BACKEND = Path(__file__).resolve().parent.parent
 
@@ -48,10 +50,15 @@ def test_shadow_sim_reports_without_sending(tmp_path):
     assert outs.get("shadow", 0) >= 3
     assert "sent" not in outs and "failed" not in outs
     assert (tmp_path / "report.csv").exists()
-    # never two texts/emails to one lead on one day
+    # never two texts/emails to one lead on one HOUSTON day. The times are
+    # UTC, so grouping by the first 10 characters (the UTC date) wrongly
+    # joined a 6 PM text and the next day's 5 PM text when the test ran in
+    # the evening.
+    houston = ZoneInfo("America/Chicago")
     seen = {}
     for e in rep["events"]:
         if e["outcome"] == "shadow" and e["kind"] in ("sms", "email"):
-            k = (e["lead_id"], e["at"][:10])
+            day = datetime.fromisoformat(e["at"]).astimezone(houston).date().isoformat()
+            k = (e["lead_id"], day)
             seen[k] = seen.get(k, 0) + 1
     assert seen and max(seen.values()) == 1

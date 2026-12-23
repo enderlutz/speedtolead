@@ -259,3 +259,35 @@ Everything below is still OFF until each env var is set and each readiness item 
 
 ## Rollback
 Unset `HOA_TRANSPORT` (sender disabled), unset `HOA_REPLY_SOURCE` (mailbox not read), and unset `HOA_BULKO_*`. Revert the commit if needed: the code is additive, with no new tables.
+
+## Phase 4 (2026-12-22): owner test sends and the free check plan
+
+**Owner test send** (`POST /api/hoa/owner-test/send`, admin only). Sends ONE real campaign email to an address
+listed in `HOA_TEST_RECIPIENTS` (comma-separated, set only in Railway), with the campaign, the sender switch and
+the worker all still off. It is for the launch tests: SMTP login and delivery, DKIM covering List-Unsubscribe,
+Reply-To, direct replies, signed webhooks, bounce suppression, unsubscribe and duplicate prevention.
+
+- Body: `{"to": "...", "campaign_key": "A_community_manager", "step": 1, "confirmation": "Send one HOA test email to <to>"}`.
+- Refused unless: the address is in `HOA_TEST_RECIPIENTS`, a real relay is configured, the sender identity is
+  complete (postal address included), the unsubscribe link is configured, and the address is not suppressed.
+- The same address + campaign + step only once per Houston day; at most 5 owner tests a day.
+- The address gets an HOA contact with `source_type = owner_test`, always **excluded** (screening can never free it),
+  so it never joins a batch or a campaign, while webhooks, replies and its unsubscribe link match it like a real send.
+- Never retried. An unclear result is held `uncertain` and blocks campaign sends until a person reconciles it.
+- The subject uses the made-up community name "Test Oaks Community (owner test)".
+
+**Free check plan** (`GET /api/hoa/validation/plan`, admin only, calls nothing outside): who the next approved
+Bulko check run would send, and the most credits it could use. Check runs now skip excluded contacts
+(routing-only and the like) and suppressed ones, so no credit is spent on an address that can never be emailed.
+
+**Order fix:** the paid checks run on the server against imported contacts, so the production import (approved)
+comes before the checks, not after.
+
+| Variable | Purpose |
+|---|---|
+| `HOA_TEST_RECIPIENTS` | Owner test inboxes only, comma-separated. Remove after the tests. |
+| `HOA_REPLY_SOURCE=gmail_oauth` | Reads replies with an OAuth refresh token that the HOA mailbox user itself granted (scope `gmail.readonly` only). Unlike domain-wide delegation, the token can read only that one mailbox. The reader refuses to run if the token is broader than `gmail.readonly` or belongs to an address other than `HOA_REPLY_GMAIL_USER`. |
+| `HOA_REPLY_OAUTH_CLIENT_ID` / `HOA_REPLY_OAUTH_CLIENT_SECRET` | An **Internal** OAuth client in Sterling's Google Cloud project (internal apps need no Google review, and their refresh tokens don't expire after 7 days). |
+| `HOA_REPLY_OAUTH_REFRESH_TOKEN` | Granted once by signing in as the HOA mailbox user (for example through the OAuth Playground with "use your own OAuth credentials"). Secret. |
+
+Domain-wide delegation (`HOA_REPLY_SOURCE=gmail_api`) is no longer recommended: its key can read every mailbox in the Workspace.

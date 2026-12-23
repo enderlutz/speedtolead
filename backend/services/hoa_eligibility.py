@@ -43,9 +43,11 @@ EXCLUDE = {
     "mailbox_invalid", "inappropriate_mailbox",
     "routing_only_mailbox", "suppressed", "invalid_email_syntax", "domain_cannot_receive_mail",
     "marked_wrong_or_stale", "management_company_existing_client", "active_opportunity",
+    "owner_test_address",
 }
 REASONS = {
     # excluded
+    "owner_test_address": "Owner test inbox (only for the launch tests, never in a campaign)",
     "routing_only_mailbox": "Routing-only inbox (webmaster, service desk, payments, compliance, customer service)",
     "suppressed": "Opted out, bounced, complained or do-not-contact",
     "invalid_email_syntax": "Email address is not valid",
@@ -223,6 +225,8 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
     """Screen one contact. Pure: returns the result, writes nothing."""
     ctx = ctx or _context(db)
     reasons: list[str] = []
+    if (c.source_type or "") == "owner_test":
+        reasons.append("owner_test_address")   # Alan's own test inbox (Phase 4): never in a campaign
     if not c.email_norm:
         reasons.append("no_published_email")
     else:
