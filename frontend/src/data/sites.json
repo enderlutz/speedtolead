@@ -2,12 +2,12 @@
   {
     "id": "storage",
     "kind": "base",
-    "n": "STORAGE — UNIT B007",
+    "n": "STORAGE (CubeSmart)",
     "c": "#1d7a3f",
     "addr": "CubeSmart, 23550 Northwest Fwy (US-290), Cypress, TX 77429",
     "lat": 29.948465,
     "lng": -95.665741,
-    "note": "TWO DIFFERENT CODES — do not mix them up.<br><b>FACILITY GATE CODE: *0076528#</b><br><b>UNIT B007 LOCK CODE: 3012</b><br>Everything starts here. The old unit at 7935 Wright Rd is CLOSED — do not send anyone there."
+    "note": "Gate and lock codes are not kept in the app. Get them from Alan.<br>Everything starts here. The old unit at 7935 Wright Rd is CLOSED — do not send anyone there."
   },
   {
     "id": "storage-old",
