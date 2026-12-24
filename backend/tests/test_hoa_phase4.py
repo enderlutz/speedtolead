@@ -328,3 +328,69 @@ def test_postal_address_comes_from_the_server_setting_and_a_saved_one_wins(db, m
     c, a = _hoa_with_contact(db)
     m = ho.compose(db, None, c, a, None, "A_community_manager", 1, create_link=True)
     assert m["unresolved"] == [] and "100 Example Rd, Testville, TX 00000" in m["body"]   # templates unchanged
+
+
+# ── Owner-test readiness kept apart from launch readiness (2026-12-23) ──
+
+VALUES_ONLY = {"from_name": "Test Sender", "from_email": "sender@example.test",
+               "reply_to_email": "sender@example.test",
+               "valid_company_postal_address": "1 Test Way, Testville, TX 00000"}   # no "confirmed by" sign-offs
+
+
+def _real_relay(db, monkeypatch, fake):
+    """The production path: HOA_TRANSPORT + SMTP settings, no mock sender,
+    no launch checks recorded, no sign-offs. The SMTP server is a fake."""
+    from test_hoa_phase2 import FakeSMTP  # noqa: F401  (type of `fake`)
+    monkeypatch.setattr(ho, "_TRANSPORT", None)
+    monkeypatch.setenv("HOA_TEST_RECIPIENTS", OWNER)
+    monkeypatch.setenv("HOA_UNSUBSCRIBE_SECRET", SECRET)
+    monkeypatch.setenv("HOA_PUBLIC_BASE_URL", "https://example.test")
+    for k, v in {"HOA_TRANSPORT": "smtp_relay", "HOA_SMTP_HOST": "smtp.example.test", "HOA_SMTP_PORT": "587",
+                 "HOA_SMTP_TLS": "starttls", "HOA_SMTP_USERNAME": "u", "HOA_SMTP_PASSWORD": "p",
+                 "HOA_SMTP_PROVIDER": "bulko"}.items():
+        monkeypatch.setenv(k, v)
+    orig = tr.SmtpRelayTransport.from_env.__func__
+    monkeypatch.setattr(tr.SmtpRelayTransport, "from_env",
+                        classmethod(lambda cls, smtp_factory=None: orig(cls, smtp_factory=lambda s: fake)))
+    ho.set_cfg(db, ho.IDENTITY, json.dumps(VALUES_ONLY))
+
+
+def test_owner_test_sends_before_the_launch_checks_and_real_outreach_stays_blocked(db, monkeypatch):
+    from test_hoa_phase2 import FakeSMTP
+    fake = FakeSMTP()
+    _real_relay(db, monkeypatch, fake)
+    assert tr.readiness(db)["ready"] is False                     # no launch check recorded
+    assert ho.identity_missing(db)                                # campaign sign-offs still blank
+    out = ot.send(db, OWNER, by="alan", now=MON)
+    assert out["status"] == "sent" and fake.rcpts == [OWNER]
+    # Real outreach is unchanged: still no sender, still blocked on every launch check.
+    assert isinstance(ho.get_transport(db), tr.DisabledTransport)
+    assert isinstance(tr.from_config(db), tr.DisabledTransport)
+    assert set(ho.identity_missing(db)) >= set(ot.CONFIRMED_ONLY_BY_A_TEST)
+    assert not any(tr.readiness(db)["items"].values())             # the test records nothing by itself
+    assert db.query(hm.HoaEnrollment).count() == 0
+
+
+def test_owner_test_still_needs_the_relay_the_sender_details_and_a_working_day(db, monkeypatch):
+    from datetime import datetime, timezone
+    from test_hoa_phase2 import FakeSMTP
+    fake = FakeSMTP()
+    _real_relay(db, monkeypatch, fake)
+    monkeypatch.delenv("HOA_TRANSPORT")
+    with pytest.raises(ot.OwnerTestRefused, match="no sender"):
+        ot.send(db, OWNER, by="alan", now=MON)                    # relay not switched to smtp_relay
+    monkeypatch.setenv("HOA_TRANSPORT", "smtp_relay")
+    monkeypatch.delenv("HOA_SMTP_PASSWORD")
+    with pytest.raises(ot.OwnerTestRefused, match="no sender"):
+        ot.send(db, OWNER, by="alan", now=MON)                    # SMTP login not configured
+    monkeypatch.setenv("HOA_SMTP_PASSWORD", "p")
+    ho.set_cfg(db, ho.IDENTITY, json.dumps({**VALUES_ONLY, "valid_company_postal_address": ""}))
+    monkeypatch.delenv("HOA_POSTAL_ADDRESS", raising=False)
+    with pytest.raises(ot.OwnerTestRefused, match="valid_company_postal_address"):
+        ot.send(db, OWNER, by="alan", now=MON)                    # mailing address required
+    ho.set_cfg(db, ho.IDENTITY, json.dumps(VALUES_ONLY))
+    for day in (datetime(2026, 12, 24, 17, 0, tzinfo=timezone.utc), datetime(2026, 12, 25, 17, 0, tzinfo=timezone.utc),
+                datetime(2027, 1, 1, 17, 0, tzinfo=timezone.utc)):
+        with pytest.raises(ot.OwnerTestRefused, match="holiday"):
+            ot.send(db, OWNER, by="alan", now=day)
+    assert fake.rcpts == [] and db.query(hm.HoaOutreachEvent).count() == 0

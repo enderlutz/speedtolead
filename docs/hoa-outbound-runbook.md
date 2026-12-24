@@ -302,3 +302,24 @@ A management company that already works with us is never cold-emailed. The list 
 - `--apply` refuses to import until the list is set (an empty list only on purpose), the same way it refuses without `--client-watch`.
 
 Sender identity defaults (from name, From, Reply-To, phone, website) were approved on 2026-12-22. The postal address is never defaulted: it must be an address that receives USPS mail. The "complimentary" assessment wording is on by default since the same approval; `PUT /api/hoa/switches {"assessment_offer_approved": false}` turns it off.
+
+## Owner test vs launch readiness (2026-12-23)
+
+The owner test email (`POST /api/hoa/owner-test/send`) needs: an admin, an address listed in
+`HOA_TEST_RECIPIENTS`, the typed confirmation, `HOA_TRANSPORT=smtp_relay` with every SMTP setting,
+the sender's details (name, From, Reply-To, postal address, phone, website), a configured
+unsubscribe link, not a holiday, not suppressed, once per address/campaign/step per day, 5 a day.
+It does **not** need the launch checklist or the "confirmed by" sign-offs, because some of them
+can only be proven by this email. Real outreach is unchanged: the worker still needs every launch
+check, every sign-off and the switches.
+
+Proven only by a controlled test (record them only with evidence):
+- Launch checks: `dkim_covers_list_unsubscribe` (received headers), `reply_mailbox_ingest_tested`
+  (a reply on our thread matched), `unsubscribe_link_tested` (page, button, one-click).
+- Sign-offs: `unsubscribe_endpoint_tested_by`, `reply_and_bounce_routing_confirmed_by`,
+  `domain_auth_confirmed_by` (alignment seen in a received email).
+
+Confirmable without a send: `provider_terms_confirmed` / `provider_terms_checked_by` (Bulko in
+writing), `sender_domain_verified` (Bulko domain page), `provider_daily_limit_known`,
+`links_and_phone_confirmed_by`, `in_house_crews_statement_confirmed_by`. Already recorded with
+evidence: `health_check_passed`, `webhook_signed_test_passed`.

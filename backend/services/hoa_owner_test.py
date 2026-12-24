@@ -8,7 +8,12 @@ Locks, all required:
   * the address is listed in HOA_TEST_RECIPIENTS (a server setting Alan types
     in Railway; nothing in the app or the API can add to it);
   * a real, configured relay (HOA_TRANSPORT=smtp_relay + the SMTP settings),
-    the sender identity complete and the unsubscribe link configured;
+    the sender's details (name, From, Reply-To, postal address, phone,
+    website) complete and the unsubscribe link configured. The launch
+    checklist and the "confirmed by" sign-offs are NOT required here: some
+    of them can only be proven by this test (see owner_transport());
+  * never on a holiday (hoa_outreach.holidays: Christmas Eve, Christmas,
+    New Year's Day and the other federal holidays);
   * the address is not suppressed (so the unsubscribe test proves itself);
   * the same address + campaign + step only once per Houston day, and at
     most TEST_DAILY_MAX owner tests per day in total;
@@ -45,6 +50,35 @@ def recipients() -> set[str]:
     return {a.strip().lower() for a in (os.environ.get(ENV) or "").split(",") if "@" in a}
 
 
+# Owner-test readiness is kept apart from launch readiness (Alan, 2026-12-23).
+# The test needs a configured relay and the sender's own details. It never
+# needs the launch checks or "confirmed by" sign-offs that only this test can
+# prove. Real outreach is unchanged: it still goes through
+# hoa_transport.from_config() and identity_missing(), which need everything.
+IDENTITY_REQUIRED = ("from_name", "from_email", "reply_to_email", "valid_company_postal_address",
+                     "verified_business_phone", "verified_business_website")
+# Sign-offs a person can only give after a controlled test has run:
+CONFIRMED_ONLY_BY_A_TEST = ("unsubscribe_endpoint_tested_by", "reply_and_bounce_routing_confirmed_by",
+                            "domain_auth_confirmed_by")
+
+
+def owner_transport():
+    """The relay for owner tests: HOA_TRANSPORT=smtp_relay plus every SMTP
+    setting, else disabled. The launch checklist is not consulted here."""
+    from services.hoa_transport import DisabledTransport, SmtpRelayTransport, env
+    if ho._TRANSPORT is not None:          # tests inject a mock sender
+        return ho._TRANSPORT
+    if env("HOA_TRANSPORT") != "smtp_relay":
+        return DisabledTransport()
+    t = SmtpRelayTransport.from_env()
+    return t if t.configured else DisabledTransport()
+
+
+def identity_missing(db) -> list[str]:
+    ident = ho.identity(db)
+    return [k for k in IDENTITY_REQUIRED if not (ident.get(k) or "").strip()]
+
+
 def _contact(db, email_norm: str) -> HoaContact:
     c = db.query(HoaContact).filter(HoaContact.email_norm == email_norm).first()
     if c is not None:
@@ -70,12 +104,15 @@ def send(db, to: str, *, by: str, campaign_key: str = "A_community_manager", ste
         raise OwnerTestRefused(f"not an owner test address: list it in {ENV} on the server first")
     if campaign_key not in ho.CAMPAIGNS or step not in ho.STEP_DAYS:
         raise OwnerTestRefused("unknown campaign or step")
-    t = transport or ho.get_transport(db)
+    local_day = now.astimezone(ho.HOUSTON).date()
+    if local_day in ho.holidays(local_day.year):
+        raise OwnerTestRefused(f"no test emails on {local_day.isoformat()} (holiday)")
+    t = transport or owner_transport()
     if not getattr(t, "configured", False):
         raise OwnerTestRefused("no sender configured (HOA_TRANSPORT and the SMTP settings)")
-    missing = ho.identity_missing(db)
+    missing = identity_missing(db)
     if missing:
-        raise OwnerTestRefused("sender identity incomplete: " + ", ".join(missing))
+        raise OwnerTestRefused("sender details incomplete: " + ", ".join(missing))
     if ho.is_suppressed(db, email_norm):
         raise OwnerTestRefused("that address is suppressed (unsubscribed, bounced or complained): nothing is sent")
     day = now.astimezone(ho.HOUSTON).date().isoformat()
