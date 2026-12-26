@@ -68,6 +68,7 @@ def tick(db, *, now: datetime | None = None, transport=None, mailbox=None, looku
         out = {"ran": True, "reconcile": ho.reconcile_stuck(db, now, lookup=lookup)}
         if api is not None:
             out["provider"] = _provider_sync(db, api, now)
+        out["verify_jobs"] = _verify_poll(db)
         out["inbound"] = hoa_replies.ingest(db, mailbox or hoa_replies.mailbox_from_env(), now=now)
         out["send"] = ho.run_due(db, now=now, transport=transport)
         return out
@@ -102,3 +103,20 @@ def _provider_sync(db, api, now) -> dict:
         db.rollback()
         out["error"] = type(e).__name__
     return out
+
+
+def _verify_poll(db) -> dict:
+    """Poll already-submitted verification jobs. OFF unless the sourcing
+    policy's auto_poll AND live verification are both on; never submits."""
+    from services import hoa_pipeline as pl
+    from services.hoa_transport import env
+    try:
+        key = env("HOA_BULKO_VERIFY_API_KEY")
+        api = None
+        if key:
+            from services.hoa_bulko import BulkoApi
+            api = BulkoApi(key)
+        return pl.scheduled_tick(db, api)
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        return {"ran": False, "error": type(e).__name__}

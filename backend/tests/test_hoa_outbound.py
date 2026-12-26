@@ -25,6 +25,20 @@ from services import hoa_import as imp
 from services import hoa_outreach as ho
 from services import hoa_registry as reg
 
+
+
+
+@pytest.fixture(autouse=True)
+def _small_test_pilots(request):
+    """These tests build 1-7 person pilots to exercise sending. The real
+    minimum (10, services/hoa_pipeline.py) is tested in test_hoa_sourcing.py."""
+    if "db" in request.fixturenames:
+        import json as _json
+        from services import hoa_pipeline as _pl
+        _db = request.getfixturevalue("db")
+        _pl._set(_db, _pl.PILOT_MIN_KEY, _json.dumps({"value": 1, "by": "test"}))
+        _db.commit()
+
 CERT = "https://example.test/certs/{}.pdf"
 
 

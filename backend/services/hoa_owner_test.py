@@ -96,9 +96,15 @@ def _contact(db, email_norm: str) -> HoaContact:
     return c
 
 
+def _clock() -> datetime:
+    """The send time when none is given. Tests replace this to pin a date;
+    the holiday and per-day rules are the same either way."""
+    return datetime.now(timezone.utc)
+
+
 def send(db, to: str, *, by: str, campaign_key: str = "A_community_manager", step: int = 1,
          transport=None, now: datetime | None = None) -> dict:
-    now = now or datetime.now(timezone.utc)
+    now = now or _clock()
     email_norm = (to or "").strip().lower()
     if email_norm not in recipients():
         raise OwnerTestRefused(f"not an owner test address: list it in {ENV} on the server first")

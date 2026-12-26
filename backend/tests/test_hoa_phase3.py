@@ -26,11 +26,25 @@ from services import hoa_replies
 from services import hoa_transport as tr
 from services import hoa_worker
 from test_hoa_phase2 import (  # noqa: E402
+
+
     ADMIN, MON, VA, WH, FakeMailbox, FakeSMTP, _enrolled, _hdrs, _hoa_with_contact, _relay, _reply, _sent_one,
 )
 
 
 # ── Bulko relay replies ──────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _small_test_pilots(request):
+    """These tests build 1-7 person pilots to exercise sending. The real
+    minimum (10, services/hoa_pipeline.py) is tested in test_hoa_sourcing.py."""
+    if "db" in request.fixturenames:
+        import json as _json
+        from services import hoa_pipeline as _pl
+        _db = request.getfixturevalue("db")
+        _pl._set(_db, _pl.PILOT_MIN_KEY, _json.dumps({"value": 1, "by": "test"}))
+        _db.commit()
 
 class BulkoSMTP(FakeSMTP):
     def rcpt(self, to):
@@ -245,6 +259,15 @@ def test_worker_uses_bulko_to_settle_a_stuck_send(db, monkeypatch):
 
 # ── Verifier: written approval, cap, mapping ─────────────────────────────
 
+def _approve_all(db):
+    """Reviewer approval (2026-12-25 gate) for every contact with an email."""
+    from services import hoa_pipeline as pl
+    for c in db.query(hm.HoaContact).filter(hm.HoaContact.email_norm.isnot(None)).all():
+        db.add(hm.HoaQualificationReview(id=f"r-{c.id}", contact_id=c.id, decision="approve", reason="test",
+                                         by="alan", at=pl.now_iso()))
+    db.commit()
+
+
 def test_verifier_needs_a_key_and_a_written_capped_approval(db, monkeypatch):
     f = FakeBulko()
     _hoa_with_contact(db, valid=False)
@@ -255,6 +278,8 @@ def test_verifier_needs_a_key_and_a_written_capped_approval(db, monkeypatch):
     assert bk.BulkoVerifier(db, bk.BulkoApi("")).configured is False           # no key
     v = bk.BulkoVerifier(db, _api(f))
     assert v.configured and v.remaining() == 1
+    assert disc.validate_pending(db, v, limit=50, by="alan")["checked"] == 0  # no reviewer approval yet (2026-12-25)
+    _approve_all(db)
     out = disc.validate_pending(db, v, limit=50, by="alan")
     assert out["checked"] == 1 and v.remaining() == 0
     sent = [json.loads(r.content) for r in f.calls if r.url.path.endswith("/verify")]
@@ -273,6 +298,7 @@ def test_paid_checks_skip_excluded_and_suppressed_contacts_and_plan_is_free(db):
     sup.suppressed = 1
     cust.eligibility_reasons_json = '["mailbox_not_validated", "residential_overlap_review"]'
     db.commit()
+    _approve_all(db)
     plan = disc.validation_plan(db)
     assert plan["emails"] == ["pat.tester@mgmt-one.test"] and plan["max_credits"] == 1
     assert plan["skipped"] == {"excluded": 1, "suppressed": 1, "free_mail_or_personal": 1,
@@ -297,15 +323,17 @@ def test_verifier_status_mapping(db, result, state):
     assert got == state and note.startswith("bulko:")
 
 
-def test_verifier_unknown_is_free_and_402_stops_the_run(db):
+def test_verifier_counts_every_submitted_check_and_402_stops_the_run(db):
     f = FakeBulko()
     f.verify["u@co.test"] = (200, {"status": "unknown"})
     f.verify["p@co.test"] = (402, {"code": "insufficient_credits", "message": "need 1"})
     f.verify["t@co.test"] = (503, {"code": "verification_error", "message": "try later"})
     bk.set_approval(db, by="alan", max_checks=5, note="t")
     v = bk.BulkoVerifier(db, _api(f))
-    assert v.check("u@co.test")[0] == "unknown" and v.remaining() == 5       # unknown is refunded
-    assert v.check("t@co.test") is None and v.remaining() == 5
+    # Bulko refunds unknown, but our approved number counts every submitted
+    # check, refunded or unanswered (Alan, 12/24).
+    assert v.check("u@co.test")[0] == "unknown" and v.remaining() == 4
+    assert v.check("t@co.test") is None and v.remaining() == 3
     with pytest.raises(bk.VerifierStop):
         v.check("p@co.test")
 

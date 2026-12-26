@@ -653,6 +653,11 @@ def approve_batch(db, batch_id: str, *, by: str) -> HoaBatch:
             reasons.append("every pilot contact has to be reviewed one by one first")
         if len(keep) > 15:
             reasons.append("a pilot is at most 15 contacts")
+        from services.hoa_pipeline import pilot_minimum
+        need = pilot_minimum(db)
+        if keep and len(keep) < need:
+            reasons.append(f"a pilot needs at least {need} contacts ({len(keep)} here); "
+                           "only Alan's typed, audited pilot-minimum change lowers that")
     for m in keep:
         c = db.get(HoaContact, m.contact_id)
         a = db.get(HoaAssociation, m.association_id) if m.association_id else None
@@ -662,7 +667,12 @@ def approve_batch(db, batch_id: str, *, by: str) -> HoaBatch:
     if reasons:
         raise Blocked(reasons)
     ts = now_iso()
-    b.status, b.approved_by, b.approved_at = "approved", by, ts
+    # One conditional UPDATE: of two approvals at the same moment, one wins.
+    if db.query(HoaBatch).filter(HoaBatch.id == b.id, HoaBatch.status == "draft").update(
+            {"status": "approved", "approved_by": by, "approved_at": ts}, synchronize_session=False) != 1:
+        db.rollback()
+        raise Blocked(["batch is not a draft (approved or cancelled at the same moment)"])
+    db.refresh(b)
     for m in keep:
         c = db.get(HoaContact, m.contact_id)
         c.send_approved, c.approved_by, c.approved_at = 1, by, ts
@@ -1403,9 +1413,11 @@ def pilot_preview(db, size: int = 15) -> dict:
         if c.org_id and c.name:
             people_busy.add((c.org_id, c.name.strip().lower()))
     n = len(picked)
-    return {"would_pick": n, "campaign_A": sum(1 for p in picked if p["campaign"] == "A_community_manager"),
+    from services.hoa_pipeline import pilot_minimum
+    need = pilot_minimum(db)
+    return {"would_pick": n, "pilot_minimum": need, "campaign_A": sum(1 for p in picked if p["campaign"] == "A_community_manager"),
             "campaign_B": sum(1 for p in picked if p["campaign"] == "B_mgmt_company"), "picked": picked,
             "eligible_before_dedupe": len(rows), "held_by_reason": dict(held), "skipped": dict(skipped),
-            "enough_for_pilot": n >= 10,
-            "note": ("Fewer than 10 appropriate contacts: do not launch; widen approved discovery instead."
-                     if n < 10 else "Enough for a 10-15 pilot; Alan still reviews each one.")}
+            "enough_for_pilot": n >= need,
+            "note": (f"Fewer than {need} appropriate contacts: do not launch; widen approved discovery instead."
+                     if n < need else f"Enough for a {need}-15 pilot; Alan still reviews each one.")}

@@ -1478,9 +1478,205 @@ def run_validation(limit: int = 10, user: dict = Depends(require_admin)):
     from services import hoa_bulko
     db = get_db()
     try:
+        from services import hoa_pipeline as pl
+        if not pl.verify_live(db) or pl.halted(db):
+            raise HTTPException(409, pl.halted(db) or "live verification is off (Sourcing tab, needs Alan's typed approval)")
         v = hoa_bulko.BulkoVerifier(db)
         if not v.configured:
             raise HTTPException(409, "needs HOA_BULKO_VERIFY_API_KEY on the server and a written approval with a cap")
         return disc.validate_pending(db, v, limit=max(1, min(limit, 100)), by=_who(user))
     finally:
         db.close()
+
+
+# ── Sourcing pipeline (handoff 2026-12-25): review, verification ledger ──
+# Every route here is admin-only. None sends email, enrolls anyone or buys
+# credits; the one provider call (submit/poll/reconcile) needs live
+# verification turned on with Alan's typed sentence.
+from fastapi.responses import PlainTextResponse  # noqa: E402
+
+from services import hoa_pipeline as pl  # noqa: E402
+
+
+def _pl(fn):
+    db = get_db()
+    try:
+        return fn(db)
+    except pl.PipelineBlocked as e:
+        db.rollback()
+        raise HTTPException(409, "; ".join(e.reasons))
+    finally:
+        db.close()
+
+
+def _verify_api():
+    from services.hoa_bulko import BulkoApi
+    from services.hoa_transport import env
+    key = env("HOA_BULKO_VERIFY_API_KEY")
+    return BulkoApi(key) if key else None
+
+
+@router.get("/sourcing")
+def get_sourcing(user: dict = Depends(require_admin)):
+    """Funnel, flags, policy and one row per contact with why it is there."""
+    return _pl(pl.overview)
+
+
+class ReviewDecisionIn(BaseModel):
+    decision: str
+    reason: str
+    inbox_reason: str = ""
+    source_url: str = ""
+    source_checked_at: str = ""
+
+
+@router.post("/sourcing/contacts/{cid}/review")
+def post_review(cid: str, body: ReviewDecisionIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.review_contact(db, cid, by=_who(user), decision=body.decision, reason=body.reason,
+                                            inbox_reason=body.inbox_reason, source_url=body.source_url,
+                                            source_checked_at=body.source_checked_at))
+
+
+@router.get("/sourcing/verify/plan")
+def get_verify_plan(user: dict = Depends(require_admin)):
+    return _pl(pl.verify_plan)
+
+
+@router.get("/sourcing/verify/jobs")
+def get_verify_jobs(user: dict = Depends(require_admin)):
+    return _pl(pl.jobs)
+
+
+class VerifyJobIn(BaseModel):
+    contact_ids: list[str]
+    credit_cap: int
+    note: str = ""
+    reverify_ids: list[str] = []
+
+
+@router.post("/sourcing/verify/jobs")
+def post_verify_job(body: VerifyJobIn, user: dict = Depends(require_admin)):
+    """Authorize a job (no provider call). The same addresses again return the
+    existing job."""
+    def run(db):
+        j, created = pl.create_job(db, body.contact_ids, by=_who(user), credit_cap=body.credit_cap, note=body.note,
+                                   reverify_ids=body.reverify_ids)
+        return {"job_id": j.id, "created": created, "status": j.status, "members": j.member_count}
+    return _pl(run)
+
+
+@router.get("/sourcing/verify/jobs/{jid}/upload.csv", response_class=PlainTextResponse)
+def get_verify_upload(jid: str, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.job_emails_csv(db, jid))
+
+
+class ManualSubmittedIn(BaseModel):
+    provider_job_id: str
+
+
+@router.post("/sourcing/verify/jobs/{jid}/manual-submitted")
+def post_manual_submitted(jid: str, body: ManualSubmittedIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: {"status": pl.mark_manual_submitted(db, jid, by=_who(user),
+                                                              provider_job_id=body.provider_job_id).status})
+
+
+class ResultsCsvIn(BaseModel):
+    csv: str
+    provider_job_id: str = ""
+
+
+@router.post("/sourcing/verify/jobs/{jid}/results-csv")
+def post_results_csv(jid: str, body: ResultsCsvIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.import_results_csv(db, jid, body.csv, by=_who(user),
+                                                provider_job_id=body.provider_job_id))
+
+
+class ReasonIn(BaseModel):
+    reason: str = ""
+
+
+@router.post("/sourcing/verify/jobs/{jid}/cancel")
+def post_cancel_job(jid: str, body: ReasonIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: {"status": pl.cancel_job(db, jid, by=_who(user), reason=body.reason).status})
+
+
+@router.post("/sourcing/verify/jobs/{jid}/submit")
+def post_submit_job(jid: str, user: dict = Depends(require_admin)):
+    return _pl(lambda db: {"status": pl.submit_job(db, jid, _verify_api(), by=_who(user)).status})
+
+
+@router.post("/sourcing/verify/jobs/{jid}/poll")
+def post_poll_job(jid: str, user: dict = Depends(require_admin)):
+    def run(db):
+        if not pl.verify_live(db):
+            raise pl.PipelineBlocked("live verification is off")
+        return pl.poll_job(db, jid, _verify_api(), by=_who(user))
+    return _pl(run)
+
+
+@router.post("/sourcing/verify/jobs/{jid}/reconcile")
+def post_reconcile_job(jid: str, user: dict = Depends(require_admin)):
+    def run(db):
+        if not pl.verify_live(db):
+            raise pl.PipelineBlocked("live verification is off")
+        return {"status": pl.reconcile_job(db, jid, _verify_api(), by=_who(user)).status}
+    return _pl(run)
+
+
+class CandidatesIn(BaseModel):
+    rows: list[dict]
+    apply: bool = False
+
+
+@router.post("/sourcing/candidates")
+def post_candidates(body: CandidatesIn, user: dict = Depends(require_admin)):
+    """Dry run by default: every row gets a decision and a reason."""
+    if len(body.rows) > 200:
+        raise HTTPException(400, "at most 200 rows at a time")
+    return _pl(lambda db: pl.import_candidates(db, body.rows, by=_who(user), apply=body.apply))
+
+
+class PolicyIn(BaseModel):
+    changes: dict
+
+
+@router.put("/sourcing/policy")
+def put_policy(body: PolicyIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.set_policy(db, body.changes, by=_who(user)))
+
+
+class KillIn(BaseModel):
+    on: bool
+    reason: str = ""
+
+
+@router.post("/sourcing/kill")
+def post_kill(body: KillIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.set_kill(db, body.on, by=_who(user), reason=body.reason))
+
+
+class LiveIn(BaseModel):
+    on: bool
+    confirm: str = ""
+
+
+@router.post("/sourcing/verify-live")
+def post_verify_live(body: LiveIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.set_verify_live(db, body.on, by=_who(user), confirm=body.confirm))
+
+
+class PilotMinIn(BaseModel):
+    value: int
+    confirm: str
+    note: str = ""
+
+
+@router.get("/sourcing/pilot-minimum")
+def get_pilot_minimum(user: dict = Depends(require_admin)):
+    """What a smaller pilot (e.g. six) still needs. Changes nothing."""
+    return _pl(pl.pilot_minimum_readiness)
+
+
+@router.post("/sourcing/pilot-minimum")
+def post_pilot_minimum(body: PilotMinIn, user: dict = Depends(require_admin)):
+    return _pl(lambda db: pl.set_pilot_minimum(db, body.value, by=_who(user), confirm=body.confirm, note=body.note))

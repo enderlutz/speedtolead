@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import uuid
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from hoa_models import (
     HoaAssociation, HoaAuditLog, HoaContact, HoaContactLink, HoaMgmtOrg, HoaOpportunity, HoaSuppression,
@@ -73,6 +73,9 @@ REASONS = {
     "mailbox_invalid": "Mailbox does not exist",
     "personal_mailbox_needs_review": "Personal/free-mail address: needs review",
     "inappropriate_mailbox": "Not an appropriate professional mailbox",
+    # Sourcing pipeline (2026-12-25)
+    "mailbox_check_stale": "Mailbox check is older than the freshness window: re-check needs a new approved job",
+    "qualification_rejected": "A reviewer rejected this channel for a vendor introduction",
 }
 REQUIRE_VALIDATION = "hoa_require_mailbox_validation"   # "1" (default) = unknown mailboxes are held
 COMMUNITY_REASONS = {
@@ -112,38 +115,81 @@ def syntax_ok(email: str | None) -> bool:
     return bool(email) and len(email) <= 254 and bool(EMAIL_RE.match(email.strip().lower()))
 
 
+DNS_TO_DOMAIN_CHECK = {"mx_ok": "mx_ok", "implicit_mx": "mx_ok", "null_mx": "no_mx", "nxdomain": "no_mx",
+                       "no_mail_route": "no_mx", "bad_domain": "no_mx", "temp_error": "error",
+                       "unchecked": "unchecked"}
+
+
+def _dig(exe: str, rtype: str, domain: str) -> tuple[str, list[str]] | None:
+    """(status, answer lines) from one `dig` query, or None if dig failed."""
+    try:
+        out = subprocess.run([exe, "+noall", "+comments", "+answer", "+time=3", "+tries=1", rtype, domain],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    m = re.search(r"status: ([A-Z]+)", out.stdout)
+    answers = [ln for ln in out.stdout.splitlines() if ln.strip() and not ln.startswith(";")]
+    rr = []
+    for ln in answers:
+        parts = ln.split()
+        if len(parts) >= 5 and parts[3].upper() == rtype:
+            rr.append(" ".join(parts[4:]))
+    return (m.group(1) if m else ""), rr
+
+
+def dns_detail(domain: str, query=None) -> str:
+    """Free DNS mail-routing check (RFC 5321 s5.1). Contacts nobody, never
+    probes SMTP. Returns:
+      mx_ok        at least one real MX
+      null_mx      only "0 ." (RFC 7505: the domain refuses mail)
+      implicit_mx  no MX but an A/AAAA record (RFC 5321 fallback)
+      no_mail_route  domain exists, no MX and no A/AAAA
+      nxdomain     the domain does not exist
+      temp_error   SERVFAIL / timeout / dig failed: try again later
+      bad_domain   not a syntactically valid domain
+      unchecked    no `dig` on this machine
+    `query(rtype, domain)` -> (status, rr list) | None lets tests inject DNS."""
+    domain = (domain or "").strip().lower()
+    try:
+        domain = domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        return "bad_domain"
+    if not DOMAIN_RE.match(domain):
+        return "bad_domain"
+    if query is None:
+        exe = shutil.which("dig")
+        if not exe:
+            return "unchecked"
+        query = lambda rtype, d: _dig(exe, rtype, d)  # noqa: E731
+    mx = query("MX", domain)
+    if mx is None:
+        return "temp_error"
+    status, rr = mx
+    if status == "NXDOMAIN":
+        return "nxdomain"
+    if status not in ("NOERROR", ""):
+        return "temp_error"
+    real = [r for r in rr if r.strip() not in ("0 .", "0 ")]
+    if real:
+        return "mx_ok"
+    if rr:
+        return "null_mx"
+    for rtype in ("A", "AAAA"):
+        a = query(rtype, domain)
+        if a is None or a[0] not in ("NOERROR", ""):
+            return "temp_error"
+        if a[1]:
+            return "implicit_mx"
+    return "no_mail_route"
+
+
 def dig_mx(domain: str) -> str:
     """Free DNS lookup: does this domain accept mail (MX, or an A record as
     the implicit MX)? Contacts nobody. Returns mx_ok | no_mx | error |
-    unchecked (no `dig` on this machine)."""
-    domain = (domain or "").strip().lower()
-    if not DOMAIN_RE.match(domain):
-        return "no_mx"
-    exe = shutil.which("dig")
-    if not exe:
-        return "unchecked"
-
-    def q(rtype: str) -> list[str] | None:
-        try:
-            out = subprocess.run([exe, "+short", "+time=3", "+tries=1", rtype, domain],
-                                 capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if out.returncode != 0:
-            return None
-        return [ln for ln in out.stdout.splitlines() if ln.strip() and not ln.startswith(";")]
-
-    mx = q("MX")
-    if mx is None:
-        return "error"
-    if any(not ln.strip().endswith(" .") for ln in mx):   # "0 ." = null MX: refuses mail
-        return "mx_ok"
-    if mx:
-        return "no_mx"
-    a = q("A")
-    if a is None:
-        return "error"
-    return "mx_ok" if a else "no_mx"
+    unchecked (no `dig` on this machine). Detail: dns_detail()."""
+    return DNS_TO_DOMAIN_CHECK.get(dns_detail(domain), "error")
 
 
 def check_domains(db, checker=dig_mx, by: str = "system", commit: bool = True) -> dict:
@@ -254,6 +300,10 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
             reasons.append("personal_mailbox_needs_review")
         elif mv != "valid" and ctx.get("require_validation", True):
             reasons.append("mailbox_not_validated")
+        elif mv == "valid" and _stale(c.mailbox_validated_at, ctx.get("verify_fresh_days") or 0, ctx.get("now")):
+            reasons.append("mailbox_check_stale")
+    if c.id in ctx.get("rejected", ()):
+        reasons.append("qualification_rejected")
     if c.suppressed or (c.email_norm and c.email_norm in ctx["suppressed"]):
         reasons.append("suppressed")
     if c.verification_status in ("wrong_person", "stale"):
@@ -309,6 +359,20 @@ def classify(db, c: HoaContact, *, ctx: dict | None = None) -> dict:
             "source_use": su, "channel_purpose": cp}
 
 
+def _stale(at: str, days: int, now: datetime | None = None) -> bool:
+    """True when a dated result is older than `days`. An undated legacy result
+    is not called stale here (it is reported by the pipeline view instead)."""
+    if not at or days <= 0:
+        return False
+    try:
+        t = datetime.fromisoformat(at.replace("Z", "+00:00"))
+    except ValueError:
+        return True                                  # unreadable date: treat as stale (fail closed)
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t < (now or datetime.now(timezone.utc)) - timedelta(days=days)
+
+
 def _client_mgmt(db) -> dict:
     from services.hoa_clients import client_mgmt
     return client_mgmt(db)
@@ -327,7 +391,24 @@ def _context(db) -> dict:
             "opp_assoc": opp_assoc, "opp_contacts": opp_contacts, "links": links, "assoc": assoc,
             "orgs": {o.id: o for o in db.query(HoaMgmtOrg)},
             "client_mgmt": _client_mgmt(db),
-            "suppressed": {s.email_norm for s in db.query(HoaSuppression)}}
+            "suppressed": {s.email_norm for s in db.query(HoaSuppression)},
+            "verify_fresh_days": _verify_fresh_days(db),
+            "rejected": _rejected_contacts(db)}
+
+
+def _verify_fresh_days(db) -> int:
+    from services.hoa_pipeline import policy
+    return int(policy(db)["verify_fresh_days"])
+
+
+def _rejected_contacts(db) -> set[str]:
+    """Contacts whose NEWEST reviewer decision is reject."""
+    from hoa_models import HoaQualificationReview
+    latest: dict[str, tuple[str, str]] = {}
+    for r in db.query(HoaQualificationReview).all():
+        if r.contact_id not in latest or r.at >= latest[r.contact_id][0]:
+            latest[r.contact_id] = (r.at, r.decision)
+    return {cid for cid, (_, d) in latest.items() if d == "reject"}
 
 
 # ── Screening run ────────────────────────────────────────────────────────

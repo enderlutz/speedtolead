@@ -416,9 +416,23 @@ def _unchecked(db):
             .order_by(HoaContact.created_at, HoaContact.id))
 
 
+def _skip_with_review(c, reviews) -> str:
+    """_check_skip plus the reviewer gate (2026-12-25): a newly sourced
+    contact needs a reviewer's approval before any paid mailbox check."""
+    why = _check_skip(c)
+    if why:
+        return why
+    r = reviews.get(c.id)
+    if r is None or r.decision != "approve":
+        return "awaiting_reviewer_approval"
+    return ""
+
+
 def validation_queue(db) -> list:
     """Contacts a paid mailbox check may be spent on, in a repeatable order."""
-    return [c for c in _unchecked(db).all() if not _check_skip(c)]
+    from services.hoa_pipeline import latest_reviews
+    reviews = latest_reviews(db)
+    return [c for c in _unchecked(db).all() if not c.mailbox_validation_source and not _skip_with_review(c, reviews)]
 
 
 def validation_plan(db) -> dict:
@@ -426,9 +440,11 @@ def validation_plan(db) -> dict:
     out and why, and the most credits it could use (1 per address; Bulko
     refunds 'unknown'). Sends nothing anywhere."""
     from collections import Counter
-    rows = _unchecked(db).all()
-    skipped = Counter(r for r in (_check_skip(c) for c in rows) if r)
-    q = [c for c in rows if not _check_skip(c)]
+    from services.hoa_pipeline import latest_reviews
+    reviews = latest_reviews(db)
+    rows = [c for c in _unchecked(db).all() if not c.mailbox_validation_source]   # unknown results are never re-checked
+    skipped = Counter(r for r in (_skip_with_review(c, reviews) for c in rows) if r)
+    q = [c for c in rows if not _skip_with_review(c, reviews)]
     emails = sorted({c.email_norm for c in q})
     return {"contacts": len(q), "unique_emails": len(emails), "max_credits": len(emails),
             "skipped_excluded": skipped.get("excluded", 0), "skipped": dict(skipped), "emails": emails}
@@ -440,6 +456,9 @@ def validate_pending(db, validator, *, limit: int = 25, by: str = "system") -> d
     cap the run with remaining() and stop it by raising."""
     if not getattr(validator, "configured", False):
         return {"ran": False, "why": "no approved mailbox validator"}
+    from services.hoa_pipeline import halted
+    if halted(db):
+        return {"ran": False, "why": halted(db)}          # stop button: no new checks at all
     rem = getattr(validator, "remaining", None)
     if rem is not None:
         limit = min(limit, int(rem()))
@@ -447,6 +466,9 @@ def validate_pending(db, validator, *, limit: int = 25, by: str = "system") -> d
     if limit <= 0:
         return {**out, "stopped": "approved budget used up"}
     for c in validation_queue(db)[:limit]:
+        if halted(db):
+            out["stopped"] = halted(db)
+            break
         try:
             res = validator.check(c.email_norm)
         except Exception as e:  # noqa: BLE001 - out of credits / rate limit / bad key: stop, don't guess

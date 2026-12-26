@@ -19,6 +19,20 @@ from services import hoa_transport as tr
 from services import hoa_unsubscribe as unsub
 from test_hoa_phase2 import ADMIN, IDENT, MON, SECRET, VA, FakeMailbox, _hoa_with_contact, _reply
 
+
+
+
+@pytest.fixture(autouse=True)
+def _small_test_pilots(request):
+    """These tests build 1-7 person pilots to exercise sending. The real
+    minimum (10, services/hoa_pipeline.py) is tested in test_hoa_sourcing.py."""
+    if "db" in request.fixturenames:
+        import json as _json
+        from services import hoa_pipeline as _pl
+        _db = request.getfixturevalue("db")
+        _pl._set(_db, _pl.PILOT_MIN_KEY, _json.dumps({"value": 1, "by": "test"}))
+        _db.commit()
+
 OWNER = "owner.inbox@example.test"
 
 
@@ -124,6 +138,7 @@ def test_hard_bounce_on_an_owner_test_suppresses_the_address(db, monkeypatch):
 def test_owner_test_route_is_admin_only_and_needs_the_typed_words(db, monkeypatch):
     import api.hoa as api_hoa
     _ready(db, monkeypatch)
+    monkeypatch.setattr(ot, "_clock", lambda: MON)       # pinned: the route has no `now` of its own
     app = FastAPI()
     app.include_router(api_hoa.router, prefix="/api")
     who = {"u": VA}
@@ -394,3 +409,20 @@ def test_owner_test_still_needs_the_relay_the_sender_details_and_a_working_day(d
         with pytest.raises(ot.OwnerTestRefused, match="holiday"):
             ot.send(db, OWNER, by="alan", now=day)
     assert fake.rcpts == [] and db.query(hm.HoaOutreachEvent).count() == 0
+
+
+def test_owner_test_route_still_refuses_on_a_holiday(db, monkeypatch):
+    """The test clock only pins the date; the holiday rule is unchanged."""
+    from datetime import datetime, timezone
+    import api.hoa as api_hoa
+    _ready(db, monkeypatch)
+    app = FastAPI()
+    app.include_router(api_hoa.router, prefix="/api")
+    app.dependency_overrides[get_current_user] = lambda: ADMIN
+    c = TestClient(app)
+    body = {"to": OWNER, "confirmation": f"Send one HOA test email to {OWNER}"}
+    for day in (datetime(2026, 12, 25, 16, tzinfo=timezone.utc), datetime(2027, 1, 1, 16, tzinfo=timezone.utc)):
+        monkeypatch.setattr(ot, "_clock", lambda d=day: d)
+        r = c.post("/api/hoa/owner-test/send", json=body)
+        assert r.status_code == 409 and "holiday" in r.json()["detail"]
+    assert db.query(hm.HoaOutreachEvent).count() == 0

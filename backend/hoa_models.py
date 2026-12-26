@@ -626,3 +626,69 @@ class HoaFetchCache(Base):
     status = Column(Integer, default=0)
     fetched_at = Column(Text, default="")
     body = Column(Text, default="")               # page text, capped
+
+
+# ── Sourcing pipeline (2026-12-25 handoff): review, verification ledger ──
+
+class HoaQualificationReview(Base):
+    """A reviewer's decision that a published channel is (or is not) right for
+    a vendor introduction. Kept apart from mailbox status: a valid mailbox
+    never implies this, and this never implies a valid mailbox. Newest row wins."""
+    __tablename__ = "hoa_qualification_reviews"
+    __table_args__ = (Index("idx_hoa_qreview_contact", "contact_id", "at"),)
+
+    id = Column(Text, primary_key=True)
+    contact_id = Column(Text, nullable=False)
+    decision = Column(Text, nullable=False)        # approve | reject | defer
+    reason = Column(Text, default="")
+    source_url = Column(Text, default="")          # evidence the reviewer looked at
+    source_checked_at = Column(Text, default="")
+    by = Column(Text, default="")
+    at = Column(Text, nullable=False)
+
+
+class HoaVerifyJob(Base):
+    """One authorized mailbox-verification batch (the operation ledger).
+    Created with a fixed member list; submitted at most once; results applied
+    at most once. Never resubmitted after an uncertain submission."""
+    __tablename__ = "hoa_verify_jobs"
+    __table_args__ = (UniqueConstraint("idem_key", name="uq_hoa_verify_idem"),)
+
+    id = Column(Text, primary_key=True)
+    idem_key = Column(Text, nullable=False)        # sha256 of the sorted addresses
+    status = Column(Text, default="authorized")    # authorized | submitting | submitted | uncertain | completed | applied | failed | cancelled
+    method = Column(Text, default="")              # api | dashboard_csv
+    provider = Column(Text, default="bulko")
+    provider_job_id = Column(Text, default="")
+    member_count = Column(Integer, default=0)
+    credit_cap = Column(Integer, default=0)
+    credits_charged = Column(Integer, default=0)   # every submitted address counts (refunds noted, never subtracted)
+    credits_refunded = Column(Integer, default=0)
+    authorized_by = Column(Text, default="")
+    authorized_at = Column(Text, default="")
+    submitted_by = Column(Text, default="")
+    submitted_at = Column(Text, default="")
+    applied_by = Column(Text, default="")
+    applied_at = Column(Text, default="")
+    result_counts_json = Column(Text, default="{}")
+    last_error = Column(Text, default="")
+    note = Column(Text, default="")
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class HoaVerifyMember(Base):
+    """One address in one verification job, with the provider's raw answer."""
+    __tablename__ = "hoa_verify_members"
+    __table_args__ = (UniqueConstraint("job_id", "email_norm", name="uq_hoa_verify_member"),
+                      Index("idx_hoa_verify_member_contact", "contact_id"))
+
+    id = Column(Text, primary_key=True)
+    job_id = Column(Text, nullable=False)
+    contact_id = Column(Text, nullable=False)
+    email_norm = Column(Text, nullable=False)
+    provider_status = Column(Text, default="")     # valid | invalid | accept_all | unknown | <unsupported>
+    provider_reason = Column(Text, default="")
+    provider_flags = Column(Text, default="")
+    mapped_state = Column(Text, default="")        # what we recorded on the contact
+    applied = Column(Integer, default=0)

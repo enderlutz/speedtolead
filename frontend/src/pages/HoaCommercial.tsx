@@ -12,19 +12,21 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
+import { HoaSourcingPanel } from "@/components/HoaSourcingPanel";
 import {
   getCurrentUser, hoaApi, type HoaAssociation, type HoaAssociationDetail, type HoaBatch, type HoaContact,
   type HoaOpportunity, type HoaOrg, type HoaPreview, type HoaSummary, type HoaTask,
 } from "@/lib/api";
 import { cn, errMessage } from "@/lib/utils";
 
-type Tab = "overview" | "communities" | "discovery" | "companies" | "contacts" | "batches" | "tasks" | "pipeline" | "outreach";
+type Tab = "overview" | "communities" | "discovery" | "companies" | "contacts" | "sourcing" | "batches" | "tasks" | "pipeline" | "outreach";
 const TABS: HubTab<Tab>[] = [
   { key: "overview", label: "Overview", icon: ShieldCheck, hint: "Counts, holds, planning" },
   { key: "communities", label: "Communities", icon: Building2, hint: "The registry, screened" },
   { key: "discovery", label: "Discovery", icon: Compass, hint: "Communities still needing a contact" },
   { key: "companies", label: "Management companies", icon: Users, hint: "One conversation per company" },
   { key: "contacts", label: "Contacts", icon: Mail, hint: "Eligible, held or excluded, with the reason" },
+  { key: "sourcing", label: "Sourcing", icon: Search, hint: "Review, mailbox checks, exceptions" },
   { key: "batches", label: "Batches", icon: Layers, hint: "Pilot first, Alan reviews every contact" },
   { key: "tasks", label: "Tasks", icon: ClipboardList, hint: "Replies first" },
   { key: "pipeline", label: "Pipeline", icon: KanbanSquare, hint: "Only after a reply" },
@@ -36,6 +38,7 @@ const NOTE: Record<Tab, string> = {
   discovery: "Contacts come only from allowed public business sources, with the page and date. Never guessed.",
   companies: "A manager of many HOAs gets one conversation, unless Alan says the managers work on their own.",
   contacts: "Screening is automatic. Every hold or exclusion says why, and most holds can be fixed here.",
+  sourcing: "People act only on exceptions and approvals. Nothing here sends email or enrolls anyone; live Bulko checks need Alan's typed OK.",
   batches: "Pilot: 10–15 contacts. Alan checks each one, then types the approval. Enrolling still sends nothing while the switches are off.",
   tasks: "A positive reply is answered within one business day, by a person.",
   pipeline: "Opened after a real conversation. Values stay empty until quoted.",
@@ -1185,6 +1188,7 @@ export default function HoaCommercial() {
           {tab === "discovery" ? <Discovery onOpen={setOpenId} /> : null}
           {tab === "companies" ? <Companies orgs={orgs} reload={() => void load()} /> : null}
           {tab === "contacts" ? <Contacts onPreview={(c) => showPreview(c)} /> : null}
+          {tab === "sourcing" ? <HoaSourcingPanel /> : null}
           {tab === "batches" ? <Batches reload={() => void load()} onPreviewRaw={(id, k, a, cu) => void previewRaw(id, k, a, cu)} /> : null}
           {tab === "tasks" ? <Tasks onOpen={setOpenId} /> : null}
           {tab === "pipeline" ? <Pipeline /> : null}

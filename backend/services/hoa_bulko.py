@@ -32,7 +32,12 @@ from services.hoa_eligibility import audit, now_iso
 BASE_URL = "https://bulko.io/api/v1"
 SMTP_HOST, SMTP_PORT, SMTP_TLS = "smtp.bulko.io", 587, "starttls"
 EVENTS_CURSOR = "bulko_events_since"
-APPROVAL_KEY = "hoa_validation_approval"
+# v2 (2026-12-25): the budget moved to a new key so code from before this
+# change (which never counted refunded unknowns and knows nothing of the
+# reviewer gate or the kill switch) finds NO approval after a rollback and
+# cannot spend anything. The old key is written as a zero-budget tombstone.
+APPROVAL_KEY = "hoa_validation_approval_v2"
+LEGACY_APPROVAL_KEY = "hoa_validation_approval"
 ACCEPTED_STATUSES = {"queued", "delivered", "deferred", "bounced", "complained"}
 
 
@@ -97,9 +102,28 @@ class BulkoApi:
             offset += page_size
         return out
 
-    # ── the one POST, separate key ─────────────────────────────────────
+    # ── verification: POSTs, separate FULL key ─────────────────────────
+    # Bulko openapi (read 2026-12-25): POST /verify, POST /verify/jobs
+    # {name, emails} -> 201 {job}; GET /verify/jobs/{id}; GET
+    # /verify/jobs/{id}/results?page=&per_page= (<=1000); GET /verify/jobs
+    # (last 100). 1 credit per unique address, unknown refunded, 402
+    # insufficient_credits, 429 rate_limited (60/min), 503 verification_error.
+    # No verification webhook and no Idempotency-Key are documented, so a job
+    # is matched back by the name we give it (services/hoa_pipeline.py).
     def verify(self, email: str) -> dict:
         return self._call("POST", "/verify", body={"email": email})
+
+    def create_verify_job(self, *, name: str, emails: list[str]) -> dict:
+        return self._call("POST", "/verify/jobs", body={"name": name, "emails": list(emails)})
+
+    def verify_job(self, job_id: str) -> dict:
+        return self._call("GET", f"/verify/jobs/{job_id}")
+
+    def verify_job_results(self, job_id: str, *, page: int = 1, per_page: int = 500) -> dict:
+        return self._call("GET", f"/verify/jobs/{job_id}/results", params={"page": page, "per_page": per_page})
+
+    def list_verify_jobs(self) -> dict:
+        return self._call("GET", "/verify/jobs")
 
 
 # ── Message lookup + event backfill (missed webhooks) ────────────────────
@@ -202,6 +226,15 @@ class VerifierStop(Exception):
 STATUS_MAP = {"valid": "valid", "accept_all": "catch_all", "invalid": "invalid", "unknown": "unknown"}
 
 
+def _ledger_used(db) -> int:
+    """Credits recorded on verification jobs: a floor the approval counter
+    can never go below, so editing or resetting the counter frees nothing."""
+    from sqlalchemy import func
+
+    from hoa_models import HoaVerifyJob
+    return int(db.query(func.coalesce(func.sum(HoaVerifyJob.credits_charged), 0)).scalar() or 0)
+
+
 def approval(db) -> dict:
     from database import SystemConfig
     row = db.get(SystemConfig, APPROVAL_KEY)
@@ -210,27 +243,62 @@ def approval(db) -> dict:
     except ValueError:
         d = {}
     ok = bool(d.get("approved_by")) and int(d.get("max_checks") or 0) > 0
-    used = int(d.get("used") or 0)
+    used = max(int(d.get("used") or 0), _ledger_used(db))
     return {**d, "approved": ok, "used": used, "remaining": max(0, int(d.get("max_checks") or 0) - used) if ok else 0}
+
+
+def _tombstone_legacy(db) -> None:
+    from database import SystemConfig
+    v = json.dumps({"approved_by": "", "max_checks": 0, "used": 0, "superseded_by": APPROVAL_KEY,
+                    "note": "moved to hoa_validation_approval_v2 on 2026-12-25"})
+    row = db.get(SystemConfig, LEGACY_APPROVAL_KEY)
+    if row is None:
+        db.add(SystemConfig(key=LEGACY_APPROVAL_KEY, value=v, updated_at=now_iso()))
+    else:
+        row.value, row.updated_at = v, now_iso()
 
 
 def set_approval(db, *, by: str, max_checks: int, note: str) -> dict:
     """Alan's written OK to send contact emails to Bulko for checking, with
-    a hard cap on how many. Raising the cap is a new approval."""
+    a hard cap on how many. Raising the cap is a new approval; the count of
+    checks already used always carries over (never reset)."""
     from database import SystemConfig
     if not (by or "").strip() or not (note or "").strip() or int(max_checks) <= 0:
         raise ValueError("who, a note and a positive max are required")
+    row = lock_approval(db)
     cur = approval(db)
     d = {"approved_by": by, "approved_at": now_iso(), "max_checks": int(max_checks),
          "used": cur.get("used", 0), "note": note.strip()[:300]}
-    row = db.get(SystemConfig, APPROVAL_KEY)
     if row is None:
         db.add(SystemConfig(key=APPROVAL_KEY, value=json.dumps(d), updated_at=now_iso()))
     else:
         row.value, row.updated_at = json.dumps(d), now_iso()
+    _tombstone_legacy(db)
     audit(db, by, "validation_approval", "", max_checks=int(max_checks), note=note[:200])
     db.commit()
     return approval(db)
+
+
+def lock_approval(db):
+    """The approval row, locked until commit (SELECT ... FOR UPDATE on
+    PostgreSQL; SQLite serialises writers anyway)."""
+    from database import SystemConfig
+    return db.query(SystemConfig).filter(SystemConfig.key == APPROVAL_KEY).with_for_update().first()
+
+
+def charge(db, n: int) -> None:
+    """Take n checks from the approved number, atomically. Raises
+    VerifierStop when there is no approval or not enough left. The caller
+    commits (the lock is held until then)."""
+    row = lock_approval(db)
+    ap = approval(db)
+    if row is None or not ap["approved"]:
+        raise VerifierStop("no written verification approval with a budget")
+    if ap["remaining"] < n:
+        raise VerifierStop(f"approved verification budget has {ap['remaining']} left, {n} needed")
+    d = json.loads(row.value)
+    d["used"] = ap["used"] + n
+    row.value, row.updated_at = json.dumps(d), now_iso()
 
 
 class BulkoVerifier:
@@ -245,17 +313,17 @@ class BulkoVerifier:
         return approval(self._db)["remaining"]
 
     def _charge(self) -> None:
-        from database import SystemConfig
-        row = self._db.get(SystemConfig, APPROVAL_KEY)
-        d = json.loads(row.value)
-        d["used"] = int(d.get("used") or 0) + 1
-        row.value, row.updated_at = json.dumps(d), now_iso()
+        charge(self._db, 1)                   # atomic: locked row, re-checked, then committed
         self._db.commit()
 
     def check(self, email: str) -> tuple[str, str] | None:
         """(state, source note) or None (temporary: leave unknown, no charge)."""
         if self.remaining() <= 0:
             raise VerifierStop("approved verification budget used up")
+        # Every submitted check counts against the approved number, including
+        # ones Bulko refunds (unknown) and ones whose answer never arrives
+        # (Alan, 12/24: "count every submitted check"). Charged BEFORE the call.
+        self._charge()
         try:
             d = self.api.verify(email)
         except BulkoError as e:
@@ -273,8 +341,6 @@ class BulkoVerifier:
             state = "invalid"
         elif "free" in flags and state in ("valid", "catch_all"):
             state = "personal"               # free-mail = a person's own box: held
-        if status != "unknown":
-            self._charge()                   # unknown is refunded by Bulko
         note = f"bulko:{status}" + (f" flags={','.join(sorted(flags))}" if flags else "")
         return state, note
 

@@ -30,6 +30,20 @@ from services import hoa_transport as tr
 from services import hoa_unsubscribe as unsub
 from services import hoa_worker
 
+
+
+
+@pytest.fixture(autouse=True)
+def _small_test_pilots(request):
+    """These tests build 1-7 person pilots to exercise sending. The real
+    minimum (10, services/hoa_pipeline.py) is tested in test_hoa_sourcing.py."""
+    if "db" in request.fixturenames:
+        import json as _json
+        from services import hoa_pipeline as _pl
+        _db = request.getfixturevalue("db")
+        _pl._set(_db, _pl.PILOT_MIN_KEY, _json.dumps({"value": 1, "by": "test"}))
+        _db.commit()
+
 CERT = "https://example.test/certs/{}.pdf"
 SECRET = "u" * 40
 WH = "whsec_testsecret"
@@ -709,6 +723,9 @@ def test_pilot_preview_writes_nothing_and_is_honest_about_small_numbers(db):
     c2.mailbox_validation = "valid"
     db.commit()
     el.screen_all(db, domain_checker=OK)
+    from services import hoa_pipeline as _pl
+    db.delete(db.get(_pl.SystemConfig, _pl.PILOT_MIN_KEY))      # back to the real default minimum (10)
+    db.commit()
     before = (db.query(hm.HoaBatch).count(), db.query(hm.HoaAuditLog).count())
     p = ho.pilot_preview(db)
     assert (db.query(hm.HoaBatch).count(), db.query(hm.HoaAuditLog).count()) == before
