@@ -719,6 +719,11 @@ async def _on_call_loop():
             await asyncio.to_thread(on_call_tick)
         except Exception as e:
             logger.error(f"On-call tick error: {e}")
+        try:
+            from services.sales_desk import tick as sales_desk_tick  # does nothing until sales_desk_on
+            await asyncio.to_thread(sales_desk_tick)
+        except Exception as e:
+            logger.error(f"Sales desk tick error: {e}")
         await asyncio.sleep(60)
 
 
@@ -1284,3 +1289,5 @@ from api import sales_board as _sales_board  # noqa: E402  (5-column sales board
 app.include_router(_sales_board.router, prefix="/api")
 from api import sales_ops as _sales_ops  # noqa: E402  (action queue, channel prefs, estimate quality, examples; Phase 2D)
 app.include_router(_sales_ops.router, prefix="/api")
+from api import sales_desk as _sales_desk  # noqa: E402  (VA work queue, call outcomes, call-backs; 2026-12-26)
+app.include_router(_sales_desk.router, prefix="/api")
