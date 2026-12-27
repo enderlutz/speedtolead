@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from services import bouncie_client as bc  # noqa: E402
 from services import fleet_ingest as fi  # noqa: E402
-from services.fleet_models import FleetAlert, FleetEvent, FleetPosition, FleetTrip, FleetVehicle  # noqa: E402
+from services import fleet_stats as fs  # noqa: E402
+from services.fleet_models import FleetEvent, FleetIssue, FleetPosition, FleetTrip  # noqa: E402
 
 IMEI = "861234567890123"
 TEST_VIN = "1FTFW1EF5EFA00001"     # made-up test truck
@@ -62,6 +63,10 @@ def _ingest(db, events):
     for p in events:
         fi.store_event(db, p)
     return fi.process_pending(db)
+
+
+def _open(db):
+    return sorted(i.kind for i in db.query(FleetIssue).filter(FleetIssue.active_key.isnot(None)).all())
 
 
 def _setup_test_truck(db):
@@ -121,10 +126,10 @@ def test_unknown_device_is_quarantined_then_processed_as_test_after_setup(db, en
     _ingest(db, _trip_events("txn-1", TEST_VIN, 60))
     assert db.query(FleetEvent).filter(FleetEvent.status == "quarantined").count() == 4
     assert db.query(FleetTrip).count() == 0
-    assert db.query(FleetAlert).filter(FleetAlert.kind == "unknown_device").count() == 1
+    assert _open(db) == ["device_setup"]
 
     v = _setup_test_truck(db)
-    assert db.query(FleetAlert).filter(FleetAlert.kind == "unknown_device", FleetAlert.resolved_at == "").count() == 0
+    assert _open(db) == []
     assert db.query(FleetEvent).filter(FleetEvent.status == "processed").count() == 4
     trip = db.query(FleetTrip).one()
     assert trip.is_test and trip.vehicle_id == v.id and trip.status == "ended"
@@ -167,7 +172,7 @@ def test_transfer_keeps_history_quarantines_new_vin_until_confirmed_and_reportin
     _ingest(db, [vin_change] + _trip_events("txn-truck", TRUCK_VIN, 60))
     # Before the admin confirms: new-VIN events wait and the alert is up.
     assert db.query(FleetTrip).filter(FleetTrip.transaction_id == "txn-truck").count() == 0
-    assert db.query(FleetAlert).filter(FleetAlert.kind == "vin_change", FleetAlert.resolved_at == "").count() == 1
+    assert _open(db) == ["vin_change"]
 
     with pytest.raises(ValueError):          # Bouncie still lists the old VIN
         fi.confirm_transfer(db, "alanbonner", IMEI, TRUCK_VIN, moved_at.isoformat(), "Company truck")
@@ -180,6 +185,7 @@ def test_transfer_keeps_history_quarantines_new_vin_until_confirmed_and_reportin
     new = db.query(FleetTrip).filter(FleetTrip.transaction_id == "txn-truck").one()
     assert old.vehicle_id == test_truck.id and old.is_test           # history not moved
     assert new.vehicle_id == truck.id and not new.is_test
+    assert _open(db) == []
     assert truck.mode == "business" and truck.reporting_from == ""
     assert fi.business_trips_query(db).count() == 0                  # still off until the owner approves
 
@@ -191,7 +197,7 @@ def test_transfer_keeps_history_quarantines_new_vin_until_confirmed_and_reportin
 
 # ── alerts ────────────────────────────────────────────────────────────
 
-def test_double_disconnect_is_one_alert_and_battery_mil_are_recorded(db, env):
+def test_double_disconnect_is_one_issue_and_battery_mil_are_recorded(db, env):
     v = _setup_test_truck(db)
     ts = _ago(5)
     _ingest(db, [
@@ -202,11 +208,10 @@ def test_double_disconnect_is_one_alert_and_battery_mil_are_recorded(db, env):
         {"eventType": "battery", "imei": IMEI, "vin": TEST_VIN, "battery": {"timestamp": ts, "value": "low"}},
         {"eventType": "mil", "imei": IMEI, "vin": TEST_VIN, "mil": {"timestamp": ts, "value": "ON", "codes": "P0420"}},
     ])
-    disc = db.query(FleetAlert).filter(FleetAlert.kind == "disconnect").all()
-    assert len(disc) <= 2 and sum(a.count for a in disc) == 2
+    assert _open(db) == ["battery", "engine", "unplugged"]
     db.refresh(v)
     assert v.battery_status == "low" and v.mil_on is True
-    assert all(a.is_test for a in db.query(FleetAlert).filter(FleetAlert.vehicle_id == v.id).all())
+    assert all(i.is_test for i in db.query(FleetIssue).filter(FleetIssue.vehicle_id == v.id).all())
 
 
 # ── time parsing, polyline, state ─────────────────────────────────────
@@ -228,13 +233,13 @@ def test_polyline_decode_reference_example():
     assert pts == [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]
 
 
-def test_stale_position_is_unknown_not_moving(db, env):
+def test_stale_position_is_never_shown_as_moving(db, env):
     v = _setup_test_truck(db)
     evs = _trip_events("txn-open", TEST_VIN, 60)[:2]       # started, never ended, last point ~57 min ago
     _ingest(db, evs)
     db.refresh(v)
-    st = fi.vehicle_state(db, v)
-    assert st["state"] == "unknown" and st["speed_mph"] is None
+    st = fs.vehicle_state(db, v)
+    assert st["state"] == "stale" and st["speed_mph"] is None
 
 
 # ── OAuth ─────────────────────────────────────────────────────────────
@@ -311,7 +316,7 @@ def test_reconcile_adds_missed_trips_and_flags_a_dead_webhook(db, env, monkeypat
     out = fi.reconcile_trips(db, days=1)
     t = db.query(FleetTrip).filter(FleetTrip.transaction_id == "rest-1").one()
     assert out["created"] == 1 and t.is_test and t.distance_mi == 5.1 and t.duration_s == 1200
-    assert db.query(FleetAlert).filter(FleetAlert.kind == "webhook_stale").count() == 1
-    detail = fi.vehicle_detail(db, t.vehicle_id, datetime.now(timezone.utc).astimezone(fi.HOUSTON).date().isoformat())
-    if detail["trips"]:
-        assert detail["trips"][0]["path_source"] == "Bouncie trip line"
+    # Ended 70 minutes ago and no webhook ever mentioned it.
+    assert _open(db) == ["webhook"]
+    detail = fs.trip_detail(db, t.id)
+    assert detail["source"] == "Bouncie's trip line" and len(detail["legs"][0]) == 3

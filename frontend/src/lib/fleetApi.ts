@@ -1,70 +1,122 @@
-// Fleet (Bouncie truck trackers), 2026-11-29. Admin-only endpoints in
-// backend/api/fleet.py. Plan: docs/fleet-bouncie.md.
-import { apiRequest } from "@/lib/api";
+// Fleet (Bouncie truck trackers). Admin-only endpoints in backend/api/fleet.py.
+// Every total is worked out on the server (services/fleet_stats.py); the page
+// only shows them. Plan: docs/fleet-bouncie.md.
+import { apiRequest, getToken } from "@/lib/api";
+import { API_BASE } from "@/lib/apiBase";
 
-export type FleetState = "moving" | "parked" | "unknown";
+export type FleetState = "moving" | "idling" | "parked" | "stale" | "unknown";
+export type LatLng = [number, number];
+export interface Capability { name: string; ok: boolean; at: string }
 
-export interface FleetVehicle {
-  id: string; label: string; vin: string; make: string; model: string; year: number | null; nickname: string;
-  mode: "test" | "business"; is_test: boolean; enabled: boolean; reporting_from: string; reporting_on: boolean;
-  last_lat: number | null; last_lng: number | null; last_address: string; last_seen_at: string;
-  odometer_mi: number | null; odometer_source: string; fuel_level_pct: number | null; battery_status: string;
-  mil_on: boolean | null; state: FleetState; since: string; age_s: number | null; speed_mph: number | null;
-  imei_tail?: string; today?: { trips: number; miles: number }; open_alerts?: number;
+export interface FleetTruck {
+  id: string; label: string; vin_tail: string; make: string; model: string; year: number | null; mode: "test" | "business";
+  is_test: boolean; counting: boolean; counting_from: string; enabled: boolean; imei_tail: string;
+  lat: number | null; lng: number | null; address: string; last_seen_at: string; state: FleetState; since: string; speed_mph: number | null;
+  fuel_pct: number | null; fuel_at: string; battery: string; battery_at: string; engine_on: boolean | null; engine_at: string;
+  engine_codes: string[]; odometer_mi: number | null; odometer_at: string; today: { trips: number; miles: number | null }; open_issues: number;
+  driver: string; driver_since: string; availability: "" | "ready" | "hold"; availability_note: string; availability_by: string;
+  availability_at: string; capabilities: Capability[];
+}
+
+export interface SyncStatus { inventory_at?: string; trips_at?: string; started_at?: string; finished_at?: string; error?: string }
+
+export interface FleetOverview {
+  day: string; vehicles: FleetTruck[]; off?: boolean; sync: SyncStatus; cooldown_s: number;
+  now: { company: number; test: number; moving: number; idling: number; parked: number; no_signal: number; ready: number; hold: number; undecided: number };
 }
 
 export interface FleetHealth {
   status: "connected" | "disconnected" | "needs_reconnect"; account: string; connected_at: string; connected_by: string;
-  last_webhook_at: string; last_sync_at: string; last_refresh_at: string; last_error: string; last_error_at: string;
-  missing_config: string[]; events: Record<string, number>; flags: Record<string, boolean>;
+  last_webhook_at: string; last_sync_at: string; last_error: string; last_error_at: string;
+  missing_config: string[]; events: Record<string, number>; flags: Record<string, boolean>; sync: SyncStatus; cooldown_s: number;
 }
 
 export interface FleetDevice {
-  imei: string; vin: string; nickname: string; make: string; model: string; year: number | null; last_updated: string;
-  state: "not_set_up" | "matches" | "vin_changed"; vehicle_id: string | null; vehicle_label: string;
-  vehicle_vin: string; vehicle_mode: string;
+  imei: string; imei_tail: string; vin: string; vin_tail: string; nickname: string; make: string; model: string; year: number | null;
+  last_updated: string; shared: boolean; state: "not_set_up" | "matches" | "vin_changed"; vehicle_id: string | null; vehicle_label: string;
+  vehicle_mode: "" | "test" | "business"; vehicle_vin_tail: string; counting_from: string; trips: number; live_trips: number;
+  first_trip_at: string; last_trip_at: string; capabilities: Capability[]; history: { label: string; start_at: string; end_at: string; by: string }[];
 }
 
-export interface FleetAlert {
-  id: string; kind: string; message: string; first_at: string; last_at: string; count: number; is_test: boolean;
-  acknowledged_at: string; acknowledged_by: string; resolved_at: string; imei_tail: string;
+export interface FleetIssue {
+  id: string; kind: string; code: string; vehicle_id: string | null; vehicle_label: string; imei_tail: string; is_test: boolean;
+  severity: "urgent" | "attention" | "info"; title: string; detail: string; next_step: string; first_at: string; last_at: string; count: number;
+  status: "open" | "acknowledged" | "scheduled" | "serviced" | "closed"; assigned_to: string; service_on: string; serviced_at: string;
+  closed_at: string; closed_how: "" | "cleared" | "dropped" | "manual" | "system"; closed_by: string; came_back: boolean; can_close: boolean;
+}
+export interface FleetIssueHistory {
+  issue: FleetIssue; log: { at: string; kind: string; who: string; detail: string }[]; reports: string[]; previous: FleetIssue | null;
+}
+
+export interface FleetMetrics {
+  trips: number; active_trips: number; no_move_trips: number; miles: number | null; trip_s: number | null; idle_s: number | null;
+  moving_s: number | null; idle_pct: number | null; avg_trip_mi: number | null; avg_trip_s: number | null; miles_per_calendar_day: number | null;
+  miles_per_active_day: number | null; active_days: number; calendar_days: number; gallons: number | null; mpg: number | null;
+  fuel_cost_est: number | null; hard_brakes: number | null; hard_accels: number | null; max_mph: number | null; events_per_100mi: number | null;
+  events_small_sample: boolean; coverage: { trips: number; distance: number; time: number; fuel: number; mpg: number; events: number };
+}
+export type DayNumbers = Pick<FleetMetrics, "trips" | "miles" | "idle_s" | "moving_s" | "gallons">;
+export interface FleetReport {
+  from: string; to: string; gas_price: number | null; total: FleetMetrics;
+  days: { day: string; trucks: Record<string, DayNumbers | null> }[];
+  trucks: (FleetMetrics & { id: string; label: string; counting_from: string; partial: boolean })[];
+  not_counted: { id: string; label: string; why: string }[];
 }
 
 export interface FleetTrip {
-  id: string; start_at: string; end_at: string; status: string; is_test: boolean; distance_mi: number | null;
-  duration_s: number | null; idle_s: number | null; max_mph: number | null; avg_mph: number | null; source: string;
-  reconciled: boolean; path: [number, number][]; path_source: string;
+  id: string; vehicle_id: string; vehicle_label: string; is_test: boolean; day: string; start_at: string; end_at: string;
+  status: "active" | "provisional" | "final"; distance_mi: number | null; duration_s: number | null; idle_s: number | null; max_mph: number | null;
+  avg_mph: number | null; fuel_gal: number | null; mpg: number | null; hard_braking: number | null; hard_accel: number | null;
+  end_odometer: number | null; moved: boolean | null; start_address: string; end_address: string; start_point: LatLng | null; end_point: LatLng | null;
+  path?: LatLng[];
+}
+/** [time ("" when Bouncie sent only a line), lat, lng, mph or null] */
+export type RoutePoint = [string, number, number, number | null];
+export interface FleetTripDetail extends FleetTrip {
+  source: "live points" | "Bouncie's trip line" | "none"; legs: RoutePoint[][]; gaps: number; points: number; thinned: boolean;
+  stops: { at: string; seconds: number; lat: number; lng: number }[];
 }
 
-export interface FleetVehicleDetail {
-  vehicle: FleetVehicle; day: string; trips: FleetTrip[];
-  assignments: { imei_tail: string; start_at: string; end_at: string; verified_vin: string; confirmed_by: string; note: string }[];
-  alerts: FleetAlert[];
-}
-
-export interface FleetHeldEvent { id: string; status: string; type: string; imei_tail: string; vin: string; observed_at: string; reason: string }
-
-const post = <T,>(path: string, body: unknown) => apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
+export interface Range { from: string; to: string; vehicle: string }
+const qs = (r: Range, extra: Record<string, string> = {}) =>
+  new URLSearchParams({ from: r.from, to: r.to, ...(r.vehicle ? { vehicle: r.vehicle } : {}), ...extra }).toString();
+const post = <T = { ok: boolean }>(path: string, body: unknown) => apiRequest<T>(path, { method: "POST", body: JSON.stringify(body) });
 
 export const fleetApi = {
   health: () => apiRequest<FleetHealth>("/api/fleet/health"),
-  overview: () => apiRequest<{ day: string; vehicles: FleetVehicle[]; off?: boolean }>("/api/fleet/overview"),
-  vehicle: (id: string, day: string) => apiRequest<FleetVehicleDetail>(`/api/fleet/vehicles/${id}?day=${encodeURIComponent(day)}`),
+  overview: () => apiRequest<FleetOverview>("/api/fleet/overview"),
   devices: () => apiRequest<{ devices: FleetDevice[] }>("/api/fleet/devices"),
-  alerts: () => apiRequest<{ alerts: FleetAlert[] }>("/api/fleet/alerts"),
-  held: () => apiRequest<{ events: FleetHeldEvent[] }>("/api/fleet/quarantine"),
-  audit: () => apiRequest<{ audit: { at: string; who: string; action: string; detail: string }[] }>("/api/fleet/audit"),
+  staff: () => apiRequest<{ names: string[] }>("/api/fleet/staff"),
+  report: (r: Range) => apiRequest<FleetReport>(`/api/fleet/report?${qs(r)}`),
+  trips: (r: Range, o: { offset?: number; limit?: number; routes?: boolean; oldestFirst?: boolean } = {}) =>
+    apiRequest<{ total: number; offset: number; trips: FleetTrip[] }>(`/api/fleet/trips?${qs(r, {
+      offset: String(o.offset ?? 0), limit: String(o.limit ?? 50), routes: String(!!o.routes), oldest_first: String(!!o.oldestFirst) })}`),
+  trip: (id: string) => apiRequest<FleetTripDetail>(`/api/fleet/trips/${id}`),
+  issues: (status: "open" | "closed" = "open") => apiRequest<{ issues: FleetIssue[] }>(`/api/fleet/issues?status=${status}`),
+  issue: (id: string) => apiRequest<FleetIssueHistory>(`/api/fleet/issues/${id}`),
+  act: (id: string, action: "acknowledge" | "assign" | "schedule" | "serviced" | "note" | "close", value = "", note = "") =>
+    post<FleetIssueHistory>(`/api/fleet/issues/${id}/${action}`, { value, note }),
+  classify: (id: string, mode: "test" | "business", from_at = "") => post<{ trips: number; from: string }>(`/api/fleet/vehicles/${id}/classify`, { mode, from_at }),
+  setDriver: (id: string, name: string) => post(`/api/fleet/vehicles/${id}/driver`, { name }),
+  setAvailability: (id: string, state: "" | "ready" | "hold", note = "") => post(`/api/fleet/vehicles/${id}/availability`, { state, note }),
+  setGasPrice: (gas_price: number) => post<unknown>("/api/fleet/settings", { gas_price }),
+  rename: (id: string, label: string) => post<unknown>(`/api/fleet/vehicles/${id}`, { label }),
   authUrl: () => apiRequest<{ url: string }>("/api/integrations/bouncie/auth-url"),
   sync: (days = 3) => post<Record<string, unknown>>("/api/integrations/bouncie/sync", { days }),
-  disconnect: () => post<{ ok: boolean }>("/api/integrations/bouncie/disconnect", {}),
-  setup: (b: { imei: string; vin: string; label: string; mode: "test" | "business" }) => post<{ vehicle: FleetVehicle }>("/api/fleet/devices/setup", b),
-  transfer: (b: { imei: string; new_vin: string; effective_at: string; label: string }) => post<{ vehicle: FleetVehicle }>("/api/fleet/devices/transfer", b),
-  reportingOn: (id: string, from_at: string) => post<{ vehicle: FleetVehicle }>(`/api/fleet/vehicles/${id}/reporting`, { from_at }),
-  reportingOff: (id: string) => apiRequest<{ vehicle: FleetVehicle }>(`/api/fleet/vehicles/${id}/reporting`, { method: "DELETE" }),
-  editVehicle: (id: string, b: { label?: string; enabled?: boolean }) => post<{ vehicle: FleetVehicle }>(`/api/fleet/vehicles/${id}`, b),
-  ack: (id: string) => post<unknown>(`/api/fleet/alerts/${id}/ack`, {}),
-  resolve: (id: string) => post<unknown>(`/api/fleet/alerts/${id}/resolve`, {}),
-  setFlag: (name: string, on: boolean) => post<{ flags: Record<string, boolean> }>("/api/fleet/flags", { name, on }),
+  disconnect: () => post("/api/integrations/bouncie/disconnect", {}),
+  setup: (b: { imei: string; vin: string; label: string; mode: "test" | "business" }) => post<unknown>("/api/fleet/devices/setup", b),
+  transfer: (b: { imei: string; new_vin: string; effective_at: string; label: string }) => post<unknown>("/api/fleet/devices/transfer", b),
+  setFlag: (name: string, on: boolean) => post<unknown>("/api/fleet/flags", { name, on }),
+  /** The CSV needs the sign-in header, so it's fetched and then saved. */
+  downloadCsv: async (r: Range) => {
+    const res = await fetch(`${API_BASE}/api/fleet/trips.csv?${qs(r)}`, { headers: { Authorization: `Bearer ${getToken() || ""}` } });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `fleet-trips-${r.from}-to-${r.to}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
 };
 
 // ── Houston time helpers ──────────────────────────────────────────────

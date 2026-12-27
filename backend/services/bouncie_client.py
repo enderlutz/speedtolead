@@ -34,8 +34,10 @@ import base64
 import hashlib
 import logging
 import os
+import random
 import secrets
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
@@ -64,6 +66,10 @@ class BouncieError(RuntimeError):
 
 class NotConnected(BouncieError):
     pass
+
+
+class TokenRefused(BouncieError):
+    """Bouncie looked at our sign-in and said no. (A timeout or a 500 is not this.)"""
 
 
 def _now() -> datetime:
@@ -170,7 +176,8 @@ def _post_token(body: dict) -> dict:
     r = httpx.post(TOKEN_URL, json=body, headers={"Content-Type": "application/json"}, timeout=TIMEOUT)
     if r.status_code >= 400:
         # Never log the body we sent; the response can be logged, cut short.
-        raise BouncieError(f"Bouncie token request failed ({r.status_code}): {r.text[:200]}")
+        kind = TokenRefused if r.status_code in (400, 401, 403) else BouncieError
+        raise kind(f"Bouncie token request failed ({r.status_code}): {r.text[:200]}")
     data = r.json()
     if not data.get("access_token"):
         raise BouncieError("Bouncie token response had no access token")
@@ -241,7 +248,9 @@ def _refresh(db, row: FleetIntegration) -> None:
                 "client_id": c["client_id"], "client_secret": c["client_secret"],
                 "grant_type": "refresh_token", "refresh_token": decrypt(row.refresh_token_enc),
             })
-        except BouncieError as e:
+        except TokenRefused as e:
+            # Only a real "no" needs Alan to sign in again. If Bouncie is just
+            # down, the error goes up and the next sync tries again.
             row.status = "needs_reconnect"
             row.last_error, row.last_error_at = str(e)[:300], _now().isoformat()
             db.commit()
@@ -265,12 +274,30 @@ def _access_token(db, force_refresh: bool = False) -> str:
     return decrypt(row.access_token_enc)
 
 
+def _wait_before_retry(r, tries: int) -> float:
+    """Bouncie's Retry-After when it sends one (30 s at most), else 1, 2, 4 s plus a bit of jitter."""
+    try:
+        asked = float((getattr(r, "headers", None) or {}).get("retry-after") or 0)
+    except ValueError:
+        asked = 0.0
+    return min(asked, 30.0) if asked > 0 else 2 ** tries + random.random()
+
+
+def _get_patiently(url: str, params: dict, headers: dict):
+    """A 429 or a 5xx gets up to 3 more tries. Anything else comes straight back."""
+    for tries in range(4):
+        r = httpx.get(url, params=params, headers=headers, timeout=TIMEOUT)
+        if (r.status_code != 429 and r.status_code < 500) or tries == 3:
+            return r
+        time.sleep(_wait_before_retry(r, tries))
+
+
 def get(db, path: str, params: dict | None = None) -> object:
     """GET an API path. On a 401, refresh once and try once more."""
     for attempt in (0, 1):
         token = _access_token(db, force_refresh=attempt == 1)
-        r = httpx.get(f"{API_BASE}{path}", params=params or {},
-                      headers={"Authorization": token, "Content-Type": "application/json"}, timeout=TIMEOUT)
+        r = _get_patiently(f"{API_BASE}{path}", params or {},
+                           {"Authorization": token, "Content-Type": "application/json"})
         if r.status_code == 401 and attempt == 0:
             continue
         if r.status_code == 401:

@@ -212,3 +212,102 @@ class FleetAudit(Base):
     who = Column(Text, default="")
     action = Column(Text, default="")
     detail = Column(Text, default="")
+
+
+# ── Fleet command center (2026-12-26). New tables only, so an older build of
+# the app keeps working next to them and a rollback loses nothing. ─────────
+
+class FleetIssue(Base):
+    """One problem on one truck, from the first report until it clears. The
+    truck can report it a hundred times; it stays one row (services/fleet_issues.py).
+
+    active_key is filled while the problem is active and NULL once it's closed.
+    It's unique, so the database itself refuses a second active copy."""
+    __tablename__ = "fleet_issues"
+    __table_args__ = (
+        UniqueConstraint("active_key", name="uq_fleet_issues_active"),
+        Index("idx_fleet_issues_base", "base_key", "first_at"),
+        Index("idx_fleet_issues_vehicle", "vehicle_id", "status"),
+    )
+
+    id = Column(Text, primary_key=True)
+    base_key = Column(Text, nullable=False)             # vehicle (or device) | kind | code
+    active_key = Column(Text, nullable=True)
+    kind = Column(Text, default="")                     # engine | battery | low_fuel | unplugged | silent | not_shared | device_setup | vin_change | webhook | sync
+    code = Column(Text, default="")                     # P0430, ...
+    vehicle_id = Column(Text, nullable=True)
+    imei = Column(Text, default="")
+    is_test = Column(Boolean, default=False)
+    severity = Column(Text, default="attention")        # urgent | attention | info
+    title = Column(Text, default="")
+    detail = Column(Text, default="")
+    first_at = Column(Text, default="")                 # truck's time, not ours
+    last_at = Column(Text, default="")
+    count = Column(Integer, default=0)                  # different reports, never redeliveries
+    status = Column(Text, default="open")               # open | acknowledged | scheduled | serviced | closed
+    assigned_to = Column(Text, default="")
+    service_on = Column(Text, default="")               # YYYY-MM-DD
+    serviced_at = Column(Text, default="")              # a person said it was fixed
+    closed_at = Column(Text, default="")
+    closed_how = Column(Text, default="")               # cleared (the truck said so) | dropped (code left the reports) | manual | system
+    closed_by = Column(Text, default="")
+    missed = Column(Integer, default=0)                 # newer engine reports that no longer list this code
+    missed_at = Column(Text, default="")
+    previous_id = Column(Text, nullable=True)           # the earlier episode, when it came back
+    created_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class FleetIssueEvent(Base):
+    """An issue's history: every separate report and everything a person did."""
+    __tablename__ = "fleet_issue_events"
+    __table_args__ = (UniqueConstraint("issue_id", "obs_key", name="uq_fleet_issue_events_obs"),)
+
+    id = Column(Text, primary_key=True)
+    issue_id = Column(Text, nullable=False)
+    obs_key = Column(Text, nullable=False)              # "seen|<time>" for reports, a uuid for people's actions
+    at = Column(Text, default="")
+    kind = Column(Text, default="")                     # seen | acknowledge | assign | schedule | serviced | note | close | cleared | dropped | worse | still_reporting
+    who = Column(Text, default="")
+    detail = Column(Text, default="")
+
+
+class FleetVehicleLive(Base):
+    """Readings that need their own time next to fleet_vehicles' snapshot."""
+    __tablename__ = "fleet_vehicle_live"
+
+    vehicle_id = Column(Text, primary_key=True)
+    fuel_pct = Column(Float, nullable=True)
+    fuel_at = Column(Text, default="")
+    fuel_recent_json = Column(Text, default="[]")       # the last 3 readings; the float bounces while driving
+    battery_at = Column(Text, default="")
+    engine_at = Column(Text, default="")                # last time the engine light's state was reported, on or off
+    reported_json = Column(Text, default="[]")          # what this truck's computer says it can report
+    availability = Column(Text, default="")             # "" (nobody decided) | ready | hold. Always a person's call.
+    availability_note = Column(Text, default="")
+    availability_by = Column(Text, default="")
+    availability_at = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class FleetDriver(Base):
+    """Who normally drives a truck, and since when."""
+    __tablename__ = "fleet_drivers"
+    __table_args__ = (Index("idx_fleet_drivers_vehicle", "vehicle_id", "start_at"),)
+
+    id = Column(Text, primary_key=True)
+    vehicle_id = Column(Text, nullable=False)
+    name = Column(Text, default="")
+    start_at = Column(Text, default="")
+    end_at = Column(Text, nullable=True)
+    set_by = Column(Text, default="")
+
+
+class FleetTripPlace(Base):
+    """The address Bouncie gave for where a trip ended. Only kept when it was
+    read right after that trip, never guessed later."""
+    __tablename__ = "fleet_trip_places"
+
+    trip_id = Column(Text, primary_key=True)
+    end_address = Column(Text, default="")
+    at = Column(Text, default="")

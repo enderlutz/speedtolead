@@ -24,8 +24,15 @@ The rules this file enforces:
 3. The device's IMEI plus the time picks the assignment, and so the vehicle.
    No assignment, a VIN that doesn't match the assigned vehicle, or a disabled
    vehicle means the event is QUARANTINED. It is never guessed onto a truck.
-4. is_test is copied from the vehicle onto every row and never rewritten.
+4. is_test is copied from the vehicle onto every row. Only classify_vehicle
+   (an admin saying "this is a company truck" or "this is a test") rewrites it.
 5. An older point never overwrites a newer last position.
+6. Problems go through services/fleet_issues.py: one issue per real problem.
+
+Seen live (2026-12-26): timestamps are ISO with Z. The field is "timezone", not
+"timeZone", and there's no heading. Fuel comes in tripData as fuelLevelInput
+about every 9th point. tripStart lists reportedPids: what this truck's computer
+can answer. Polylines are precision 5 (they match the raw points).
 """
 from __future__ import annotations
 
@@ -34,6 +41,7 @@ import hmac
 import json
 import logging
 import re
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -42,8 +50,9 @@ from sqlalchemy.exc import IntegrityError
 
 from database import SystemConfig
 from services import bouncie_client as bc
+from services import fleet_issues as issues
 from services.fleet_models import (
-    FleetAlert, FleetAudit, FleetDeviceAssignment, FleetEvent, FleetPosition, FleetTrip, FleetVehicle,
+    FleetAudit, FleetDeviceAssignment, FleetDriver, FleetEvent, FleetIssue, FleetPosition, FleetTrip, FleetTripPlace, FleetVehicle,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,6 +66,14 @@ FRESH_POSITION = timedelta(minutes=10)
 FRESH_SPEED = timedelta(minutes=2)
 FIRST_ASSIGNMENT_START = "2000-01-01T00:00:00+00:00"
 CFG_INVENTORY = "fleet_inventory_json"
+CFG_SYNC = "fleet_sync_status"       # {inventory_at, trips_at, started_at, finished_at, error, result}
+SYNC_COOLDOWN = timedelta(seconds=60)
+IDLE_AFTER = timedelta(minutes=3)    # engine on, not moving this long = idling
+
+# One worker at a time in this process. Two webhooks landing together used to
+# be able to pick up the same waiting event.
+_process_lock = threading.Lock()
+_sync_lock = threading.Lock()
 VIN_RE = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$")
 
 # Feature flags (SystemConfig "1"/"0"). Turning one off is how we roll back.
@@ -214,31 +231,6 @@ def resolve(db, imei: str, vin: str, at_iso: str):
     return v, a, ""
 
 
-# ── alerts ────────────────────────────────────────────────────────────
-
-def raise_alert(db, kind: str, key: str, message: str, vehicle: FleetVehicle | None = None,
-                imei: str = "", at: str = "") -> FleetAlert:
-    at = at or _iso(_now())
-    row = db.query(FleetAlert).filter(FleetAlert.dedup_key == key).first()
-    if row is not None:
-        row.count = (row.count or 1) + 1
-        row.last_at = max(row.last_at or "", at)
-        if row.resolved_at:              # it came back
-            row.resolved_at = ""
-            row.acknowledged_at = row.acknowledged_by = ""
-        return row
-    row = FleetAlert(id=str(uuid.uuid4()), dedup_key=key, kind=kind, vehicle_id=vehicle.id if vehicle else None,
-                     imei=imei, is_test=bool(vehicle.mode == "test") if vehicle else True, message=message,
-                     first_at=at, last_at=at, count=1)
-    db.add(row)
-    db.flush()
-    return row
-
-
-def _hour_bucket(iso: str) -> str:
-    return (iso or "")[:13]
-
-
 # ── processing ────────────────────────────────────────────────────────
 
 def _trip(db, ev: FleetEvent, v: FleetVehicle, a: FleetDeviceAssignment) -> FleetTrip:
@@ -250,6 +242,8 @@ def _trip(db, ev: FleetEvent, v: FleetVehicle, a: FleetDeviceAssignment) -> Flee
                       source="webhook", created_at=now)
         db.add(t)
         db.flush()
+    elif t.source == "rest":
+        t.source = "both"
     t.updated_at = now
     return t
 
@@ -259,6 +253,25 @@ def _num(x):
         return float(x) if x is not None and x != "" else None
     except (TypeError, ValueError):
         return None
+
+
+def _keep(new, old):
+    """The new number, or the old one when Bouncie left it out."""
+    n = _num(new)
+    return old if n is None else n
+
+
+def _tracker_not_set_up(db, imei: str, at: str) -> None:
+    issues.observe(db, "device_setup", f"Tracker …{imei[-4:]} isn't set up",
+                   "Bouncie is sending data for it, but nobody has said which truck it's in. Its data is on hold.",
+                   imei=imei, at=at, obs=at[:10])
+
+
+def _tracker_moved(db, imei: str, vin: str, v: FleetVehicle | None, at: str) -> None:
+    issues.observe(db, "vin_change", f"Tracker …{imei[-4:]} is reporting a different truck",
+                   f"It now shows VIN …{(vin or 'unknown')[-5:]}"
+                   + (f", but it's set up in {v.label} (…{v.vin[-5:]})." if v else ".")
+                   + " New data is on hold and nothing was moved.", imei=imei, at=at, obs=at[:10])
 
 
 def _set_odometer(v: FleetVehicle, miles, at: str) -> None:
@@ -281,8 +294,8 @@ def _set_position(v: FleetVehicle, at: str, lat, lng, heading=None, speed=None, 
     v.last_lat, v.last_lng, v.last_seen_at = la, ln, at
     v.last_heading = _num(heading)
     v.last_speed_mph = _num(speed)
-    if address is not None:
-        v.last_address = address
+    # A new spot without an address must not keep the old spot's address.
+    v.last_address = address or ""
 
 
 def process_event(db, ev: FleetEvent) -> None:
@@ -293,21 +306,17 @@ def process_event(db, ev: FleetEvent) -> None:
     if et == "vinChange":
         d = p.get("vinChange") or {}
         new_vin = str(d.get("newVin") or "").upper()
-        raise_alert(db, "vin_change", f"vin_change|{ev.imei}|{new_vin}",
-                    f"Device {ev.imei[-4:]} now reports VIN {new_vin} (was {d.get('oldVin') or 'unknown'}). "
-                    "If the device was moved, confirm the move on the Fleet page before business reporting starts.",
-                    vehicle=v, imei=ev.imei, at=ev.observed_at)
+        if v is None or new_vin != v.vin:
+            _tracker_moved(db, ev.imei, new_vin, v, ev.observed_at)
 
     if reason:
         ev.status, ev.reason = "quarantined", reason
         ev.vehicle_id = v.id if v else None
         ev.assignment_id = a.id if a else None
-        if reason in ("unknown_device", "vin_mismatch"):
-            raise_alert(db, "unknown_device", f"quarantine|{ev.imei}|{ev.vin}",
-                        f"Events from device {ev.imei[-4:]} with VIN {ev.vin or 'unknown'} are on hold: "
-                        + ("this device isn't set up yet." if reason == "unknown_device"
-                           else "that VIN doesn't match the truck this device is assigned to."),
-                        vehicle=v, imei=ev.imei, at=ev.observed_at)
+        if reason == "unknown_device":
+            _tracker_not_set_up(db, ev.imei, ev.observed_at)
+        elif reason == "vin_mismatch":
+            _tracker_moved(db, ev.imei, ev.vin, v, ev.observed_at)
         ev.processed_at = _iso(_now())
         return
 
@@ -317,34 +326,31 @@ def process_event(db, ev: FleetEvent) -> None:
     if et in ("connect", "disconnect"):
         d = p.get(et) or {}
         _set_position(v, at, d.get("latitude"), d.get("longitude"))
-        if et == "disconnect":
-            # One unplug can arrive twice (live and again after reconnect): same hour, same alert.
-            raise_alert(db, "disconnect", f"disconnect|{ev.imei}|{_hour_bucket(at)}",
-                        f"{v.label or 'Truck'}: tracker lost power (unplugged or tampered with).",
-                        vehicle=v, imei=ev.imei, at=at)
+        if et == "connect":
+            issues.power_back(db, v, at, ev.imei)
+        elif not v.last_seen_at or at >= v.last_seen_at:
+            # One unplug can arrive twice (live, and again after it's plugged back in).
+            issues.observe(db, "unplugged", "Tracker lost power", "It was unplugged, or the truck's battery was cut off.",
+                           v, ev.imei, at=at, obs=at[:13])
     elif et == "battery":
-        val = str((p.get("battery") or {}).get("value") or "")
-        v.battery_status = val
-        if val in ("low", "critical"):
-            raise_alert(db, "battery", f"battery|{v.id}|{val}|{at[:10]}",
-                        f"{v.label or 'Truck'}: battery reported {val}.", vehicle=v, imei=ev.imei, at=at)
+        issues.battery(db, v, str((p.get("battery") or {}).get("value") or ""), at, ev.imei)
     elif et == "mil":
         d = p.get("mil") or {}
-        v.mil_on = str(d.get("value") or "").upper() == "ON"
-        codes = d.get("codes")
-        if codes:
-            v.dtc_json = json.dumps(codes if isinstance(codes, list) else [codes])
-        raise_alert(db, "mil", f"mil|{v.id}|{at[:10]}",
-                    f"{v.label or 'Truck'}: check engine light on{(' (' + str(codes) + ')') if codes else ''}. "
-                    "This is what the truck reported, not a diagnosis.", vehicle=v, imei=ev.imei, at=at)
+        if str(d.get("value") or "").upper() == "ON":
+            issues.engine_on(db, v, d.get("codes"), at, ev.imei)
+        elif str(d.get("value") or "").upper() == "OFF":     # not in Bouncie's docs, but plain enough
+            issues.engine_off(db, v, at)
     elif et == "tripStart":
         t = _trip(db, ev, v, a)
         d = p.get("start") or {}
         t.start_at = parse_ts(d.get("timestamp")) or t.start_at
-        t.time_zone = d.get("timeZone") or t.time_zone
+        t.time_zone = d.get("timeZone") or d.get("timezone") or t.time_zone
         t.start_odometer = _num(d.get("odometer")) if t.start_odometer is None else t.start_odometer
         _set_odometer(v, d.get("odometer"), at)
         v.is_running = True if not v.last_seen_at or at >= v.last_seen_at else v.is_running
+        if isinstance(d.get("reportedPids"), list):
+            issues.live(db, v.id).reported_json = json.dumps(sorted(str(x) for x in d["reportedPids"])[:60])
+        issues.power_back(db, v, at, ev.imei)
     elif et == "tripData":
         t = _trip(db, ev, v, a)
         have = {(r.at, r.lat, r.lng) for r in db.query(FleetPosition.at, FleetPosition.lat, FleetPosition.lng)
@@ -353,6 +359,8 @@ def process_event(db, ev: FleetEvent) -> None:
             if not isinstance(pt, dict):
                 continue
             ts = parse_ts(pt.get("timestamp"))
+            if pt.get("fuelLevelInput") is not None:
+                issues.fuel(db, v, pt["fuelLevelInput"], ts, ev.imei)
             g = pt.get("gps") or {}
             la, ln = _num(g.get("lat")), _num(g.get("lon"))
             if not ts or la is None or ln is None or (la == 0 and ln == 0):
@@ -369,18 +377,21 @@ def process_event(db, ev: FleetEvent) -> None:
     elif et == "tripMetrics":
         t = _trip(db, ev, v, a)
         m = p.get("metrics") or {}
-        t.duration_s, t.distance_mi = _num(m.get("tripTime")), _num(m.get("tripDistance"))
-        t.idle_s, t.max_mph, t.avg_mph = _num(m.get("totalIdlingTime")), _num(m.get("maxSpeed")), _num(m.get("averageDriveSpeed"))
-        hb, ha = _num(m.get("hardBrakingCounts")), _num(m.get("hardAccelerationCounts"))
-        t.hard_braking = int(hb) if hb is not None else None
-        t.hard_accel = int(ha) if ha is not None else None
+        if not (t.reconciled_at and t.status == "ended"):     # Bouncie's finished trip already has the last word
+            for col, key in (("duration_s", "tripTime"), ("distance_mi", "tripDistance"), ("idle_s", "totalIdlingTime"),
+                             ("max_mph", "maxSpeed"), ("avg_mph", "averageDriveSpeed")):
+                setattr(t, col, _keep(m.get(key), getattr(t, col)))
+            for col, key in (("hard_braking", "hardBrakingCounts"), ("hard_accel", "hardAccelerationCounts")):
+                n = _num(m.get(key))
+                setattr(t, col, int(n) if n is not None else getattr(t, col))
     elif et == "tripEnd":
         t = _trip(db, ev, v, a)
         d = p.get("end") or {}
-        t.end_at = parse_ts(d.get("timestamp")) or t.end_at
-        t.time_zone = t.time_zone or d.get("timeZone") or ""
-        t.end_odometer = _num(d.get("odometer"))
-        t.fuel_gal = _num(d.get("fuelConsumed"))
+        if not t.reconciled_at:
+            t.end_at = parse_ts(d.get("timestamp")) or t.end_at
+            t.time_zone = t.time_zone or d.get("timeZone") or d.get("timezone") or ""
+            t.end_odometer = _keep(d.get("odometer"), t.end_odometer)
+            t.fuel_gal = _keep(d.get("fuelConsumed"), t.fuel_gal)
         t.status = "ended"
         _set_odometer(v, d.get("odometer"), at)
         if not v.last_seen_at or at >= v.last_seen_at:
@@ -395,11 +406,19 @@ def process_event(db, ev: FleetEvent) -> None:
 def process_pending(db, limit: int = 500) -> dict:
     if not flag(db, "fleet_ingest"):
         return {"paused": True}
+    with _process_lock:
+        return _process_pending(db, limit)
+
+
+def _process_pending(db, limit: int) -> dict:
     rows = (db.query(FleetEvent).filter(FleetEvent.status.in_(("pending", "error")),
                                         FleetEvent.attempts < MAX_ATTEMPTS)
             .order_by(FleetEvent.observed_at.asc()).limit(limit).all())
     done = quarantined = failed = 0
-    for ev in rows:
+    for ev_id in [r.id for r in rows]:
+        ev = db.query(FleetEvent).filter(FleetEvent.id == ev_id).first()
+        if ev is None:
+            continue
         try:
             ev.attempts = (ev.attempts or 0) + 1
             process_event(db, ev)
@@ -410,8 +429,9 @@ def process_pending(db, limit: int = 500) -> dict:
                 done += 1
         except Exception as e:  # one bad event must not stop the rest
             db.rollback()
-            ev = db.query(FleetEvent).filter(FleetEvent.id == ev.id).first()
+            ev = db.query(FleetEvent).filter(FleetEvent.id == ev_id).first()
             if ev is not None:
+                ev.attempts = (ev.attempts or 0) + 1       # the rollback undid the count above
                 ev.status, ev.reason = "error", f"{type(e).__name__}: {e}"[:300]
                 db.commit()
             failed += 1
@@ -475,9 +495,7 @@ def setup_device(db, who: str, imei: str, vin: str, label: str, mode: str,
     start = parse_ts(start_at) if start_at else FIRST_ASSIGNMENT_START
     db.add(FleetDeviceAssignment(id=str(uuid.uuid4()), imei=imei, vehicle_id=v.id, start_at=start,
                                  verified_vin=vin, confirmed_by=who, confirmed_at=now, note="first setup"))
-    for al in db.query(FleetAlert).filter(FleetAlert.imei == imei, FleetAlert.kind == "unknown_device",
-                                          FleetAlert.resolved_at == "").all():
-        al.resolved_at = now
+    issues.clear(db, "device_setup", imei=imei, how="system", detail=f"Set up in {v.label}.")
     audit(db, who, "setup_device", f"imei=…{imei[-4:]} vin={vin} label={v.label} mode={mode} start={start}")
     db.commit()
     requeue_quarantined(db, imei)
@@ -522,9 +540,8 @@ def confirm_transfer(db, who: str, imei: str, new_vin: str, effective_at: str, l
         db.flush()
     db.add(FleetDeviceAssignment(id=str(uuid.uuid4()), imei=imei, vehicle_id=v.id, start_at=eff,
                                  verified_vin=new_vin, confirmed_by=who, confirmed_at=now, note="moved"))
-    for al in db.query(FleetAlert).filter(FleetAlert.imei == imei, FleetAlert.kind.in_(("vin_change", "unknown_device")),
-                                          FleetAlert.resolved_at == "").all():
-        al.resolved_at = now
+    for kind in ("vin_change", "device_setup"):
+        issues.clear(db, kind, imei=imei, how="system", detail=f"Move to {v.label} confirmed.")
     audit(db, who, "confirm_transfer",
           f"imei=…{imei[-4:]} from={old.vin if old else '?'} to={new_vin} effective={eff}")
     db.commit()
@@ -562,6 +579,74 @@ def stop_reporting(db, who: str, vehicle_id: str) -> FleetVehicle:
     return v
 
 
+def classify_vehicle(db, who: str, vehicle_id: str, mode: str, from_iso: str = "") -> dict:
+    """An admin says what a truck is: a company truck (its trips count) or a
+    test. This is the one place saved trips change sides, for a truck that was
+    set up as the wrong kind. For a company truck, counting starts at from_iso, or
+    at its first trip when that's blank. Trips from before that stay test."""
+    if mode not in ("business", "test"):
+        raise ValueError("Pick company truck or test")
+    v = db.query(FleetVehicle).filter(FleetVehicle.id == vehicle_id).first()
+    if v is None:
+        raise LookupError("No such truck")
+    start = ""
+    if mode == "business":
+        start = parse_ts(from_iso) if from_iso else ""
+        if from_iso and not start:
+            raise ValueError("That start time can't be read")
+        if start and _dt(start) > _now():
+            raise ValueError("The start time can't be in the future")
+        if not start:
+            first = (db.query(FleetTrip.start_at).filter(FleetTrip.vehicle_id == v.id, FleetTrip.start_at != "")
+                     .order_by(FleetTrip.start_at).first())
+            start = first[0] if first else _iso(_now())
+    was = f"{v.mode}, counting from {v.reporting_from or 'never'}"
+    counts = {}
+    for name, model, at in (("trips", FleetTrip, FleetTrip.start_at), ("points", FleetPosition, FleetPosition.at),
+                            ("events", FleetEvent, FleetEvent.observed_at)):
+        q = db.query(model).filter(model.vehicle_id == v.id)
+        if mode == "business":
+            q = q.filter(at >= start)
+        counts[name] = q.update({model.is_test: mode == "test"}, synchronize_session=False)
+    db.query(FleetIssue).filter(FleetIssue.vehicle_id == v.id).update({FleetIssue.is_test: mode == "test"},
+                                                                     synchronize_session=False)
+    v.mode, v.reporting_from = mode, start
+    v.reporting_approved_by, v.updated_at = (who if start else ""), _iso(_now())
+    audit(db, who, "classify_vehicle", f"{v.label} …{v.vin[-5:]}: {was} -> {mode}, counting from {start or 'never'} "
+                                       f"({counts['trips']} trips, {counts['points']} points)")
+    db.commit()
+    return {"trips": counts["trips"], "from": start}
+
+
+def set_driver(db, who: str, vehicle_id: str, name: str) -> None:
+    """Who normally drives it, from now on. The old name keeps its dates."""
+    if db.query(FleetVehicle.id).filter(FleetVehicle.id == vehicle_id).first() is None:
+        raise LookupError("No such truck")
+    name, now = (name or "").strip()[:80], _iso(_now())
+    cur = db.query(FleetDriver).filter(FleetDriver.vehicle_id == vehicle_id, FleetDriver.end_at.is_(None)).first()
+    if cur is not None and cur.name == name:
+        return
+    if cur is not None:
+        cur.end_at = now
+    if name:
+        db.add(FleetDriver(id=str(uuid.uuid4()), vehicle_id=vehicle_id, name=name, start_at=now, end_at=None, set_by=who))
+    audit(db, who, "set_driver", f"{vehicle_id[:8]}: {cur.name if cur else 'nobody'} -> {name or 'nobody'}")
+    db.commit()
+
+
+def set_availability(db, who: str, vehicle_id: str, state: str, note: str = "") -> None:
+    """Ready to send out, or on hold. Always a person's call, never worked out from data."""
+    if state not in ("", "ready", "hold"):
+        raise ValueError("Pick ready or hold")
+    if db.query(FleetVehicle.id).filter(FleetVehicle.id == vehicle_id).first() is None:
+        raise LookupError("No such truck")
+    row = issues.live(db, vehicle_id)
+    row.availability, row.availability_note = state, (note or "").strip()[:300]
+    row.availability_by, row.availability_at = (who, _iso(_now())) if state else ("", "")
+    audit(db, who, "set_availability", f"{vehicle_id[:8]}: {state or 'undecided'} {row.availability_note}")
+    db.commit()
+
+
 def business_trips_query(db):
     """The ONLY way business reports should read trips: not test, the vehicle is
     in business mode, and the trip is on or after the approved start."""
@@ -575,136 +660,212 @@ def business_trips_query(db):
 
 def sync_inventory(db) -> list[dict]:
     raw = bc.list_vehicles(db)
+    now = _iso(_now())
     keep = []
     for r in raw:
-        model = r.get("model") or {}
-        stats = r.get("stats") or {}
-        keep.append({"imei": str(r.get("imei") or ""), "vin": str(r.get("vin") or "").upper(),
-                     "nickname": r.get("nickName") or "", "make": model.get("make") or "",
-                     "model": model.get("name") or "", "year": model.get("year"),
-                     "last_updated": parse_ts(stats.get("lastUpdated"))})
-        imei, vin = keep[-1]["imei"], keep[-1]["vin"]
-        a = assignment_at(db, imei, _iso(_now()))
+        model, stats = r.get("model") or {}, r.get("stats") or {}
+        imei, vin = str(r.get("imei") or ""), str(r.get("vin") or "").upper()
+        at = parse_ts(stats.get("lastUpdated"))
+        if not imei:
+            continue
+        keep.append({"imei": imei, "vin": vin, "nickname": " ".join(str(r.get("nickName") or "").split()),
+                     "make": model.get("make") or "", "model": model.get("name") or "", "year": model.get("year"),
+                     "engine": r.get("standardEngine") or "", "last_updated": at, "shared": True, "seen_at": now})
+        issues.clear(db, "not_shared", imei=imei, detail="Bouncie is sharing it again.")
+        a = assignment_at(db, imei, now)
         v = db.query(FleetVehicle).filter(FleetVehicle.id == a.vehicle_id).first() if a else None
         if v is None:
-            raise_alert(db, "unknown_device", f"quarantine|{imei}|{vin}",
-                        f"Bouncie shows device {imei[-4:]} in VIN {vin or 'unknown'}, which isn't set up here yet.",
-                        imei=imei)
+            _tracker_not_set_up(db, imei, now)
             continue
         if vin and v.vin and vin != v.vin:
-            raise_alert(db, "vin_change", f"vin_change|{imei}|{vin}",
-                        f"Device {imei[-4:]} now reports VIN {vin}, not {v.label}'s {v.vin}. "
-                        "Confirm the move on the Fleet page.", vehicle=v, imei=imei)
+            _tracker_moved(db, imei, vin, v, now)
             continue
-        at = parse_ts(stats.get("lastUpdated"))
-        loc = stats.get("location") or {}
-        if at:
-            _set_position(v, at, loc.get("lat"), loc.get("lon"), loc.get("heading"), stats.get("speed"),
-                          loc.get("address") or "")
-            if not v.last_seen_at or at >= v.last_seen_at:
-                v.is_running = stats.get("isRunning")
-        _set_odometer(v, stats.get("odometer"), at or _iso(_now()))
-        if stats.get("fuelLevel") is not None:
-            v.fuel_level_pct = _num(stats.get("fuelLevel"))
-        mil = stats.get("mil") or {}
-        if "milOn" in mil:
-            v.mil_on = bool(mil.get("milOn"))
-            if mil.get("qualifiedDtcList") is not None:
-                v.dtc_json = json.dumps(mil.get("qualifiedDtcList"))
-        batt = mil.get("battery") or stats.get("battery") or {}
-        if batt.get("status"):
-            v.battery_status = batt["status"]
+        issues.clear(db, "vin_change", imei=imei, detail=f"It's reporting {v.label} again.")
+        _read_stats(db, v, imei, stats, at)
         v.make = v.make or model.get("make") or ""
         v.model = v.model or model.get("name") or ""
         v.year = v.year or model.get("year")
-        v.nickname = r.get("nickName") or v.nickname
+        v.nickname = keep[-1]["nickname"] or v.nickname
+    # A tracker that drops off Bouncie's list stays on ours, marked. Truck 002
+    # went unnoticed for days because nothing said it was missing.
+    listed = {d["imei"] for d in keep}
+    for d in inventory(db):
+        if d.get("imei") and d["imei"] not in listed:
+            keep.append({**d, "shared": False})
+            a = assignment_at(db, d["imei"], now)
+            v = db.query(FleetVehicle).filter(FleetVehicle.id == a.vehicle_id).first() if a else None
+            if v is not None:
+                issues.observe(db, "not_shared", f"Bouncie stopped sharing {v.label}",
+                               f"Tracker …{d['imei'][-4:]} isn't in the list Bouncie sends us, so nothing new can arrive.",
+                               imei=d["imei"], at=now, obs=now[:10])
     SystemConfig.set(db, CFG_INVENTORY, json.dumps(keep))
+    _sync_status(db, inventory_at=now)
     db.commit()
-    return keep
+    return [d for d in keep if d["shared"]]
+
+
+def _read_stats(db, v: FleetVehicle, imei: str, stats: dict, at: str) -> None:
+    """Bouncie's current reading of one truck. A part it leaves out is left alone."""
+    loc = stats.get("location") or {}
+    if at:
+        _set_position(v, at, loc.get("lat"), loc.get("lon"), loc.get("heading"), stats.get("speed"), loc.get("address"))
+        la, ln = _num(loc.get("lat")), _num(loc.get("lon"))
+        if (loc.get("address") and la is not None and ln is not None and v.last_lat is not None
+                and abs(la - v.last_lat) < 0.0015 and abs(ln - v.last_lng) < 0.0015):
+            v.last_address = loc["address"]          # same spot (within about 150 m): the address fits
+            _name_trip_end(db, v, loc["address"], at)
+        if not v.last_seen_at or at >= v.last_seen_at:
+            v.is_running = stats.get("isRunning")
+        issues.fuel(db, v, stats.get("fuelLevel"), at, imei)
+    _set_odometer(v, stats.get("odometer"), at or _iso(_now()))
+    mil = stats.get("mil") or {}
+    mil_at = parse_ts(mil.get("lastUpdated")) or at
+    if mil_at and mil.get("milOn") is False:
+        issues.engine_off(db, v, mil_at)
+    elif mil_at and mil.get("milOn") is True:
+        # The list is often empty while the light is on. That isn't "no codes".
+        issues.engine_on(db, v, mil.get("qualifiedDtcList"), mil_at, imei)
+    batt = mil.get("battery") or stats.get("battery") or {}
+    if batt.get("status"):
+        issues.battery(db, v, batt["status"], parse_ts(batt.get("lastUpdated")) or at, imei)
+
+
+def _name_trip_end(db, v: FleetVehicle, address: str, at: str) -> None:
+    """Save the address on the trip that just ended there, if the truck hasn't moved since."""
+    t = (db.query(FleetTrip).filter(FleetTrip.vehicle_id == v.id).order_by(FleetTrip.start_at.desc()).first())
+    if t is None or t.status != "ended" or not t.end_at or abs((_dt(at) - _dt(t.end_at)).total_seconds()) > 300:
+        return
+    if db.query(FleetTripPlace).filter(FleetTripPlace.trip_id == t.id).first() is None:
+        db.add(FleetTripPlace(trip_id=t.id, end_address=address[:300], at=at))
+        db.flush()
+
+
+def _save_trip(db, t: dict, imei: str, v: FleetVehicle, a: FleetDeviceAssignment) -> bool:
+    """One finished trip from Bouncie. Returns True when it's new. Bouncie's numbers
+    win, but a number it leaves out never wipes one we have."""
+    txn, now = str(t.get("transactionId") or ""), _iso(_now())
+    start, end = parse_ts(t.get("startTime")), parse_ts(t.get("endTime"))
+    trip = db.query(FleetTrip).filter(FleetTrip.transaction_id == txn).first()
+    created = trip is None
+    if created:
+        trip = FleetTrip(id=str(uuid.uuid4()), transaction_id=txn, imei=imei, vin=v.vin, vehicle_id=v.id, assignment_id=a.id,
+                         is_test=(v.mode == "test"),
+                         source="rest", status="open", start_at=start, created_at=now)
+        try:
+            with db.begin_nested():
+                db.add(trip)
+        except IntegrityError:       # the webhook saved it first
+            trip, created = db.query(FleetTrip).filter(FleetTrip.transaction_id == txn).one(), False
+    if not created and trip.source == "webhook":
+        trip.source = "both"
+    trip.start_at, trip.end_at = start or trip.start_at, end or trip.end_at
+    trip.status = "ended" if end else trip.status
+    trip.time_zone = t.get("timeZone") or trip.time_zone
+    for col, key in (("distance_mi", "distance"), ("idle_s", "totalIdleDuration"), ("max_mph", "maxSpeed"),
+                     ("avg_mph", "averageSpeed"), ("fuel_gal", "fuelConsumed"), ("start_odometer", "startOdometer"),
+                     ("end_odometer", "endOdometer")):
+        setattr(trip, col, _keep(t.get(key), getattr(trip, col)))
+    for col, key in (("hard_braking", "hardBrakingCount"), ("hard_accel", "hardAccelerationCount")):
+        n = _num(t.get(key))
+        setattr(trip, col, int(n) if n is not None else getattr(trip, col))
+    if start and end:
+        trip.duration_s = (_dt(end) - _dt(start)).total_seconds()
+    trip.gps_polyline = t.get("gps") or trip.gps_polyline
+    trip.reconciled_at = trip.updated_at = now
+    return created
 
 
 def reconcile_trips(db, days: int = 3) -> dict:
     """Match finished trips against GET /v1/trips. REST is the final word on a
-    trip's numbers. Also notices if webhooks stopped arriving."""
+    trip's numbers. Also notices when a truck's live updates stopped arriving."""
     now = _now()
     since = now - timedelta(days=days)
     row = bc.integration(db)
     seen = created = unmatched = 0
-    newest_end = ""
-    imeis = {a.imei for a in db.query(FleetDeviceAssignment).all()}
-    for imei in sorted(imeis):
+    for imei in sorted({a.imei for a in db.query(FleetDeviceAssignment).all()}):
+        silent: dict[str, str] = {}      # vehicle id -> end of its newest trip that no webhook ever mentioned
         for t in bc.list_trips(db, imei, since, now):
             seen += 1
-            start = parse_ts(t.get("startTime"))
-            a = assignment_at(db, imei, start)
+            start, end, txn = parse_ts(t.get("startTime")), parse_ts(t.get("endTime")), str(t.get("transactionId") or "")
+            a = assignment_at(db, imei, start) if start else None
             v = db.query(FleetVehicle).filter(FleetVehicle.id == a.vehicle_id).first() if a else None
-            if v is None:
+            if v is None or not txn:
                 unmatched += 1
                 continue
-            txn = str(t.get("transactionId") or "")
-            if not txn:
-                continue
-            trip = db.query(FleetTrip).filter(FleetTrip.transaction_id == txn).first()
-            if trip is None:
-                trip = FleetTrip(id=str(uuid.uuid4()), transaction_id=txn, imei=imei, vin=v.vin, vehicle_id=v.id,
-                                 assignment_id=a.id, is_test=(v.mode == "test"), source="rest",
-                                 created_at=_iso(now))
-                db.add(trip)
-                created += 1
-            elif trip.source == "webhook":
-                trip.source = "both"
-            end = parse_ts(t.get("endTime"))
-            trip.start_at, trip.end_at = start or trip.start_at, end or trip.end_at
-            trip.status = "ended" if end else trip.status
-            trip.time_zone = t.get("timeZone") or trip.time_zone
-            trip.distance_mi = _num(t.get("distance"))
-            trip.idle_s = _num(t.get("totalIdleDuration"))
-            trip.max_mph, trip.avg_mph = _num(t.get("maxSpeed")), _num(t.get("averageSpeed"))
-            trip.fuel_gal = _num(t.get("fuelConsumed"))
-            trip.start_odometer, trip.end_odometer = _num(t.get("startOdometer")), _num(t.get("endOdometer"))
-            if start and end:
-                trip.duration_s = (_dt(end) - _dt(start)).total_seconds()
-            hb, ha = _num(t.get("hardBrakingCount")), _num(t.get("hardAccelerationCount"))
-            trip.hard_braking = int(hb) if hb is not None else trip.hard_braking
-            trip.hard_accel = int(ha) if ha is not None else trip.hard_accel
-            trip.gps_polyline = t.get("gps") or trip.gps_polyline
-            trip.reconciled_at = trip.updated_at = _iso(now)
-            if end and end > newest_end:
-                newest_end = end
-    # Bouncie has a trip that ended over an hour after our last webhook: the
-    # webhook may have been switched off on their side.
-    if newest_end and (not row.last_webhook_at or _dt(newest_end) - _dt(row.last_webhook_at) > timedelta(hours=1)):
-        raise_alert(db, "webhook_stale", f"webhook_stale|{newest_end[:10]}",
-                    "Bouncie has trips we never got by webhook. Check the webhook is still active in the "
-                    "Bouncie developer portal (it switches off after repeated failures).")
+            created += _save_trip(db, t, imei, v, a)
+            # Trips from before the last sign-in may never have been offered to us live.
+            if end and start > (row.connected_at or "") and now - _dt(end) > timedelta(hours=1):
+                heard = db.query(FleetEvent.id).filter(FleetEvent.imei == imei, FleetEvent.transaction_id == txn).first()
+                if heard is None:
+                    silent[v.id] = max(silent.get(v.id, ""), end)
+                else:
+                    issues.clear(db, "webhook", v, imei, at=end, detail="Live updates are arriving again.")
+        for vid, end in silent.items():
+            v = db.query(FleetVehicle).filter(FleetVehicle.id == vid).first()
+            later = (db.query(FleetEvent.id).filter(FleetEvent.imei == imei, FleetEvent.event_type == "tripEnd",
+                                                    FleetEvent.observed_at > end).first())
+            if later is None:
+                issues.observe(db, "webhook", "Live updates aren't arriving",
+                               "Bouncie has finished trips that we only got from the 30-minute catch-up.", v, imei, at=end)
+        db.commit()
     row.last_sync_at = _iso(now)
+    _sync_status(db, trips_at=_iso(now))
     db.commit()
     return {"seen": seen, "created": created, "unmatched": unmatched}
 
 
-def sync_all(db, days: int = 3) -> dict:
+def sync_status(db) -> dict:
+    try:
+        return json.loads(SystemConfig.get(db, CFG_SYNC, "{}") or "{}")
+    except ValueError:
+        return {}
+
+
+def _sync_status(db, **changes) -> None:
+    SystemConfig.set(db, CFG_SYNC, json.dumps({**sync_status(db), **changes}))
+
+
+def cooldown_left(db) -> int:
+    """Seconds until Sync now may be pressed again."""
+    started = sync_status(db).get("started_at")
+    return max(0, round((SYNC_COOLDOWN - (_now() - _dt(started))).total_seconds())) if started else 0
+
+
+def sync_all(db, days: int = 3, wait: float = 60) -> dict:
+    """Trucks first, then trips. One sync at a time. It only reads from Bouncie and
+    never changes a truck's name, kind or tracker."""
     row = bc.integration(db)
     if row.status != "connected":
         return {"skipped": "not connected"}
+    if not _sync_lock.acquire(timeout=max(wait, 0.01)):
+        return {"busy": True}
     try:
-        inv = sync_inventory(db)
-        trips = reconcile_trips(db, days=days)
-        row.last_error = ""
+        _sync_status(db, started_at=_iso(_now()), finished_at="", error="")
         db.commit()
-        return {"devices": len(inv), **trips}
-    except bc.NotConnected as e:
-        return {"error": str(e)}
+        inv = sync_inventory(db)
+        out = {"devices": len(inv), **reconcile_trips(db, days=days)}
+        issues.clear(db, "sync", how="system", detail="The sync worked again.")
+        row.last_error = ""
+        _sync_status(db, finished_at=_iso(_now()), result=out)
+        db.commit()
+        return out
     except Exception as e:
         db.rollback()
+        said = str(e)[:200] or type(e).__name__
         row = bc.integration(db)
         row.last_error, row.last_error_at = f"{type(e).__name__}: {e}"[:300], _iso(_now())
-        raise_alert(db, "sync_error", f"sync_error|{_iso(_now())[:10]}", f"Fleet sync failed: {str(e)[:200]}")
+        issues.observe(db, "sync", "Bouncie sync failed", said, obs=_iso(_now())[:10],
+                       severity="urgent" if isinstance(e, bc.NotConnected) else "attention")
+        _sync_status(db, finished_at=_iso(_now()), error=said)
         db.commit()
-        logger.exception("Fleet sync failed")
-        return {"error": str(e)[:200]}
+        if not isinstance(e, bc.NotConnected):
+            logger.exception("Fleet sync failed")
+        return {"error": said}
+    finally:
+        _sync_lock.release()
 
 
-# ── read models for the page ──────────────────────────────────────────
+# ── shared helpers for the page (services/fleet_stats.py) ─────────────
 
 def houston_day_bounds(day: str | None = None) -> tuple[str, str, str]:
     d = datetime.fromisoformat(day).date() if day else _now().astimezone(HOUSTON).date()
@@ -712,58 +873,9 @@ def houston_day_bounds(day: str | None = None) -> tuple[str, str, str]:
     return d.isoformat(), _iso(start), _iso(start + timedelta(days=1))
 
 
-def vehicle_state(db, v: FleetVehicle, now: datetime | None = None) -> dict:
-    now = now or _now()
-    last = (db.query(FleetTrip).filter(FleetTrip.vehicle_id == v.id)
-            .order_by(FleetTrip.start_at.desc()).first())
-    seen = _dt(v.last_seen_at)
-    age_s = (now - seen).total_seconds() if seen else None
-    fresh = seen is not None and now - seen <= FRESH_POSITION
-    if last is not None and last.status == "ended" and (not seen or (last.end_at and last.end_at >= v.last_seen_at)):
-        state, since = "parked", last.end_at
-    elif last is not None and last.status == "open" and fresh:
-        state, since = "moving", last.start_at
-    elif last is not None and last.status == "ended":
-        state, since = "parked", last.end_at
-    else:
-        state, since = "unknown", ""
-    speed = v.last_speed_mph if (seen and now - seen <= FRESH_SPEED and state == "moving") else None
-    return {"state": state, "since": since or "", "age_s": age_s, "speed_mph": speed}
-
-
-def overview(db, show_test: bool = True) -> dict:
-    day, start, end = houston_day_bounds()
-    vehicles = []
-    for v in db.query(FleetVehicle).filter(FleetVehicle.status == "active").order_by(FleetVehicle.created_at).all():
-        if v.mode == "test" and not show_test:
-            continue
-        trips = (db.query(FleetTrip).filter(FleetTrip.vehicle_id == v.id, FleetTrip.start_at >= start,
-                                            FleetTrip.start_at < end).all())
-        a = (db.query(FleetDeviceAssignment).filter(FleetDeviceAssignment.vehicle_id == v.id,
-                                                    FleetDeviceAssignment.end_at.is_(None)).first())
-        vehicles.append({
-            **vehicle_dict(v), **vehicle_state(db, v),
-            "imei_tail": a.imei[-4:] if a else "",
-            "today": {"trips": len(trips), "miles": round(sum(t.distance_mi or 0 for t in trips), 1)},
-            "open_alerts": db.query(FleetAlert).filter(FleetAlert.vehicle_id == v.id, FleetAlert.resolved_at == "").count(),
-        })
-    return {"day": day, "vehicles": vehicles}
-
-
-def vehicle_dict(v: FleetVehicle) -> dict:
-    return {
-        "id": v.id, "label": v.label, "vin": v.vin, "make": v.make, "model": v.model, "year": v.year,
-        "nickname": v.nickname, "mode": v.mode, "is_test": v.mode == "test", "enabled": bool(v.enabled),
-        "reporting_from": v.reporting_from or "", "reporting_on": bool(v.reporting_from) and v.mode == "business",
-        "last_lat": v.last_lat, "last_lng": v.last_lng, "last_address": v.last_address or "",
-        "last_seen_at": v.last_seen_at or "", "odometer_mi": v.odometer_mi, "odometer_source": v.odometer_source or "",
-        "fuel_level_pct": v.fuel_level_pct, "battery_status": v.battery_status or "", "mil_on": v.mil_on,
-    }
-
-
 def decode_polyline(s: str, precision: int = 5) -> list[list[float]]:
     """Google encoded polyline -> [[lat, lng], ...]. Bouncie says 'polyline' but
-    not which precision. 5 is the standard; check it on a live trip."""
+    not which precision. It's 5: checked against raw points on 2026-12-26."""
     pts, i, lat, lng, factor = [], 0, 0, 0, 10 ** precision
     try:
         while i < len(s):
@@ -787,41 +899,6 @@ def decode_polyline(s: str, precision: int = 5) -> list[list[float]]:
     return pts
 
 
-def vehicle_detail(db, vehicle_id: str, day: str | None = None) -> dict:
-    v = db.query(FleetVehicle).filter(FleetVehicle.id == vehicle_id).first()
-    if v is None:
-        raise ValueError("No such vehicle")
-    day, start, end = houston_day_bounds(day)
-    trips = (db.query(FleetTrip).filter(FleetTrip.vehicle_id == v.id, FleetTrip.start_at >= start,
-                                        FleetTrip.start_at < end).order_by(FleetTrip.start_at).all())
-    out_trips = []
-    for t in trips:
-        pos = (db.query(FleetPosition).filter(FleetPosition.transaction_id == t.transaction_id)
-               .order_by(FleetPosition.at).all())
-        path = [[p.lat, p.lng] for p in pos] if pos else decode_polyline(t.gps_polyline or "")
-        out_trips.append({
-            "id": t.id, "start_at": t.start_at, "end_at": t.end_at, "status": t.status, "is_test": bool(t.is_test),
-            "distance_mi": t.distance_mi, "duration_s": t.duration_s, "idle_s": t.idle_s, "max_mph": t.max_mph,
-            "avg_mph": t.avg_mph, "source": t.source, "reconciled": bool(t.reconciled_at),
-            "path": path, "path_source": "webhook points" if pos else ("Bouncie trip line" if path else "none"),
-        })
-    assigns = (db.query(FleetDeviceAssignment).filter(FleetDeviceAssignment.vehicle_id == v.id)
-               .order_by(FleetDeviceAssignment.start_at).all())
-    alerts = (db.query(FleetAlert).filter(FleetAlert.vehicle_id == v.id).order_by(FleetAlert.last_at.desc()).limit(30).all())
-    return {
-        "vehicle": {**vehicle_dict(v), **vehicle_state(db, v)}, "day": day, "trips": out_trips,
-        "assignments": [{"imei_tail": a.imei[-4:], "start_at": a.start_at, "end_at": a.end_at or "",
-                         "verified_vin": a.verified_vin, "confirmed_by": a.confirmed_by, "note": a.note} for a in assigns],
-        "alerts": [alert_dict(a) for a in alerts],
-    }
-
-
-def alert_dict(a: FleetAlert) -> dict:
-    return {"id": a.id, "kind": a.kind, "message": a.message, "first_at": a.first_at, "last_at": a.last_at,
-            "count": a.count, "is_test": bool(a.is_test), "acknowledged_at": a.acknowledged_at or "",
-            "acknowledged_by": a.acknowledged_by or "", "resolved_at": a.resolved_at or "", "imei_tail": (a.imei or "")[-4:]}
-
-
 def health(db) -> dict:
     row = bc.integration(db)
     counts = {s: db.query(FleetEvent).filter(FleetEvent.status == s).count()
@@ -831,5 +908,6 @@ def health(db) -> dict:
         "connected_by": row.connected_by, "last_webhook_at": row.last_webhook_at, "last_sync_at": row.last_sync_at,
         "last_refresh_at": row.last_refresh_at, "last_error": row.last_error, "last_error_at": row.last_error_at,
         "missing_config": bc.missing_config(), "events": counts,
+        "sync": sync_status(db), "cooldown_s": cooldown_left(db),
         "flags": {k: flag(db, k) for k in FLAGS},
     }

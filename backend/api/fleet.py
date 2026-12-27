@@ -5,12 +5,16 @@
   POST /integrations/bouncie/webhook      Bouncie pushes events; checked by the webhook key
   POST /integrations/bouncie/disconnect   admin
   POST /integrations/bouncie/sync         admin: refresh vehicles and catch up trips now
-  GET  /fleet/health | overview | devices | quarantine | alerts | audit
-  GET  /fleet/vehicles/{id}?day=YYYY-MM-DD
+  GET  /fleet/health | overview | devices | quarantine | audit | staff
+  GET  /fleet/report | trips | trips.csv  ?from=&to=&vehicle=   (Houston days, both included)
+  GET  /fleet/trips/{id}                 one trip with its route and stops
+  GET  /fleet/issues | /fleet/issues/{id}
   POST /fleet/devices/setup | /fleet/devices/transfer
   POST /fleet/vehicles/{id} (label, enabled, notes)
   POST /fleet/vehicles/{id}/reporting (start business reporting) | DELETE (stop it)
-  POST /fleet/alerts/{id}/ack | /resolve
+  POST /fleet/vehicles/{id}/classify (company truck or test) | /driver | /availability
+  POST /fleet/issues/{id}/{acknowledge|assign|schedule|serviced|note|close}
+  POST /fleet/settings (gas price, low-fuel levels)
   POST /fleet/flags
 
 Everything except the callback and the webhook is admin-only. Locations,
@@ -22,16 +26,17 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 
 from api.auth import require_admin
 from config import get_settings
-from database import SystemConfig, get_db
+from database import Employee, SystemConfig, get_db
 from services import bouncie_client as bc
 from services import fleet_ingest as fi
-from services.fleet_models import FleetAlert, FleetAudit, FleetDeviceAssignment, FleetEvent, FleetVehicle
+from services import fleet_issues, fleet_stats
+from services.fleet_models import FleetAudit, FleetDeviceAssignment, FleetEvent, FleetTrip, FleetVehicle
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -46,7 +51,7 @@ def _who(user: dict) -> str:
 
 
 def _bad(e: Exception):
-    raise HTTPException(status_code=400, detail=str(e))
+    raise HTTPException(status_code=404 if isinstance(e, LookupError) else 400, detail=str(e))
 
 
 # ── Bouncie sign-in ───────────────────────────────────────────────────
@@ -122,7 +127,16 @@ class SyncBody(BaseModel):
 def bouncie_sync(body: SyncBody, user: dict = Depends(require_admin)):
     db = get_db()
     try:
-        out = fi.sync_all(db, days=max(1, min(body.days, 60)))
+        left = fi.cooldown_left(db)
+        if left:
+            raise HTTPException(status_code=429, detail=f"Just synced. Try again in {left} seconds.")
+        out = fi.sync_all(db, days=max(1, min(body.days, 60)), wait=0)
+        if out.get("busy"):
+            raise HTTPException(status_code=409, detail="A sync is already running")
+        if out.get("skipped"):
+            raise HTTPException(status_code=409, detail="Bouncie isn't connected. Reconnect it under Devices.")
+        if out.get("error"):
+            raise HTTPException(status_code=502, detail="Bouncie sync failed: " + out["error"])
         fi.process_pending(db)
         return out
     finally:
@@ -208,35 +222,82 @@ def fleet_overview(user: dict = Depends(require_admin)):
     try:
         if not fi.flag(db, "fleet_ui"):
             return {"off": True, "vehicles": []}
-        return fi.overview(db)
-    finally:
-        db.close()
-
-
-@router.get("/fleet/vehicles/{vehicle_id}")
-def fleet_vehicle(vehicle_id: str, day: str = "", user: dict = Depends(require_admin)):
-    db = get_db()
-    try:
-        return fi.vehicle_detail(db, vehicle_id, day or None)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        return fleet_stats.overview(db)
     finally:
         db.close()
 
 
 @router.get("/fleet/devices")
 def fleet_devices(user: dict = Depends(require_admin)):
-    """What Bouncie last said is plugged in where, next to what we have set up."""
+    """Every tracker Bouncie lists or we have set up, and which truck it's in."""
     db = get_db()
     try:
-        out = []
-        for d in fi.inventory(db):
-            a = fi.assignment_at(db, d["imei"], _now())
-            v = db.query(FleetVehicle).filter(FleetVehicle.id == a.vehicle_id).first() if a else None
-            state = "not_set_up" if v is None else ("matches" if not d["vin"] or d["vin"] == v.vin else "vin_changed")
-            out.append({**d, "state": state, "vehicle_id": v.id if v else None, "vehicle_label": v.label if v else "",
-                        "vehicle_vin": v.vin if v else "", "vehicle_mode": v.mode if v else ""})
-        return {"devices": out}
+        return {"devices": fleet_stats.devices(db)}
+    finally:
+        db.close()
+
+
+@router.get("/fleet/staff")
+def fleet_staff(user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        rows = db.query(Employee).filter(Employee.status == "active").order_by(Employee.first_name).all()
+        return {"names": [(e.display_name or f"{e.first_name} {e.last_name}").strip() for e in rows]}
+    finally:
+        db.close()
+
+
+# ── numbers and trips ─────────────────────────────────────────────────
+
+@router.get("/fleet/report")
+def fleet_report(start: str = Query(alias="from"), end: str = Query(alias="to"), vehicle: str = "",
+                 user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return fleet_stats.report(db, start, end, vehicle)
+    except ValueError as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+@router.get("/fleet/trips.csv")
+def fleet_trips_csv(start: str = Query(alias="from"), end: str = Query(alias="to"), vehicle: str = "",
+                    user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        text = fleet_stats.trips_csv(db, start, end, vehicle)
+        fi.audit(db, _who(user), "export_trips", f"{start} to {end}")
+        db.commit()
+        return Response(text, media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="fleet-trips-{start[:10]}-to-{end[:10]}.csv"'})
+    except ValueError as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+@router.get("/fleet/trips")
+def fleet_trips(start: str = Query(alias="from"), end: str = Query(alias="to"), vehicle: str = "", offset: int = 0,
+                limit: int = 50, routes: bool = False, oldest_first: bool = False, include_test: bool = False,
+                user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return fleet_stats.trips_page(db, start, end, vehicle, offset, limit, newest_first=not oldest_first, routes=routes,
+                                      include_test=include_test)
+    except ValueError as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+@router.get("/fleet/trips/{trip_id}")
+def fleet_trip(trip_id: str, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return fleet_stats.trip_detail(db, trip_id)
+    except LookupError as e:
+        _bad(e)
     finally:
         db.close()
 
@@ -245,7 +306,7 @@ class SetupBody(BaseModel):
     imei: str
     vin: str
     label: str
-    mode: str = "test"
+    mode: str                    # no default: "test" used to be one, and Truck 002 went in as a test by accident
     start_at: str = ""
     make: str = ""
     model: str = ""
@@ -269,6 +330,8 @@ def fleet_setup(body: SetupBody, user: dict = Depends(require_admin)):
         v = fi.setup_device(db, _who(user), body.imei, body.vin, body.label, body.mode, body.start_at,
                             body.make, body.model, body.year)
         _backfill(db)
+        if body.mode == "business" and v.mode == "business" and not v.reporting_from:
+            fi.classify_vehicle(db, _who(user), v.id, "business", body.start_at)     # counts from its first trip
         return {"vehicle": fi.vehicle_dict(v)}
     except ValueError as e:
         _bad(e)
@@ -334,6 +397,55 @@ def fleet_vehicle_edit(vehicle_id: str, body: VehicleBody, user: dict = Depends(
         db.close()
 
 
+class ClassifyBody(BaseModel):
+    mode: str                    # business | test
+    from_at: str = ""            # company truck: count from here ("" = from its first trip)
+
+
+@router.post("/fleet/vehicles/{vehicle_id}/classify")
+def fleet_classify(vehicle_id: str, body: ClassifyBody, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        return fi.classify_vehicle(db, _who(user), vehicle_id, body.mode, body.from_at)
+    except (ValueError, LookupError) as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+class DriverBody(BaseModel):
+    name: str = ""
+
+
+@router.post("/fleet/vehicles/{vehicle_id}/driver")
+def fleet_driver(vehicle_id: str, body: DriverBody, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        fi.set_driver(db, _who(user), vehicle_id, body.name)
+        return {"ok": True}
+    except (ValueError, LookupError) as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+class AvailabilityBody(BaseModel):
+    state: str = ""              # "" | ready | hold
+    note: str = ""
+
+
+@router.post("/fleet/vehicles/{vehicle_id}/availability")
+def fleet_availability(vehicle_id: str, body: AvailabilityBody, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        fi.set_availability(db, _who(user), vehicle_id, body.state, body.note)
+        return {"ok": True}
+    except (ValueError, LookupError) as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
 class ReportingBody(BaseModel):
     from_at: str
 
@@ -372,45 +484,72 @@ def fleet_quarantine(user: dict = Depends(require_admin)):
         db.close()
 
 
-@router.get("/fleet/alerts")
-def fleet_alerts(open_only: bool = True, user: dict = Depends(require_admin)):
+# ── issues ────────────────────────────────────────────────────────────
+
+@router.get("/fleet/issues")
+def fleet_issue_list(status: str = "open", vehicle: str = "", include_test: bool = False, user: dict = Depends(require_admin)):
     db = get_db()
     try:
-        q = db.query(FleetAlert)
-        if open_only:
-            q = q.filter(FleetAlert.resolved_at == "")
-        return {"alerts": [fi.alert_dict(a) for a in q.order_by(FleetAlert.last_at.desc()).limit(100).all()]}
+        return {"issues": fleet_issues.listing(db, status, vehicle, include_test)}
     finally:
         db.close()
 
 
-def _alert_action(alert_id: str, user: dict, field: str):
+@router.get("/fleet/issues/{issue_id}")
+def fleet_issue(issue_id: str, user: dict = Depends(require_admin)):
     db = get_db()
     try:
-        a = db.query(FleetAlert).filter(FleetAlert.id == alert_id).first()
-        if a is None:
-            raise HTTPException(status_code=404, detail="No such alert")
-        if field == "ack":
-            a.acknowledged_at, a.acknowledged_by = _now(), _who(user)
-        else:
-            a.resolved_at = _now()
-            a.acknowledged_at = a.acknowledged_at or _now()
-            a.acknowledged_by = a.acknowledged_by or _who(user)
-        fi.audit(db, _who(user), f"alert_{field}", f"{a.kind}: {a.message[:120]}")
+        return fleet_issues.history(db, issue_id)
+    except LookupError as e:
+        _bad(e)
+    finally:
+        db.close()
+
+
+class IssueBody(BaseModel):
+    value: str = ""              # who it's assigned to, or the service date
+    note: str = ""
+
+
+@router.post("/fleet/issues/{issue_id}/{action}")
+def fleet_issue_act(issue_id: str, action: str, body: IssueBody, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        row = fleet_issues.act(db, issue_id, action, _who(user), body.value, body.note)
+        fi.audit(db, _who(user), f"issue_{action}", f"{row.title}: {body.value} {body.note}".strip())
         db.commit()
-        return {"alert": fi.alert_dict(a)}
+        return fleet_issues.history(db, issue_id)
+    except (ValueError, LookupError) as e:
+        _bad(e)
     finally:
         db.close()
 
 
-@router.post("/fleet/alerts/{alert_id}/ack")
-def fleet_alert_ack(alert_id: str, user: dict = Depends(require_admin)):
-    return _alert_action(alert_id, user, "ack")
+class SettingsBody(BaseModel):
+    gas_price: float | None = None
+    low_fuel_warn: float | None = None
+    low_fuel_critical: float | None = None
 
 
-@router.post("/fleet/alerts/{alert_id}/resolve")
-def fleet_alert_resolve(alert_id: str, user: dict = Depends(require_admin)):
-    return _alert_action(alert_id, user, "resolve")
+@router.post("/fleet/settings")
+def fleet_settings(body: SettingsBody, user: dict = Depends(require_admin)):
+    db = get_db()
+    try:
+        if body.gas_price is not None and not 0 <= body.gas_price <= 20:
+            _bad(ValueError("Gas price should be dollars per gallon, like 2.79"))
+        warn = body.low_fuel_warn if body.low_fuel_warn is not None else fleet_issues.setting(db, "fleet_low_fuel_warn")
+        crit = body.low_fuel_critical if body.low_fuel_critical is not None else fleet_issues.setting(db, "fleet_low_fuel_critical")
+        if not 0 < crit < warn <= 60:
+            _bad(ValueError("Low fuel must be 60% or less, and very low must be under it"))
+        for key, val in (("fleet_gas_price", body.gas_price), ("fleet_low_fuel_warn", body.low_fuel_warn),
+                         ("fleet_low_fuel_critical", body.low_fuel_critical)):
+            if val is not None:
+                SystemConfig.set(db, key, str(val) if val else "")
+        fi.audit(db, _who(user), "settings", str(body.model_dump(exclude_none=True)))
+        db.commit()
+        return {"gas_price": fleet_issues.setting(db, "fleet_gas_price"), "low_fuel_warn": warn, "low_fuel_critical": crit}
+    finally:
+        db.close()
 
 
 class FlagBody(BaseModel):
@@ -447,17 +586,30 @@ def fleet_audit(user: dict = Depends(require_admin)):
 
 
 def sync_tick() -> None:
-    """Background loop: work through saved events, and every 30 minutes refresh
-    vehicles and catch up trips."""
+    """Background loop, every 2 minutes: work through saved events, refresh
+    everything every 30 minutes, and re-read the trucks soon after a trip ends
+    (for the address it parked at, fuel and the engine light)."""
     db = get_db()
     try:
+        fleet_issues.backfill(db)
         fi.process_pending(db)
+        fleet_issues.check_silence(db)
+        db.commit()
         row = bc.integration(db)
+        if row.status != "connected":
+            return
         last = row.last_sync_at
-        due = not last or (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() > 1800
-        if row.status == "connected" and due:
-            fi.sync_all(db, days=2)
+        if not last or (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds() > 1800:
+            fi.sync_all(db, days=2, wait=0)
             fi.process_pending(db)
+            return
+        ended = db.query(FleetTrip.end_at).filter(FleetTrip.status == "ended").order_by(FleetTrip.end_at.desc()).first()
+        if ended and ended[0] > (fi.sync_status(db).get("inventory_at") or ""):
+            try:
+                fi.sync_inventory(db)
+            except bc.BouncieError as e:         # the 30-minute sync reports it if it lasts
+                db.rollback()
+                logger.warning(f"Fleet refresh after a trip failed: {e}")
     finally:
         db.close()
 
