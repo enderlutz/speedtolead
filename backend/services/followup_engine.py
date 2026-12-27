@@ -636,6 +636,7 @@ def _advance_run(db, run: FollowUpRun) -> None:
 # Legacy runs (family '') never reach this code.
 
 FAMILY_MISSED_AFTER = timedelta(hours=24)
+REPLY_HOLD_RECHECK = timedelta(minutes=15)
 # A Sequence B step whose saved wording is older than the code waits this long and looks again.
 BLUEPRINT_HOLD = timedelta(minutes=10)
 # Blueprint slot -> how long after the customer's call ends it may go
@@ -867,6 +868,25 @@ def _claim_step(db, run: FollowUpRun, step: FollowUpStep, event_type: str, paylo
         db.rollback()
         logger.info(f"Follow-up: step {key} already handled elsewhere; skipping run {run_id}")
         return None
+
+
+# Reasons that pass by themselves: the touch is let go and tried again later.
+_PASSING_REASONS = ("reply_hold", "holiday", "quiet_hours", "deferred", "restricted", "awaiting_reconnect")
+
+
+def _last_look(db, run: FollowUpRun, lead: Lead, channel: str) -> str:
+    """The last check before a message leaves (2026-12-26). Building a touch
+    takes a moment, and in that moment the customer can pay, say STOP, write
+    back, or a person can pause the run. Reads everything fresh. Returns ""
+    to go ahead, else why not. The day's cap isn't asked again: the caller
+    already passed it, or is allowed past it."""
+    from services import eligibility
+    db.refresh(run)
+    db.refresh(lead)
+    if run.status != "active":
+        return "run_" + (run.status or "stopped")
+    ok, reason = eligibility.can_send(db, lead, channel, now=_now_dt())
+    return "" if ok or reason == "daily_cap" else reason
 
 
 def _family_advance(run: FollowUpRun, step: FollowUpStep, positions: list[int]) -> None:
@@ -1270,8 +1290,17 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         allowed, reason = eligibility.can_send(db, lead, channel, now=now, count_shadow=shadow)
         if not allowed:
             outcome = f"blocked_ineligible:{reason}"
-            if reason in ("quiet_hours", "daily_cap"):
-                if reason == "quiet_hours":
+            if reason == "reply_hold":
+                # They wrote back: look again soon, claim nothing. The calendar
+                # keeps moving, so a touch more than a day late is skipped when
+                # the hold ends, never sent in a burst.
+                run.next_due_at = (now + REPLY_HOLD_RECHECK).isoformat()
+                return
+            if reason in ("quiet_hours", "daily_cap", "holiday"):
+                if reason == "holiday":
+                    from services import no_send_days
+                    slot = _approved_slot(run, no_send_days.next_send_day(db, now))
+                elif reason == "quiet_hours":
                     slot = _approved_slot(run, now)
                 else:
                     _, day_end = eligibility.central_day_bounds(now)
@@ -1451,6 +1480,20 @@ def _advance_family_run(db, run: FollowUpRun) -> None:
         if ev is None:
             return
         key = ev.idempotency_key
+        stop_why = _last_look(db, run, lead, "email" if kind == "email" else "sms")
+        if stop_why:
+            if stop_why in _PASSING_REASONS or stop_why.startswith("run_"):
+                db.delete(ev)                      # nothing went out: the touch is still to come
+                if run.status == "active":
+                    run.next_due_at = (_now_dt() + REPLY_HOLD_RECHECK).isoformat()
+                return
+            ev.event_type, ev.outcome = "step_blocked", f"blocked_ineligible:{stop_why}"
+            ev.payload = json.dumps({**base, "reason": stop_why, "at": "last_look"})
+            if stop_why in FAMILY_STOP_REASONS:
+                _family_stop(db, run, stop_why)
+            else:
+                _family_advance(run, step, positions)
+            return
         ok, msg_id, method, err = _family_send(db, run, step, lead, kind, subject, body, key, pictures=pictures,
                                                html=html_body)
         ev.outcome = "sent" if ok else "failed"
@@ -1568,7 +1611,7 @@ def _send_call_backup(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref:
     # already used the day's one touch. It is the last check in can_send, so
     # every other rule has passed when it is the reason.
     if not allowed and reason != "daily_cap":
-        if reason in ("quiet_hours", "deferred"):
+        if reason in ("quiet_hours", "deferred", "reply_hold", "holiday"):
             return "retry"                                  # a later tick tries again
         return block(reason, f"blocked_ineligible:{reason}")
     body = _with_footer("sms", backup.rendered.text)
@@ -1580,6 +1623,16 @@ def _send_call_backup(db, run: FollowUpRun, step: FollowUpStep, lead: Lead, ref:
     ev = _claim_step(db, run, step, "call_backup_sent", {**base, "body": body}, "sending", suffix=":backup")
     if ev is None:
         return "done"
+    stop_why = _last_look(db, run, lead, "sms")
+    if stop_why:
+        if stop_why in _PASSING_REASONS or stop_why.startswith("run_"):
+            db.delete(ev)
+            db.commit()
+            return "retry"
+        ev.event_type, ev.outcome = "call_backup_blocked", f"blocked_ineligible:{stop_why}"
+        ev.payload = json.dumps({**base, "reason": stop_why, "at": "last_look"})
+        db.commit()
+        return "blocked"
     ok, msg_id, method, err = _family_send(db, run, step, lead, "sms", "", body, key)
     ev.outcome = "sent" if ok else "failed"
     ev.event_type = "call_backup_sent" if ok else "call_backup_failed"
@@ -1841,10 +1894,19 @@ def on_inbound_message(db, lead, body: str, *, message_id: str = "") -> dict:
         _family_event(db, r, "customer_replied", {"message_id": message_id, "body": text_[:200]})
     db.commit()
 
+    # 2026-12-26 (reply_hold_on): the reply also pauses the automatic messages
+    # until a person says what happens next. The hold IS the task, so no reply
+    # note is made: a pending note took the slot the #2 call needs (one
+    # followup_touch per customer), and that call and its backup never happened.
+    from services import sales_holds
+    held = sales_holds.open_hold(db, lead, channel="sms", message_ref=message_id)
+
     from services import sales_tasks  # BE1
     if _BUY_INTENT.search(text_):
         task = sales_tasks.route_to_closer(db, lead, reason="buy_intent")
         return {"action": "closer_handback", "task_id": str(getattr(task, "id", "") or "")}
+    if held is not None:
+        return {"action": "held", "hold_id": held.id}
     note = f"Customer replied: {text_[:240]}"
     if _keyword_opt_out(text_):
         note = "Possible opt-out, read it before calling. " + note

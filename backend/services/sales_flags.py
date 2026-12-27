@@ -107,7 +107,26 @@ SPAM_DELETE = "spam_delete_on"
 # followup_master_on must be on too.
 MISSED_CALL_TEXTS = "missed_call_texts_on"
 
+# 2026-12-26: the VA work queue (services/sales_desk.py). All off.
+#   sales_desk_on         the Queue tab on the On call page and its endpoints
+#   sales_desk_alerts_on  one text to Alan when a promised call-back is missed
+#   reply_hold_on         a customer's reply pauses Sequence A/B messages until
+#                         a person says what happens next
+#   email_opt_out_on      an emailed "unsubscribe" is a STOP the moment we read it
+#   no_send_days_on       no automated follow-ups on the owner's no-send days
+#                         (services/no_send_days.py)
+SALES_DESK = "sales_desk_on"
+SALES_DESK_ALERTS = "sales_desk_alerts_on"
+REPLY_HOLD = "reply_hold_on"
+EMAIL_OPT_OUT = "email_opt_out_on"
+NO_SEND_DAYS = "no_send_days_on"
+
 _DEFAULTS = {
+    SALES_DESK: "false",
+    SALES_DESK_ALERTS: "false",
+    REPLY_HOLD: "false",
+    EMAIL_OPT_OUT: "false",
+    NO_SEND_DAYS: "false",
     AT_FENCE_HANDOFF: "true",
     AT_FENCE_INTRO_TEXT: "true",
     SPAM_DELETE: "true",

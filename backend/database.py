@@ -1863,12 +1863,16 @@ class TaskFollowUp(Base):
     run_id = Column(Text, default="")          # FollowUpRun that made it, if any
     step_index = Column(Integer, nullable=True)
     outcome = Column(Text, default="")
+    # Sales desk (2026-12-26): the end of an agreed time window ("between 2
+    # and 4"), or closing time for an all_day call-back. "" = an exact time.
+    due_end = Column(Text, default="")
 
     def to_dict(self) -> dict:
         return {
             "id": self.id,
             "lead_id": self.lead_id,
             "due_at": self.due_at or "",
+            "due_end": self.due_end or "",
             "all_day": bool(self.all_day),
             "action_type": self.action_type or "call",
             "note": self.note or "",
@@ -5257,6 +5261,102 @@ class SalesPromotion(Base):
     created_at = Column(Text, default="")
 
 
+# ── Sales desk (2026-12-26): the VA work queue ──────────────────────────
+# New tables only; every one is written only behind a sales_flags switch that
+# ships off. See services/sales_desk.py and docs/sales-command-center.md.
+
+class SalesTaskEvent(Base):
+    """Append-only history of one call-back task: created, attempted,
+    rescheduled, reassigned, completed, cancelled, missed_alert. The task row
+    holds where it stands now; this holds how it got there."""
+    __tablename__ = "sales_task_events"
+    __table_args__ = (Index("idx_sales_task_events_task", "task_id"),
+                      Index("idx_sales_task_events_lead", "lead_id", "at"))
+
+    id = Column(Text, primary_key=True)
+    task_id = Column(Text, nullable=False)
+    lead_id = Column(Text, default="")
+    event = Column(Text, nullable=False)
+    actor = Column(Text, default="")                     # users.username | system
+    at = Column(Text, default="")                        # ISO UTC
+    detail_json = Column(Text, default="{}")
+    idempotency_key = Column(Text, unique=True, nullable=True)
+
+
+class SalesWorkClaim(Base):
+    """Who is working a customer right now. One row per customer, so two
+    people can never hold the same one; a lease, so a closed laptop gives
+    the customer back on its own."""
+    __tablename__ = "sales_work_claims"
+
+    lead_id = Column(Text, primary_key=True)
+    username = Column(Text, default="")
+    claimed_at = Column(Text, default="")
+    expires_at = Column(Text, default="")
+
+
+class SalesCallOutcome(Base):
+    """How one sales call ended, and what happens next. One per call; the
+    client_key makes a double tap or a retry the same row."""
+    __tablename__ = "sales_call_outcomes"
+    __table_args__ = (Index("idx_sales_call_outcomes_lead", "lead_id", "at"),
+                      Index("idx_sales_call_outcomes_at", "at"))
+
+    id = Column(Text, primary_key=True)
+    client_key = Column(Text, unique=True, nullable=True)
+    lead_id = Column(Text, nullable=False)
+    outcome = Column(Text, nullable=False)
+    objection = Column(Text, default="")                 # price | spouse | color | timing | other
+    note = Column(Text, default="")
+    next_action = Column(Text, default="")
+    next_due_at = Column(Text, default="")               # ISO UTC; "" = nothing to wait for
+    detail_json = Column(Text, default="{}")
+    disposition_id = Column(Text, default="")            # the call_dispositions row it also wrote
+    actor = Column(Text, default="")
+    at = Column(Text, default="")
+
+
+class EstimatePresentation(Base):
+    """An estimate walked through with the customer live, or a try at it.
+    status 'presented' is somebody saying "I went over it with them"; it is
+    never set from a call's length or from the estimate being sent."""
+    __tablename__ = "estimate_presentations"
+    __table_args__ = (Index("idx_estimate_presentations_lead", "lead_id", "at"),)
+
+    id = Column(Text, primary_key=True)
+    lead_id = Column(Text, nullable=False)
+    estimate_id = Column(Text, default="")
+    quote_version = Column(Text, default="")             # the sent_at of the quote presented
+    status = Column(Text, default="attempted")           # attempted | presented
+    steps_json = Column(Text, default="{}")              # {step: "done" | reason it wasn't}
+    actor = Column(Text, default="")
+    at = Column(Text, default="")
+    outcome_id = Column(Text, default="")
+
+
+class SalesReplyHold(Base):
+    """The customer wrote back: automatic messages wait until a person says
+    what happens next. One open hold per customer."""
+    __tablename__ = "sales_reply_holds"
+    __table_args__ = (
+        Index("uq_sales_reply_holds_open", "lead_id", unique=True,
+              sqlite_where=text("status <> 'resolved'"), postgresql_where=text("status <> 'resolved'")),
+    )
+
+    id = Column(Text, primary_key=True)
+    lead_id = Column(Text, nullable=False)
+    status = Column(Text, default="open")                # open | waiting_on_us | resolved
+    channel = Column(Text, default="")                   # sms | email
+    message_ref = Column(Text, default="")
+    opened_at = Column(Text, default="")
+    last_message_at = Column(Text, default="")
+    owner = Column(Text, default="")
+    resolution = Column(Text, default="")
+    note = Column(Text, default="")
+    resolved_by = Column(Text, default="")
+    resolved_at = Column(Text, default="")
+
+
 class VideoLink(Base):
     """Follow-up #6 (2026-12-05): one anonymous code per customer per send of
     the process video. The text carries /difference?v=<code>; the code is
@@ -6551,6 +6651,7 @@ _SALES_SPRINT_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {
         ("run_id", "TEXT DEFAULT ''"),
         ("step_index", "INTEGER"),
         ("outcome", "TEXT DEFAULT ''"),
+        ("due_end", "TEXT DEFAULT ''"),                  # sales desk 2026-12-26
     ),
     "messages": (                                        # M8
         ("delivery_status", "TEXT DEFAULT ''"),

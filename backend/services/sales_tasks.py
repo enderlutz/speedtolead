@@ -111,6 +111,12 @@ def finish_pending(db, lead_id: str, kind: str, outcome: str = "done") -> bool:
 
 # ── People ───────────────────────────────────────────────────────────────
 
+def on_sales_team(db, username: str) -> bool:
+    from database import User
+    u = db.query(User).filter(User.username == username).first()
+    return u is not None and not u.disabled and u.role in ("admin", "va")
+
+
 def closers(db) -> list:
     """Every enabled closer, whatever their availability. A follow-up
     specialist is never a closer, even if both boxes got ticked."""

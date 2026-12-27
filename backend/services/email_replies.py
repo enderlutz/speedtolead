@@ -136,11 +136,14 @@ def recover_message(db, row, location_id: str | None = None) -> dict:
         own = min(replies, key=lambda r: abs(((_ts(r["at"]) or t) - t).total_seconds()) if t else 0)
 
     updated, added, newest = False, 0, None
+    fresh: list[tuple[str, str, str]] = []              # (at, words, ref) never read before
     if own is not None:
         text = own["text"] or "[email with no text]"
         if text != (row.body or ""):
             row.body = text
             updated = True
+            if own["text"]:
+                fresh.append((own["at"] or row.created_at or "", own["text"], f"email:{own['id']}"))
             # Read again by the objection scanner — it saw our text before.
             db.query(ObjectionScan).filter(ObjectionScan.source_key == f"text:{row.id}").delete()
         newest = (row.created_at, text)
@@ -159,10 +162,17 @@ def recover_message(db, row, location_id: str | None = None) -> dict:
             email_checked_at=_now(),
         ))
         added += 1
+        if r["text"]:
+            fresh.append((r["at"] or "", r["text"], key))
         if newest is None or (r["at"] or "") > newest[0]:
             newest = (r["at"], text)
 
     row.email_checked_at = _now()
+
+    if fresh and row.lead_id:
+        from services import sales_holds
+        db.commit()                               # their words are saved whatever happens next
+        sales_holds.on_email_replies(db, row.lead_id, fresh)
 
     if (updated or added) and newest and row.lead_id:
         lead = db.query(Lead).filter(Lead.id == row.lead_id).first()
@@ -201,6 +211,33 @@ def due(db, limit: int = BATCH) -> list:
                 .limit(limit).all())
         rows += [r for r in more if r.id not in seen][: limit - len(rows)]
     return rows
+
+
+def recheck_lead(db, lead_id: str, limit: int = 3) -> int:
+    """Read this customer's newest email threads now (2026-12-26). A reply
+    can land on a thread we already read, and those are re-read only every
+    RECHECK_HOURS: too slow for an "unsubscribe". fast_sync calls this when
+    GHL says the conversation changed. Only with email_opt_out_on or
+    reply_hold_on. Commits per thread."""
+    from database import Lead, Message
+    from services import sales_holds
+    if not sales_holds.reads_email(db):
+        return 0
+    since = (datetime.now(timezone.utc) - timedelta(days=WATCH_DAYS)).isoformat()
+    loc = db.query(Lead.ghl_location_id).filter(Lead.id == lead_id).scalar() or None
+    n = 0
+    for row in (db.query(Message)
+                .filter(Message.lead_id == lead_id, Message.message_type.in_(EMAIL_TYPES),
+                        Message.ghl_message_id.isnot(None), ~Message.ghl_message_id.like("email:%"),
+                        Message.created_at >= since)
+                .order_by(Message.created_at.desc()).limit(limit).all()):
+        try:
+            n += int(recover_message(db, row, loc)["ok"])
+            db.commit()
+        except Exception as e:  # noqa: BLE001 - the 5-minute sweep tries again
+            db.rollback()
+            logger.warning(f"Email recheck failed for lead {lead_id}: {e}")
+    return n
 
 
 def sweep_once(limit: int = BATCH) -> dict:

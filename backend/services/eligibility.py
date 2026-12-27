@@ -23,6 +23,9 @@ Reason codes (contract, docs/audits/sprint-contracts.md):
   awaiting_reconnect  a no-contact period ended but the agreed human
                reconnect hasn't been attempted yet (brief §18.6)      (automated)
   deferred     an active follow-up run is deferred past now           (automated)
+  reply_hold   they wrote back and nobody has said what happens next
+               (services/sales_holds.py; reply_hold_on)               (automated)
+  holiday      one of the owner's no-send days (no_send_days_on)      (automated)
   quiet_hours  outside 8 AM-8 PM Mon-Sat / 9 AM-5 PM Sun, Central     (automated)
   daily_cap    one automated touch already went out today (Central)   (automated)
   no_email     email channel and no address on the lead or contact
@@ -257,6 +260,11 @@ def can_send(db, lead, channel: str, *, now=None, automated: bool = True,
     if channel == "call":
         return (True, "ok")
 
+    from services import no_send_days, sales_holds
+    if sales_holds.is_held(db, lead.id):
+        return (False, "reply_hold")
+    if no_send_days.blocked(db, now_dt):
+        return (False, "holiday")
     if in_quiet_hours(now_dt):
         return (False, "quiet_hours")
     if automated_touches_today(db, lead, now_dt, count_shadow=count_shadow) >= 1:

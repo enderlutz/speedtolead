@@ -201,6 +201,12 @@ def pull(lead_id: str, *, force: bool = False) -> dict:
             db.rollback()
             logger.warning("fast sync: texts failed for %s: %s", lead_id, e)
         try:
+            from services.email_replies import recheck_lead
+            recheck_lead(db, lead_id)
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            logger.warning("fast sync: emails failed for %s: %s", lead_id, e)
+        try:
             from services.call_poller import _ingest_calls_for_lead
             out["recordings"] = int(_ingest_calls_for_lead(db, lead).get("new_recordings", 0))
             lead.calls_checked_at = _now_iso()
