@@ -18,10 +18,12 @@ import CallCountsBoard from "@/components/CallCountsBoard";
 import LeadBuckets from "@/components/LeadBuckets";
 import LegacyCallbacks from "@/components/LegacyCallbacks";
 import ListenButton from "@/components/ListenButton";
+import SalesQueue from "@/components/SalesQueue";
 import { ClaimArea, CloserStrip } from "@/components/CloserControls";
 import { meUsername, useClosers } from "@/lib/salesClosers";
+import { salesDesk, type DeskStatus } from "@/lib/salesDesk";
 
-type Tab = "now" | "buckets" | "schedule" | "score" | "report" | "team" | "legacy";
+type Tab = "queue" | "now" | "buckets" | "schedule" | "score" | "report" | "team" | "legacy";
 
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");
 function monday(d: Date) {
@@ -49,7 +51,12 @@ const TIMES = Array.from({ length: 33 }, (_, i) => 6 * 60 + i * 30);   // 6am–
 
 export default function OnCall() {
   const isAdmin = getCurrentUser()?.role === "admin";
-  const [tab, setTab] = useState<Tab>("now");
+  const [picked, setTab] = useState<Tab | "">("");
+  // The queue (2026-12-26) shows only when its switch is on; off, or if we
+  // can't tell, this page is what it was.
+  const [desk, setDesk] = useState<DeskStatus | null>(null);
+  useEffect(() => { salesDesk.status().then(setDesk).catch(() => {}); }, []);
+  const tab: Tab = picked || (desk?.on ? "queue" : "now");
   const btn = (k: Tab, label: string) => (
     <button key={k} type="button" onClick={() => setTab(k)}
             className={`min-h-11 flex-1 rounded-md px-1 text-sm font-semibold ${tab === k ? "bg-ink text-white" : "text-muted-foreground hover:bg-muted"}`}>
@@ -57,16 +64,17 @@ export default function OnCall() {
     </button>
   );
   return (
-    <div className={`mx-auto space-y-4 p-4 sm:p-6 ${tab === "now" ? "max-w-6xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto space-y-4 p-4 sm:p-6 ${tab === "now" || tab === "queue" ? "max-w-6xl" : "max-w-3xl"}`}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="order-2 sm:order-1">
           <h1 className="flex items-center gap-2 text-2xl font-semibold"><PhoneCall className="h-5 w-5 text-primary" /> On call</h1>
           <p className="text-sm text-muted-foreground">Every new lead 8 AM–8 PM goes to whoever is on call. Call within 5 minutes.</p>
         </div>
-        <div className="order-1 sm:order-2"><CallCountsBoard /></div>
+        <div className={`order-1 sm:order-2 ${tab === "queue" ? "hidden sm:block" : ""}`}><CallCountsBoard /></div>
       </div>
-      <VaCallbacks />
-      <div className="flex gap-1 rounded-lg bg-muted/50 p-1">
+      {tab === "queue" ? null : <VaCallbacks />}
+      <div className="flex flex-wrap gap-1 rounded-lg bg-muted/50 p-1">
+        {desk?.on ? btn("queue", "Queue") : null}
         {btn("now", "Now")}
         {btn("buckets", "Buckets")}
         {isAdmin ? btn("legacy", "Legacy") : null}
@@ -75,6 +83,7 @@ export default function OnCall() {
         {isAdmin ? btn("report", "Report") : null}
         {isAdmin ? btn("team", "Team") : null}
       </div>
+      {tab === "queue" && desk?.on ? <SalesQueue desk={desk} /> : null}
       {tab === "now" ? <NowPanel /> : null}
       {tab === "buckets" ? <LeadBuckets /> : null}
       {tab === "legacy" && isAdmin ? <LegacyCallbacks /> : null}

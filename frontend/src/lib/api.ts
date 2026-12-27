@@ -1260,7 +1260,7 @@ export interface SpamOverview {
   scan: SpamScanState;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   // Training-mode mutation guard — fail fast before hitting the network
   // for customer-contacting endpoints.
   if (isTrainingModeOn()) {

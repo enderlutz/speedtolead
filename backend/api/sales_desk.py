@@ -6,7 +6,6 @@ Everything answers 404 until sales_desk_on is on, except /status.
     POST /api/sales-desk/leads/{id}/claim          I'm on it (10 minutes); 409 = somebody else is
     POST /api/sales-desk/leads/{id}/release
     POST /api/sales-desk/leads/{id}/outcome        how the call ended + what's next
-    POST /api/sales-desk/leads/{id}/callback       save a promise the customer agreed to
     POST /api/sales-desk/leads/{id}/reply          what happens after their reply
     GET  /api/sales-desk/callbacks/{id}/history
     POST /api/sales-desk/callbacks/{id}/reschedule | /reassign | /cancel
@@ -174,20 +173,6 @@ def outcome(lead_id: str, body: OutcomeIn, user: dict = Depends(require_staff)):
 
 class CallbackIn(PlanIn):
     reason: str = Field("", max_length=300)
-
-
-@router.post("/sales-desk/leads/{lead_id}/callback")
-def new_callback(lead_id: str, body: CallbackIn, user: dict = Depends(require_staff)):
-    with _session() as db:
-        lead = _lead(db, user, lead_id)
-        if why := desk.why_not(db, lead):
-            raise HTTPException(409, why)
-        owner = body.owner or _me(user)
-        if not on_sales_team(db, owner):
-            raise ValueError("Pick somebody on the sales team")
-        plan = cb.plan(date=body.date, time=body.time, time_end=body.time_end, channel=body.channel)
-        t = cb.create(db, lead, plan, reason=body.reason, owner=owner, actor=_me(user), confirmed=body.confirmed)
-        return {"id": t.id, "when": cb.when_words(t.due_at, t.due_end, t.all_day)}
 
 
 class ReplyIn(BaseModel):
