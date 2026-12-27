@@ -273,6 +273,15 @@ def test_missed_promise_alerts_alan_once_and_only_with_its_switch(db, world):
     assert len(world["alerts"]) == 1 and "2:00 PM" in world["alerts"][0]
 
 
+def test_very_old_callbacks_are_listed_apart_never_dropped(db):
+    a = lead(db, "Old", sales_stage="estimate_sent", callback_at=(NOW - timedelta(days=20)).isoformat(), callback_owner="alanbonner")
+    b = lead(db, "New way", sales_stage="estimate_sent")
+    promise(db, b, date="2026-11-10", now=NOW - timedelta(days=40))
+    q = desk.build(db, ADMIN, NOW)
+    assert [o["lead_id"] for o in q["old"]] == [a.id]
+    assert [r["lead_id"] for r in q["rows"]] == [b.id]               # one saved here stays on the list however late
+
+
 def test_older_callbacks_show_and_clear(db):
     l = lead(db, sales_stage="estimate_sent", callback_at=ct(5, 10).isoformat(), callback_owner="alanbonner")
     r = rows(db)[0]

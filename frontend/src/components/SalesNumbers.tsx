@@ -34,7 +34,7 @@ export default function SalesNumbers() {
           {cur?.error ? <p role="alert" className="text-base font-semibold text-rose-700">{cur.error}</p> : !s ? <p className="text-base text-muted-foreground">Loading…</p> : (
             <>
               <div className="grid gap-x-8 md:grid-cols-2">
-                <Line label="Call-backs on time" r={s.callbacks.on_time_rate} more={`${s.callbacks.late} late, ${s.callbacks.missed} missed`} />
+                <Line label="Call-backs on time" r={s.callbacks.on_time_rate} more={`${s.callbacks.late} late, ${s.callbacks.missed} missed. Counts call-backs saved in the queue`} />
                 <Line label="Estimates walked through live" r={s.presented} more="Somebody confirmed it" />
                 <Line label="New leads called within 5 minutes" r={s.new_leads.within_5} more={`${s.new_leads.not_called} never called${s.new_leads.median_minutes === null ? "" : `, middle wait ${s.new_leads.median_minutes} min`}`} />
                 <Line label="Replies answered within 15 minutes" r={s.replies.within_15} more={`${s.replies.not_answered} still waiting${s.replies.median_minutes === null ? "" : `, middle wait ${s.replies.median_minutes} min`}`} />

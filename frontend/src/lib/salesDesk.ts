@@ -31,7 +31,7 @@ export interface DeskAhead {
   when?: string; ref?: string; source?: string; label?: string; late?: boolean;
 }
 export interface DeskQueue {
-  rows: DeskRow[]; upcoming: DeskAhead[]; later: DeskAhead[];
+  rows: DeskRow[]; upcoming: DeskAhead[]; later: DeskAhead[]; old: DeskAhead[];
   counts: Record<RowType, number>; labels: Record<RowType, string>;
   late: number; likely_presented: number; now: string; open_now: boolean; from_schedule: boolean;
 }

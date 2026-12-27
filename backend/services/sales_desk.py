@@ -55,6 +55,10 @@ ROUTINE_TIER = {"presentation": 5, "sequence": 6, "missing_info": 7}
 LOOKBACK = timedelta(days=30)
 MISSED_CALL_DAYS = timedelta(days=7)
 NEW_LEAD_DAYS = timedelta(days=14)
+# A call-back from before this queue (Stella's reminders mostly) older than this
+# is listed under "Old call-backs to sort out", not ranked with today's work: the
+# dry run found 146, half over a month old. A promise saved here never moves there.
+OLD_PROMISE = timedelta(days=14)
 PRESENT_TRIES = 3                      # the first try and up to two more
 REAL_TALK_SECONDS = 60
 OPEN_TO_TEAM_AFTER = timedelta(minutes=15)
@@ -396,6 +400,7 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
 
     found: dict[str, list[dict]] = defaultdict(list)
     upcoming: list[dict] = []
+    old: list[dict] = []
 
     def add(lid: str, typ: str, *, reason: str, next_: str, start: datetime, due: datetime, owner: str = "",
             state: str = "", ref: str = "", source: str = "", channel: str = "call", **extra) -> None:
@@ -443,7 +448,11 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
         words = cb.when_words(_iso(start), "", False)
         row = dict(reason=r["why"] or "They asked for a call", owner=r["owner"], source=r["source"], when=words,
                    attempted=False, moved=0)
-        if start > now + cb.EARLY:
+        if now - start > OLD_PROMISE:
+            who = people.key(r["owner"])
+            old.append({"lead_id": r["lead_id"], "name": leads[r["lead_id"]].contact_name or "", "due_at": _iso(start),
+                        "late": True, "owner_name": people.name(who), "reason": row["reason"], "when": words})
+        elif start > now + cb.EARLY:
             upcoming.append({"lead_id": r["lead_id"], "due_at": _iso(start), "state": "upcoming", "ref": "",
                              "channel": "call", **row, "owner": people.key(r["owner"])})
         else:
@@ -588,7 +597,7 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
         ahead.append({**u, "name": leads[u["lead_id"]].contact_name or "", "owner_name": people.name(u["owner"])})
     counts = {t: sum(1 for r in rows if r["type"] == t) for t in TYPES}
     return {"rows": rows, "upcoming": ahead, "counts": counts, "late": sum(1 for r in rows if r["late"]),
-            "later": sorted(later, key=lambda r: r["due_at"]), "likely_presented": len(likely), "labels": LABEL, "now": _iso(now),
+            "old": sorted(old, key=lambda r: r["due_at"], reverse=True), "later": sorted(later, key=lambda r: r["due_at"]), "likely_presented": len(likely), "labels": LABEL, "now": _iso(now),
             "open_now": staffed.open_at(now), "from_schedule": staffed.scheduled,
             "missed_commitments": sum(1 for r in rows if r["type"] == "callback" and r["late"] and not r.get("attempted"))}
 

@@ -79,7 +79,7 @@ export default function SalesQueue({ desk }: { desk: DeskStatus }) {
 
       {!shown.length ? (
         <p className="rounded-xl border border-dashed border-ink/20 bg-white p-6 text-center text-base text-muted-foreground">
-          {only ? `No ${SHORT[only].toLowerCase()} right now.` : `Everyone who needs a call has had one. Checked at ${whenWords(q.now)}.`}
+          {only ? `No ${SHORT[only].toLowerCase()} right now.` : `Nobody is waiting on a call right now. Checked at ${whenWords(q.now)}.`}
         </p>
       ) : null}
       <ol className="space-y-3">
@@ -94,6 +94,7 @@ export default function SalesQueue({ desk }: { desk: DeskStatus }) {
 
       <Ahead title="Trying again later" rows={q.later} />
       <Ahead title="Coming up" rows={q.upcoming} />
+      <Ahead title="Old call-backs to sort out" rows={q.old} />
       <SalesNumbers />
 
       {sheet?.kind === "outcome" ? <OutcomeSheet row={sheet.row} desk={desk} onClose={() => setSheet(null)} onSaved={saved} /> : null}
