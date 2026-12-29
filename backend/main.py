@@ -982,6 +982,12 @@ async def lifespan(app: FastAPI):
     logger.info(clock.startup_line())
 
     init_task = asyncio.create_task(_async_db_init())
+    # Local development (run-local.sh): serve the API, start none of the loops.
+    if not get_settings().enable_background_workers:
+        logger.warning("Background workers are OFF (ENABLE_BACKGROUND_WORKERS=0)")
+        yield
+        init_task.cancel()
+        return
     poller = asyncio.create_task(_poller_loop())
     # T2.2: Message poller is now a fallback for the InboundMessage
     # webhook (api/webhooks.py POST /webhook/ghl/message) — which went silent

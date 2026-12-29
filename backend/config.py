@@ -185,6 +185,11 @@ class Settings(BaseSettings):
     port: int = 8000
     allowed_origins: str = "*"  # Comma-separated for production
 
+    # Master switch for every background loop main.py starts (texts, follow-ups,
+    # pollers, syncs). ON in production. run-local.sh turns it off so a laptop
+    # never runs a second copy of the workers that text customers.
+    enable_background_workers: bool = True
+
     # T2.2 (2026-05-26): The GHL InboundMessage webhook at
     # POST /webhook/ghl/message is the real-time path for customer
     # replies and handles everything the 5-min message poller did

@@ -11,7 +11,9 @@ Lightweight version of A&T's Fence Restoration estimating dashboard.
 ## Running Locally
 ```bash
 # Backend
-cd backend && source .venv/bin/activate && uvicorn main:app --reload --port 8000
+# Always use this script. Plain `uvicorn main:app` reads backend/.env, which can
+# point at the live database and start the workers that text real customers.
+cd backend && ./run-local.sh
 
 # Frontend
 cd frontend && npm run dev
