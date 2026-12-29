@@ -2,7 +2,9 @@
 // Follow-up calls. The follow-up rep only ever gets her own column; the server
 // decides that. Calls go out from GoHighLevel, and how a call ended comes from
 // the phone system, so there is no form to fill in after each one.
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+// `short` (Sales board, above the follow-up tracks): a few cards per column
+// and no numbers or old quotes; those are on the On call page.
+import { Children, useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { AlertTriangle, ChevronDown, Loader2, Phone, RefreshCw } from "lucide-react";
@@ -21,7 +23,9 @@ const openCall = (r: { phone: string; ghl_location_id: string; ghl_contact_id: s
   return { ...to, go: () => { if (to.ghl) window.open(to.href, "_blank", "noopener"); else if (to.href) window.location.href = to.href; } };
 };
 
-export default function SalesBoard3({ status, desk }: { status: Board3Status; desk: DeskStatus }) {
+const SHORT_CARDS = 2;
+
+export default function SalesBoard3({ status, desk, short = false }: { status: Board3Status; desk: DeskStatus; short?: boolean }) {
   const [b, setB] = useState<Board3 | null>(null);
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState("");
@@ -62,7 +66,7 @@ export default function SalesBoard3({ status, desk }: { status: Board3Status; de
     </div>
   ) : <p className="flex items-center gap-2 p-6 text-base text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> Loading…</p>;
 
-  const calls = <RepColumn q={b.calls} me={status.me || ""} now={now} busy={busy} current={mineId}
+  const calls = <RepColumn short={short} q={b.calls} me={status.me || ""} now={now} busy={busy} current={mineId}
     onStart={async (r) => {
       // Open GoHighLevel inside the tap, or the browser blocks the new tab.
       const w = openCall(r).ghl ? window.open("", "_blank") : null;
@@ -92,22 +96,34 @@ export default function SalesBoard3({ status, desk }: { status: Board3Status; de
       {!b.calls.open_now ? <p className="rounded-xl border border-gold/40 bg-white p-3 text-base font-semibold text-cedar">We're closed right now. Don't call anybody until we open.</p> : null}
       {b.specialist ? (
         <div className="grid items-start gap-4 lg:grid-cols-3">
-          <Column title="New leads" n={news.length} late={late(news)} empty="No new leads waiting">{news.map(row)}</Column>
+          <Column title="New leads" n={news.length} late={late(news)} empty="No new leads waiting"><Cards short={short}>{news.map(row)}</Cards></Column>
           <Column title="Specialist call-backs" n={backs.length} late={late(backs)} empty="Nobody is waiting on a specialist">
-            {backs.map(row)}
+            <Cards short={short}>{backs.map(row)}</Cards>
             <Ahead title="Coming up" rows={b.upcoming} /><Ahead title="Trying again later" rows={b.later} /><Ahead title="Old call-backs to sort out" rows={b.old} />
           </Column>
           {calls}
         </div>
       ) : <div className="mx-auto max-w-2xl">{calls}</div>}
       {b.other?.length ? <Fold title={`More for specialists: walk-throughs and missing info (${b.other.length})`}><div className="grid gap-3 lg:grid-cols-3">{b.other.map(row)}</div></Fold> : null}
-      <RepNumbers />
-      {b.specialist ? <SalesNumbers /> : null}
-      {status.admin ? <OldQuotesPanel /> : null}
+      {short ? null : <><RepNumbers />
+        {b.specialist ? <SalesNumbers /> : null}
+        {status.admin ? <OldQuotesPanel /> : null}</>}
       {sheet?.kind === "outcome" ? <OutcomeSheet row={sheet.row} desk={desk} onClose={() => setSheet(null)} onSaved={saved} /> : null}
       {sheet?.kind === "reply" ? <ReplySheet row={sheet.row} desk={desk} onClose={() => setSheet(null)} onSaved={saved} /> : null}
       {sheet?.kind === "callback" ? <CallbackSheet row={sheet.row} desk={desk} onClose={() => setSheet(null)} onSaved={saved} /> : null}
     </div>
+  );
+}
+
+function Cards({ short, children }: { short: boolean; children: ReactNode }) {
+  const [all, setAll] = useState(false);
+  const cards = Children.toArray(children), extra = cards.length - SHORT_CARDS;
+  if (!short || extra <= 0) return <>{children}</>;
+  return (
+    <>
+      {all ? cards : cards.slice(0, SHORT_CARDS)}
+      <Button variant="outline" className="min-h-11 w-full text-base" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : `Show ${extra} more`}</Button>
+    </>
   );
 }
 
@@ -195,11 +211,11 @@ function LastMessage({ r, now }: { r: CallRow; now: number }) {
 
 const Badge = ({ r }: { r: CallRow }) => <span className={`shrink-0 rounded-md px-2 py-0.5 text-sm font-semibold ${r.late ? "bg-rose-700 text-white" : r.must ? "bg-ink text-white" : "bg-gold/15 text-ink"}`}>{r.late ? "Must call, late" : r.must ? "Must call" : "Good to call"}</span>;
 
-function RepColumn({ q, me, now, busy, current, onStart, onNext, onTell, onSettle }: {
-  q: CallQueue; me: string; now: number; busy: string; current: CallRow | null;
+function RepColumn({ short, q, me, now, busy, current, onStart, onNext, onTell, onSettle }: {
+  short: boolean; q: CallQueue; me: string; now: number; busy: string; current: CallRow | null;
   onStart: (r: CallRow) => void; onNext: () => void; onTell: (r: CallRow, what: "transferred" | "call_back") => Promise<boolean>; onSettle: (r: CallRow, how: string) => void;
 }) {
-  const [told, setTold] = useState("");
+  const [told, setTold] = useState(""), [all, setAll] = useState(false);
   const free = q.rows.filter((r) => !r.claimed_by || r.claimed_by === me), next = current || free[0], rest = q.rows.filter((r) => r.id !== next?.id);
   const review = q.checking.filter((r) => r.status === "review"), checking = q.checking.filter((r) => r.status !== "review" && r.id !== current?.id);
   return (
@@ -235,10 +251,11 @@ function RepColumn({ q, me, now, busy, current, onStart, onNext, onTell, onSettl
                 <button key={k} type="button" disabled={!!busy} onClick={() => onSettle(r, k)} className="min-h-11 rounded-lg border text-sm font-semibold">{w}</button>))}</div></div>))}
         </div>
       ) : null}
-      {rest.length ? (
-        <ol className="divide-y divide-ink/10 rounded-xl border border-border bg-white px-4">{rest.map((r) => (
+      {rest.length ? (<>
+        <ol className="divide-y divide-ink/10 rounded-xl border border-border bg-white px-4">{(short && !all ? rest.slice(0, SHORT_CARDS) : rest).map((r) => (
           <li key={r.id} className="py-2"><div className="flex items-center justify-between gap-2"><Link to={`/leads/${r.lead_id}`} className="inline-flex min-h-11 min-w-0 items-center break-words text-base font-semibold text-ink underline decoration-gold/60 underline-offset-4">{r.name || "Customer"}</Link><Badge r={r} /></div>
             <p className="text-sm text-muted-foreground">{r.claimed_by && r.claimed_by !== me ? `${r.claimed_by_name || "Somebody"} is on it` : `${r.why} ${agoWords(r.touched_at, now)} ago`}</p></li>))}</ol>
+        {short && rest.length > SHORT_CARDS ? <Button variant="outline" className="min-h-11 w-full text-base" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show less" : `Show ${rest.length - SHORT_CARDS} more`}</Button> : null}</>
       ) : null}
       {checking.length ? <Fold title={`Checking how these went (${checking.length})`}><ul className="text-sm text-muted-foreground">{checking.map((r) => <li key={r.id} className="py-1">{r.name}{r.called_at ? `, called ${whenWords(r.called_at)}` : ", waiting for the call to show up"}</li>)}</ul></Fold> : null}
       {q.held.length ? <Fold title={`Not right now (${q.held.length})`}><ul className="text-sm text-muted-foreground">{q.held.map((r) => <li key={r.id} className="py-1"><span className="font-semibold text-ink">{r.name}</span>: {r.note}</li>)}</ul></Fold> : null}
