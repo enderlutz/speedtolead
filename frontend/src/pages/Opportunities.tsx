@@ -5,23 +5,28 @@
 // arrive through the server (webhook + poller) whatever this page shows.
 // Old addresses (/opportunities, /leads, /leads-b, /sales-board) all open here.
 import { useSearchParams } from "react-router-dom";
-import { Home, ListOrdered, MapPin, Trophy } from "lucide-react";
+import { Home, ListOrdered, MapPin, PhoneCall, Trophy } from "lucide-react";
 import SalesBoard from "@/pages/SalesBoard";
+import SalesBoard3 from "@/components/SalesBoard3";
+import { useCommandCenter } from "@/hooks/useCommandCenter";
 import ClosedJobsMap from "@/components/ClosedJobsMap";
 import CallCountsBoard from "@/components/CallCountsBoard";
 import FollowUpTrack from "@/components/FollowUpTrack";
 import PropertyCareBoard from "@/components/PropertyCareBoard";
 import { HubHeader, type HubTab } from "@/components/HubHeader";
 
-type Tab = "board" | "track" | "map" | "care";
+type Tab = "desk" | "board" | "track" | "map" | "care";
 const TABS: HubTab<Tab>[] = [
   { key: "track", label: "Follow-up track", icon: ListOrdered, hint: "Follow-ups 1 to 27 · who is on which one · calls to make today" },
+  // Alan and Amy only: the same list as On call (Alan, 2026-12-28).
+  { key: "desk", label: "Command center", icon: PhoneCall, hint: "New leads · call-backs · follow-up calls" },
   { key: "board", label: "Sales board", icon: Trophy, hint: "New lead · Info needed · Estimate presented · Closed Won · Closed lost" },
   { key: "map", label: "Closed jobs map", icon: MapPin, hint: "Everyone who paid the $250 or the whole job" },
   // A&T extras the cleaners photograph (Property Care, 2026-12-12).
   { key: "care", label: "Property care", icon: Home, hint: "A&T extras the cleaners photographed · price them · send" },
 ];
 const NOTE: Record<Tab, string> = {
+  desk: "Who to call next · the same list as the On call page · tap a name to open the lead",
   board: "Closed Won = $250 or full payment received · swipe right for Campaign completed · tap a card to open the lead",
   track: "Only customers enrolled in Sequence B, on follow-up 1 to 27 · tap a number to see who is on it · tap a card to open the lead",
   map: "Only customers who paid the $250 or the whole job · tap a pin to open the lead · tap a color to hide it",
@@ -33,7 +38,9 @@ export default function Opportunities(_props: { forced?: string } = {}) {
   const [params, setParams] = useSearchParams();
   const t = params.get("tab");
   // Follow-up track is the first tab and the one the page opens on (Alan, 2026-12-09).
-  const tab: Tab = t === "map" ? "map" : t === "board" ? "board" : t === "care" ? "care" : "track";
+  const { desk, three } = useCommandCenter();
+  const center = !!desk?.on && !!three?.on;
+  const tab: Tab = t === "desk" && center ? "desk" : t === "map" ? "map" : t === "board" ? "board" : t === "care" ? "care" : "track";
   const pick = (k: Tab) =>
     setParams((p) => { const n = new URLSearchParams(p); n.set("tab", k); return n; }, { replace: true });
 
@@ -44,11 +51,12 @@ export default function Opportunities(_props: { forced?: string } = {}) {
         <div className="order-2 min-w-0 flex-1 lg:order-1">
           <HubHeader icon={Trophy} title="Sales board"
             subtitle="Every lead on its sales stage, and a map of the jobs we've closed."
-            tabs={TABS} tab={tab} onTab={pick} note={NOTE[tab]} />
+            tabs={center ? TABS : TABS.filter((x) => x.key !== "desk")} tab={tab} onTab={pick} note={NOTE[tab]} />
         </div>
         <div className="order-1 shrink-0 lg:order-2"><CallCountsBoard /></div>
       </div>
-      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : tab === "care" ? <PropertyCareBoard /> : <ClosedJobsMap />}
+      {tab === "desk" && desk && three ? <SalesBoard3 status={three} desk={desk} />
+        : tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : tab === "care" ? <PropertyCareBoard /> : <ClosedJobsMap />}
     </div>
   );
 }

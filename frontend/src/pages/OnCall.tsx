@@ -22,8 +22,7 @@ import SalesQueue from "@/components/SalesQueue";
 import SalesBoard3 from "@/components/SalesBoard3";
 import { ClaimArea, CloserStrip } from "@/components/CloserControls";
 import { meUsername, useClosers } from "@/lib/salesClosers";
-import { salesDesk, type DeskStatus } from "@/lib/salesDesk";
-import { board3, type Board3Status } from "@/lib/salesBoard3";
+import { useCommandCenter } from "@/hooks/useCommandCenter";
 
 type Tab = "queue" | "now" | "buckets" | "schedule" | "score" | "report" | "team" | "legacy";
 
@@ -56,12 +55,7 @@ export default function OnCall() {
   const [picked, setTab] = useState<Tab | "">("");
   // The queue (2026-12-26) shows only when its switch is on; off, or if we
   // can't tell, this page is what it was.
-  const [desk, setDesk] = useState<DeskStatus | null>(null);
-  const [three, setThree] = useState<Board3Status | null>(null);       // the three columns (2026-12-28), its own switch
-  useEffect(() => {
-    Promise.all([salesDesk.status(), board3.status().catch(() => null)])
-      .then(([d, b]) => { setThree(b); setDesk(d); }).catch(() => {});
-  }, []);
+  const { desk, three } = useCommandCenter();       // `three`: the three columns (2026-12-28), its own switch
   const tab: Tab = picked || (desk?.on ? "queue" : "now");
   const btn = (k: Tab, label: string) => (
     <button key={k} type="button" onClick={() => setTab(k)}
