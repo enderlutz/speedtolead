@@ -157,7 +157,7 @@ def test_text_and_email_steps_that_get_a_call_say_so(db, monkeypatch):
     assert {n for n, c in cols.items() if c["call_too"]} == {6, 9, 11}
     assert {n for n, c in cols.items() if c["call_purpose"]} == {2, 6, 9, 11, 12}
     assert cols[2]["kind"] == cols[12]["kind"] == "call_task" and not cols[2]["call_too"]
-    assert (cols[6]["day"], cols[9]["day"], cols[11]["day"]) == ("Day 3 +72h", "Day 10, 10 AM", "Day 21, 10 AM")
+    assert (cols[6]["day"], cols[9]["day"], cols[11]["day"]) == ("Day 3, 10 AM", "Day 10, 10 AM", "Day 21, 10 AM")
     assert cols[12]["day"].startswith("Day 30")
     assert "video" in cols[6]["call_purpose"] and "stain samples" in cols[9]["call_purpose"]
     assert "owner" in cols[11]["call_purpose"] and "estimate" in cols[2]["call_purpose"]

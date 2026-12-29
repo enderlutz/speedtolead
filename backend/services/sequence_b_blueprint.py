@@ -70,7 +70,7 @@ from services.followup_copy import Rendered, first_name, render
 #     says no age. No color samples text; no job at all = a short text-only ask.
 # v21 (2026-12-14): #7 is no longer Lilly's "did you watch the video?" call. It is "Klarna — Pay in 4 +
 #     FREE Second Coat": one automated picture text on Day 4 (96 hours after the estimate, the same
-#     spacing as #6 and #8), Alan's approved words and his Klarna brush picture, the free second coat
+#     spacing as #8), Alan's approved words and his Klarna brush picture, the free second coat
 #     deadline read at send time from the same source as the estimate countdown, and the customer's own
 #     estimate link. No call task, no reminders, no voicemail, no backup text, no dependency on #6.
 BLUEPRINT_VERSION = "sterling-b-2026-12-14.v21"
@@ -267,6 +267,10 @@ LATER_HOLDS: dict[int, str] = {
 }
 
 MORNING_ONLY = {18}   # #18 opens "Good morning"
+# A morning step that must trail the step before it (owner 2026-12-28): #6 goes
+# at 10 AM so its call can be made the same afternoon, but never sooner than
+# this after #5 (which follows #4 and can be pushed into Day 3's morning).
+AFTER_PREVIOUS = {6: (5, timedelta(hours=2))}
 
 M = timedelta(minutes=1)
 H = timedelta(hours=1)
@@ -480,8 +484,12 @@ SLOTS: tuple[Slot, ...] = (
                      "completely transformed the look of our yard.\"",
                      "Graphic unavailable or failed: the exact review as text"),
          )),
-    Slot(6, "Day 3 +72h", "Process video", "sms", "approved", offset=72 * H,
-         notes="Only with a verified live Sterling video page. No dead link, never claims it was watched. "
+    Slot(6, "Day 3, 10 AM", "Process video", "sms", "approved", offset=72 * H, at_local=(10, 0),
+         notes="Owner 2026-12-28: a set morning time (10:00 AM Houston on the 3rd calendar day, Sunday "
+               "11:00 AM) so the follow-up call can be made that afternoon. If #5 has not gone out at least "
+               "2 hours before, #6 moves to the next day's 10 AM, so the two never arrive together or out "
+               "of order. "
+               "Only with a verified live Sterling video page. No dead link, never claims it was watched. "
                "Owner-approved no-video text does not exist yet: without a link the step waits.",
          variants=(
              Variant("video_link", "sms",
@@ -493,7 +501,7 @@ SLOTS: tuple[Slot, ...] = (
          notes="Owner 2026-12-14: replaces the Day 4 video check-in call (no call task, no reminders, no "
                "voicemail, no backup text, no dependency on #6). One automated picture text: Alan's approved "
                "words with the Klarna brush picture, in ONE message. 96 hours after the estimate (the same "
-               "spacing as #6 and #8), moved into contact hours. The deadline is read at send time, Houston "
+               "spacing as #8), moved into contact hours. The deadline is read at send time, Houston "
                "time, from the same place as the estimate's countdown, and the Promotion Manager must have the "
                "matching approved free second coat promotion live; if not, #7 is skipped and flagged (the "
                "next follow-ups carry on). The link is the customer's own latest interactive estimate, even "
@@ -1073,6 +1081,13 @@ def due_at(n: int, anchor: datetime, *, walkthrough_end: Optional[datetime] = No
         # Timed call (#2): the wait runs on the paused clock (open hours only).
         return hours.add_open(base, s.offset or timedelta(0))
     out = hours.next_open(raw)
+    if n in AFTER_PREVIOUS and s.at_local is not None:
+        prev_n, gap = AFTER_PREVIOUS[n]
+        prev = (actual or {}).get(prev_n) or due_at(prev_n, anchor, walkthrough_end=walkthrough_end, actual=actual)
+        while prev is not None and out < prev + gap:
+            nd = out.astimezone(hours.CENTRAL).date() + timedelta(days=1)
+            out = hours.next_open(datetime(nd.year, nd.month, nd.day, s.at_local[0], s.at_local[1],
+                                           tzinfo=hours.CENTRAL).astimezone(timezone.utc))
     if n in MORNING_ONLY:
         # "Good morning" never goes out after noon (Sunday opens 11:00, still morning)
         # moves to the next day's 10 AM.

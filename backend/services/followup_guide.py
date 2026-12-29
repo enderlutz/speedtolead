@@ -95,7 +95,7 @@ GUIDE: dict[int, dict] = {
 # written for the owner's screen).
 WHEN = {1: "5 minutes after the estimate goes out", 2: "1 hour after the estimate",
         3: "Day 1: the day after the estimate", 4: "Day 2 after the estimate",
-        5: "Day 2, 3 hours after Alan's email", 6: "Day 3 after the estimate",
+        5: "Day 2, 3 hours after Alan's email", 6: "Day 3 at 10 AM",
         7: "Day 4, any time that day", 8: "Day 5 after the estimate",
         9: "Day 10 at 10 AM", 10: "Day 14 at 10 AM", 11: "Day 21 at 10 AM",
         12: "Day 30, any time that day"}

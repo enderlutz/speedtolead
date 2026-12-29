@@ -810,7 +810,11 @@ def _actual_sends(run: FollowUpRun, n: int) -> Optional[dict]:
     except Exception:  # noqa: BLE001
         return None
     if prev_n is None:
-        return None
+        # #6 goes at 10 AM but trails #5's real send (owner 2026-12-28).
+        trail = getattr(bp, "AFTER_PREVIOUS", {}).get(n)
+        if trail is None:
+            return None
+        prev_n = trail[0]
     last = _slot_sent_at(run, prev_n)
     return {prev_n: last} if last is not None else None
 
