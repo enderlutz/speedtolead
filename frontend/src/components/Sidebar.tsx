@@ -115,7 +115,7 @@ const NAV_ITEMS: { to: string; icon: typeof LayoutDashboard; label: string; rest
   // The crew line (2026-10-30): text and call the crew, recorded. Alan only.
   { to: "/crew-line", icon: PhoneCall, label: "Crew line", restrictToAny: ["alanbonner"] },
   // Fleet (2026-11-29): Bouncie truck trackers, docs/fleet-bouncie.md.
-  { to: "/fleet", icon: Truck, label: "Fleet", restrictToAny: ["alanbonner"] },
+  { to: "/fleet", icon: Truck, label: "Fleet", restrictToAny: ["alanbonner", "fragned"] },
   { to: "/documents", icon: FileText, label: "Documents", restrictToAny: ["fragned"] },
   // Marketing (2026-10-28): Meta ads (owners) + the Social media library (social_media permission) in one tab.
   { to: "/marketing", icon: Megaphone, label: "Marketing", show: () => canSeeRevenue() || hasPerm("social_media") },
