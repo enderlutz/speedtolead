@@ -109,13 +109,17 @@ export default function FollowUpTrack({ callsAbove = false }: { callsAbove?: boo
             const on = current === c.number;
             return (
               <button key={c.number} type="button" role="tab" aria-selected={on} onClick={() => setPick(c.number)}
-                title={`${c.day} · ${c.purpose}`}
+                title={`${c.day} · ${c.purpose}${c.call_purpose ? ` · Call: ${c.call_purpose}` : ""}`}
                 className={cn("relative flex min-h-[100px] w-[62px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-1 leading-tight",
                   on ? "border-ink bg-ink text-white dark:border-gold dark:bg-gold dark:text-ink"
                     : c.hot ? "border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-500/70 dark:bg-amber-950/40 dark:text-amber-100" : "border-transparent bg-muted/60")}>
                 <span className={cn("whitespace-nowrap text-[12px] font-semibold", !on && "text-muted-foreground")}>{dayOf(c.day)}</span>
                 <span className="text-[18px] font-extrabold tabular-nums">{c.number}</span>
-                <Icon className={cn("h-4 w-4", c.kind === "call_task" && !on && "text-emerald-600")} />
+                {/* A text or email that also gets a call (Alan 2026-12-28): both icons. */}
+                <span className="flex items-center gap-0.5">
+                  <Icon className={cn("h-4 w-4", c.kind === "call_task" && !on && "text-emerald-600")} />
+                  {c.call_too ? <><span className="text-[11px] font-bold">+</span><Phone className={cn("h-4 w-4", !on && "text-emerald-600")} aria-label="and a call" /></> : null}
+                </span>
                 <span className="text-[14px] font-semibold tabular-nums">{c.count}</span>
                 {c.calls_today > 0 ? (
                   <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-600 px-1 text-[12px] font-bold text-white">{c.calls_today}</span>
@@ -127,6 +131,7 @@ export default function FollowUpTrack({ callsAbove = false }: { callsAbove?: boo
         <p className="flex flex-wrap gap-x-4 gap-y-1 px-1 pt-2 text-[13px] text-muted-foreground">
           <span>Day = days after the estimate</span><span>Big number = the follow-up</span><span>Bottom number = customers on it</span>
           <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5 text-emerald-600" />a call step</span>
+          <span className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" />+<Phone className="h-3.5 w-3.5 text-emerald-600" />a text or email and a call</span>
           <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded border-2 border-amber-400 bg-amber-50 dark:border-amber-500/70 dark:bg-amber-950/40" />{data.hot.from} to {data.hot.to}, where people close</span>
         </p>
       </div>
@@ -136,7 +141,13 @@ export default function FollowUpTrack({ callsAbove = false }: { callsAbove?: boo
         <p className="text-[20px] font-extrabold leading-snug">{title}</p>
         {col && !col.guide ? (
           <p className="text-[14px] text-muted-foreground">
-            {col.day} · {(KIND[col.kind] || KIND.sms).label}{col.who ? ` by ${col.who}` : ""}
+            {col.day} · {(KIND[col.kind] || KIND.sms).label}{col.call_too ? " + a call" : ""}{col.who ? ` by ${col.who}` : ""}
+          </p>
+        ) : null}
+        {col?.call_purpose ? (
+          <p className="mt-2 flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2.5 text-[15px] text-emerald-950 dark:bg-emerald-950/40 dark:text-emerald-50">
+            <Phone className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span><span className="font-bold">{col.call_too ? `Call too, after the ${(KIND[col.kind] || KIND.sms).label.toLowerCase()} goes: ` : "Call: "}</span>{col.call_purpose}</span>
           </p>
         ) : null}
         {col?.guide ? <GuidePanel key={col.number} col={col} guide={col.guide} /> : null}
@@ -228,13 +239,13 @@ function GuidePanel({ col, guide }: { col: FollowupTrackColumn; guide: FollowupG
             </div>
             <div className={tile}>
               <span className={tileIcon}><KindIcon className="h-5 w-5" /></span>
-              <span className="min-w-0"><span className={label}>How</span><span className="block text-[15px] font-bold leading-tight">{kind.label}</span></span>
+              <span className="min-w-0"><span className={label}>How</span><span className="block text-[15px] font-bold leading-tight">{kind.label}{col.call_too ? " + a call" : ""}</span></span>
             </div>
             <div className={tile}>
               <span className={tileIcon}>{col.who ? <UserRound className="h-5 w-5" /> : <Zap className="h-5 w-5" />}</span>
               <span className="min-w-0">
                 <span className={label}>Who</span>
-                <span className="block text-[15px] font-bold leading-tight">{col.who ? `${col.who} makes the call` : "Automatic · nothing to do"}</span>
+                <span className="block text-[15px] font-bold leading-tight">{col.who ? `${col.who} makes the call` : col.call_too ? `The ${kind.label.toLowerCase()} goes by itself · then we call` : "Automatic · nothing to do"}</span>
               </span>
             </div>
           </div>

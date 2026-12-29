@@ -38,6 +38,16 @@ logger = logging.getLogger(__name__)
 FROM_KEY = "va_calls_from"                 # set the first minute the switch is on: nothing older counts
 CALL_STEPS = (2, 12)                       # the engine makes these itself
 MUST = (2, 6, 9, 11, 12)
+# Why each must-make call happens, in Alan's words (2026-12-28). The Follow-up
+# track shows it next to the step, so a text or email step that also needs a
+# call (#6, #9, #11) says so on screen.
+CALL_PURPOSE = {
+    2: "Check that they received the estimate.",
+    6: "Ask if they watched the process video and if they have any questions about it.",
+    9: "Ask if they saw the free stain samples message.",
+    11: "Ask if they received the email from the owner.",
+    12: "Check where they stand on their fence project.",
+}
 LATE = timedelta(hours=24)                 # the engine calls a step missed after the same 24 hours
 MUST_LASTS, GOOD_LASTS = timedelta(days=4), timedelta(days=7)
 DIAL_WAIT = timedelta(minutes=15)          # the button was pressed: how long we wait for the phone system

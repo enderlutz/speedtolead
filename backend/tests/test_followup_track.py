@@ -147,3 +147,17 @@ def test_card_shows_the_exact_follow_up_3_text_without_sending(db, monkeypatch):
     # no finished job with a photo in this test db -> the safe text-only ask, no picture
     assert m["version"] == "text_only" and m["photos"] == [] and m["text"].startswith("Hey Pat!")
     assert sent == []
+
+
+def test_text_and_email_steps_that_get_a_call_say_so(db, monkeypatch):
+    """Alan 2026-12-28: #6, #9 and #11 are a text or email AND a call, and
+    the track shows it. #2 and #12 are calls already; the rest are not calls."""
+    monkeypatch.setattr(clock, "now_utc", lambda: NOW)
+    cols = {c["number"]: c for c in sb.followup_track(user={"sub": "t"})["columns"]}
+    assert {n for n, c in cols.items() if c["call_too"]} == {6, 9, 11}
+    assert {n for n, c in cols.items() if c["call_purpose"]} == {2, 6, 9, 11, 12}
+    assert cols[2]["kind"] == cols[12]["kind"] == "call_task" and not cols[2]["call_too"]
+    assert (cols[6]["day"], cols[9]["day"], cols[11]["day"]) == ("Day 3 +72h", "Day 10, 10 AM", "Day 21, 10 AM")
+    assert cols[12]["day"].startswith("Day 30")
+    assert "video" in cols[6]["call_purpose"] and "stain samples" in cols[9]["call_purpose"]
+    assert "owner" in cols[11]["call_purpose"] and "estimate" in cols[2]["call_purpose"]

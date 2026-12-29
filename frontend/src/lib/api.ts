@@ -7428,6 +7428,10 @@ export interface FollowupTrackColumn {
   count: number; calls_today: number; cards: FollowupTrackCard[];
   /** What happens on this follow-up, for the VAs (1-12 for now; null after). */
   guide?: FollowupGuide | null;
+  /** A text or email step that also gets a call (#6, #9, #11). */
+  call_too?: boolean;
+  /** What the must-make call is for (#2, #6, #9, #11, #12); "" otherwise. */
+  call_purpose?: string;
 }
 export interface FollowupGuide {
   what: string; when: string; how: string[];

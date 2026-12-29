@@ -282,6 +282,7 @@ def followup_track(user: dict = Depends(require_staff)):
     from services import sequence_b_blueprint as bp
     from services import contact_hours as hours
     from services import followup_guide
+    from services import va_calls
     db = get_db()
     try:
         now = clock.now_utc()
@@ -415,6 +416,10 @@ def followup_track(user: dict = Depends(require_staff)):
                 c.pop("_sort", None)
             columns.append({
                 "number": n, "day": s.day, "purpose": s.purpose, "kind": s.kind,
+                # A text or email step that also gets a call (#6, #9, #11), and
+                # what every must-make call is for (Alan 2026-12-28).
+                "call_too": n in va_calls.MUST and s.kind != "call_task",
+                "call_purpose": va_calls.CALL_PURPOSE.get(n, ""),
                 "who": ("Alan" if s.assignee == "alan" else "Lilly") if s.kind == "call_task" else "",
                 "hot": HOT_FROM <= n <= HOT_TO,
                 "count": len(rows),
