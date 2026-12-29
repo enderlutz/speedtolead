@@ -120,8 +120,17 @@ SALES_DESK_ALERTS = "sales_desk_alerts_on"
 REPLY_HOLD = "reply_hold_on"
 EMAIL_OPT_OUT = "email_opt_out_on"
 NO_SEND_DAYS = "no_send_days_on"
+# 2026-12-28: the three-column Sales Command Center (api/sales_board3.py). Off.
+#   sales_board3_on       New leads / Specialist call-backs / Follow-up calls, and
+#                         who may see which (needs sales_desk_on)
+#   va_calls_on           follow-ups that really went out make calls for the rep
+#                         (services/va_calls.py). Only ones sent after it is on
+SALES_BOARD3 = "sales_board3_on"
+VA_CALLS = "va_calls_on"
 
 _DEFAULTS = {
+    SALES_BOARD3: "false",
+    VA_CALLS: "false",
     SALES_DESK: "false",
     SALES_DESK_ALERTS: "false",
     REPLY_HOLD: "false",

@@ -1,7 +1,7 @@
 // The VA work queue (2026-12-26). Backend: api/sales_desk.py.
 import { request } from "@/lib/api";
 
-export type RowType = "callback" | "missed_call" | "reply" | "new_lead" | "presentation" | "sequence" | "missing_info";
+export type RowType = "callback" | "missed_call" | "reply" | "new_lead" | "presentation" | "sequence" | "missing_info" | "urgent";
 
 export interface DeskChoices {
   outcomes: Record<string, string>;

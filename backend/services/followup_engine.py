@@ -952,6 +952,10 @@ def _blueprint_render(db, lead: Lead, step: FollowUpStep, ref: dict, kind: str,
         facts = live.lead_facts(db, lead, anchor=anchor, agent=agent, now=_now_dt())
         if email_failed:
             facts.email_failed = True          # a CONFIRMED email failure: #4's text version
+        if run_id and (db.query(FollowUpRun.cohort).filter(FollowUpRun.id == run_id).scalar() or "").startswith("recovery"):
+            # An old quote brought back: its clock started when it was approved, not when
+            # the estimate went out, so #12 makes no "one month ago" claim (2026-12-28).
+            facts.days_since_estimate = None
         if int(ref.get("slot") or 0) == 6 and facts.video_url:
             # #6 (Alan 2026-12-14): every send carries this customer's own code
             # (/difference?v=...) so the page can record whether THEY opened and

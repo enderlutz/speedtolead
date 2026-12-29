@@ -9,6 +9,8 @@ Row types, and when each is late:
   missed_call   they called and nobody picked up          15 staffed minutes
   reply         they wrote and no PERSON has answered     15 staffed minutes
   new_lead      nobody has called them yet                 5 staffed minutes
+  urgent        the follow-up rep's customer asked something
+                for a specialist (services/va_calls.py)    15 staffed minutes
   presentation  estimate sent, never walked through live  same day; 3 tries at
                                                           different times
   sequence      a follow-up call (#2, #12) is due         its own window
@@ -46,9 +48,9 @@ logger = logging.getLogger(__name__)
 
 LEASE = timedelta(minutes=10)
 AGED = timedelta(hours=8)
-SLA_MINUTES = {"new_lead": 5, "missed_call": 15, "reply": 15}
+SLA_MINUTES = {"new_lead": 5, "missed_call": 15, "reply": 15, "urgent": 15}
 LABEL = {"callback": "Promised call-back", "missed_call": "Missed call", "reply": "Waiting on our answer",
-         "new_lead": "New lead", "presentation": "Walk through the estimate", "sequence": "Follow-up call",
+         "new_lead": "New lead", "urgent": "Needs a specialist", "presentation": "Walk through the estimate", "sequence": "Follow-up call",
          "missing_info": "Missing information"}
 TYPES = tuple(LABEL)
 ROUTINE_TIER = {"presentation": 5, "sequence": 6, "missing_info": 7}
@@ -341,9 +343,10 @@ def why_not(db, lead) -> str:
     return ""
 
 
-def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dict:
+def build(db, user: dict, now: datetime | None = None, *, only: str = "", split: bool = False) -> dict:
     """{"rows", "upcoming", "later", "counts", ...} for the Queue tab. `only` =
-    just this customer (the check behind a claim or an outcome)."""
+    just this customer (the check behind a claim or an outcome). `split` = one
+    row per piece of work instead of one per customer (the three columns)."""
     from database import (Estimate, EstimatePresentation, FollowUpRun, Lead, Message, SalesCallOutcome,
                           SalesReplyHold, SalesWorkClaim, TaskFollowUp)
     from services import sales_callbacks as cb
@@ -355,7 +358,7 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
     since = now - LOOKBACK
 
     tq = db.query(TaskFollowUp).filter(TaskFollowUp.status == "pending",
-                                       TaskFollowUp.kind.in_((cb.KIND, "agreed_reconnect", "followup_touch")))
+                                       TaskFollowUp.kind.in_((cb.KIND, "agreed_reconnect", "followup_touch", "closer_handback")))
     recent = _iso(since)
     if only:
         tasks = tq.filter(TaskFollowUp.lead_id == only).all()
@@ -408,6 +411,8 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
         late = now > due
         if typ == "callback":
             tier = 2 if late else 1
+        elif typ == "urgent":
+            tier = 2
         elif typ in SLA_MINUTES:
             tier = 3
         else:
@@ -458,6 +463,15 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
         else:
             add(r["lead_id"], "callback", start=start, due=start + cb.GRACE,
                 next_=("They said they'd call us " if r["they_call"] else "Call them. We promised ") + words, **row)
+
+    # 1b. the follow-up rep's customer needs a specialist: urgent, with no made-up time
+    for t in tasks:
+        if t.kind == "closer_handback" and t.lead_id in ids:
+            at = parse_iso(t.created_at) or now
+            tried = any(c > at for c in rec.calls_out[t.lead_id])
+            add(t.lead_id, "urgent", start=at, due=staffed.add(at, timedelta(minutes=SLA_MINUTES["urgent"])), ref=t.id,
+                owner=t.assigned_to or "", source="task", reason=(t.note or "They asked for a specialist").split("\n")[0],
+                next_="Call them. No time was promised" + (". Tried, not reached yet" if tried else ""), attempted=tried)
 
     # 2. they called or wrote, and no person has answered
     for lid in ids:
@@ -548,6 +562,30 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
     # one row per customer
     claims = {c.lead_id: c for c in db.query(SalesWorkClaim).filter(SalesWorkClaim.expires_at > _iso(now)).all()}
     rows, later = [], []
+
+    def _row(lid: str, items: list[dict]) -> None:
+        lead, top = leads[lid], items[0]
+        cs = channel_status(db, lead, now)
+        want = {"text": "sms"}.get(top["channel"], top["channel"])
+        use = next((c for c in (want, "call", "sms", "email") if cs[c]["allowed"]), "")
+        if not use:
+            return                                         # nobody may reach them on any channel
+        e, last, claim = quotes.get(lid), rec.last.get(lid), claims.get(lid)
+        overdue = now > parse_iso(top["due_at"]) + OPEN_TO_TEAM_AFTER
+        away = bool(top["owner"]) and people.away(top["owner"], staffed.scheduled)
+        if not may_work(user, top["owner"], open_to_team=overdue or away):
+            return
+        rows.append({
+            "lead_id": lid, "name": lead.contact_name or "", "address": lead.address or "",
+            "phone": lead.contact_phone or "", "quote_from": _money(e.tiers) if e is not None else None,
+            **top, "owner_name": people.name(top["owner"]), "owner_away": away, "use_channel": use,
+            "contact_note": cs["summary"], "last_contact_at": _iso(last[0]) if last else "",
+            "last_contact": last[1] if last else "", "also": [i["label"] for i in items[1:]],
+            "claimed_by": claim.username if claim else "", "claimed_by_name": people.name(claim.username) if claim else "",
+            "stage": lead.sales_stage or "", "ghl_contact_id": lead.ghl_contact_id or "",
+            "ghl_location_id": lead.ghl_location_id or "",
+        })
+
     for lid, items in found.items():
         o = outcomes.get(lid)
         snooze = parse_iso(o.next_due_at) if o is not None else None
@@ -567,26 +605,8 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "") -> dic
                 continue
             items = kept
         items.sort(key=lambda i: (i["tier"], i["late"], i["due_at"]))
-        lead, top = leads[lid], items[0]
-        cs = channel_status(db, lead, now)
-        want = {"text": "sms"}.get(top["channel"], top["channel"])
-        use = next((c for c in (want, "call", "sms", "email") if cs[c]["allowed"]), "")
-        if not use:
-            continue                                       # nobody may reach them on any channel
-        e, last, claim = quotes.get(lid), rec.last.get(lid), claims.get(lid)
-        overdue = now > parse_iso(top["due_at"]) + OPEN_TO_TEAM_AFTER
-        away = bool(top["owner"]) and people.away(top["owner"], staffed.scheduled)
-        if not may_work(user, top["owner"], open_to_team=overdue or away):
-            continue
-        rows.append({
-            "lead_id": lid, "name": lead.contact_name or "", "address": lead.address or "",
-            "phone": lead.contact_phone or "", "quote_from": _money(e.tiers) if e is not None else None,
-            **top, "owner_name": people.name(top["owner"]), "owner_away": away, "use_channel": use,
-            "contact_note": cs["summary"], "last_contact_at": _iso(last[0]) if last else "",
-            "last_contact": last[1] if last else "", "also": [i["label"] for i in items[1:]],
-            "claimed_by": claim.username if claim else "", "claimed_by_name": people.name(claim.username) if claim else "",
-            "stage": lead.sales_stage or "",
-        })
+        for part in ([[i] for i in items] if split else [items]):
+            _row(lid, part)
     rows.sort(key=lambda r: (r["tier"], r["late"], r["due_at"], r["lead_id"]))
     names = {}
     ahead = []

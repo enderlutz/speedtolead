@@ -683,6 +683,8 @@ def _ingest_calls_for_lead(db, lead) -> dict:
             msg_id = msg.get("id", "")
             if not msg_id:
                 continue
+            from services import va_calls
+            va_calls.note_attempt(db, lead.id, msg)      # answered or not, who dialed; off with its switch
 
             # Dedupe — we already have this call in the DB.
             existing = (

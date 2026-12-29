@@ -35,6 +35,13 @@ def _me(user: dict) -> str:
     return (user.get("sub") or "").strip()
 
 
+def _specialists_only(db, user: dict) -> None:
+    """With the three columns on, the follow-up rep works her own column only."""
+    from services import sales_roles
+    if sales_flags.is_on(db, sales_flags.SALES_BOARD3) and not sales_roles.is_specialist(db, user):
+        raise HTTPException(403, "This is for the fence staining specialists")
+
+
 @contextmanager
 def _session():
     """One session, the switch checked, and our own errors in plain words."""
@@ -59,11 +66,12 @@ def _session():
 def _lead(db, user: dict, lead_id: str) -> Lead:
     """The customer, if this person may work them now. A VA holding the claim
     keeps it; the row itself may have left the list since."""
+    _specialists_only(db, user)
     lead = db.query(Lead).filter(Lead.id == lead_id).first()
     if lead is None:
         raise HTTPException(404, "Customer not found")
-    if user.get("role") == "admin":
-        return lead
+    if user.get("role") == "admin" or sales_flags.is_on(db, sales_flags.SALES_BOARD3):
+        return lead                                        # a specialist: the check above already ran
     held = desk.holder(db, lead_id)
     if held == _me(user):
         return lead
@@ -75,6 +83,7 @@ def _lead(db, user: dict, lead_id: str) -> Lead:
 
 
 def _task(db, user: dict, task_id: str) -> TaskFollowUp:
+    _specialists_only(db, user)
     t = db.query(TaskFollowUp).filter(TaskFollowUp.id == task_id, TaskFollowUp.kind == cb.KIND).first()
     if t is None:
         raise HTTPException(404, "Call-back not found")
@@ -83,7 +92,7 @@ def _task(db, user: dict, task_id: str) -> TaskFollowUp:
     owner = people.key(t.assigned_to)
     open_ = (late is not None and now > late + desk.OPEN_TO_TEAM_AFTER) \
         or (bool(owner) and people.away(owner, desk.Staffed(db, now).scheduled))
-    if not desk.may_work(user, owner, open_to_team=open_):
+    if not desk.may_work(user, owner, open_to_team=open_ or sales_flags.is_on(db, sales_flags.SALES_BOARD3)):
         raise HTTPException(403, "This call-back belongs to somebody else")
     return t
 
@@ -107,6 +116,7 @@ def status(user: dict = Depends(require_staff)):
 @router.get("/sales-desk")
 def queue(user: dict = Depends(require_staff)):
     with _session() as db:
+        _specialists_only(db, user)
         return desk.build(db, user)
 
 
@@ -114,6 +124,7 @@ def queue(user: dict = Depends(require_staff)):
 def scoreboard(start: str = Query(...), end: str = Query(...), user: dict = Depends(require_staff)):
     from services import sales_scoreboard
     with _session() as db:
+        _specialists_only(db, user)
         return sales_scoreboard.build(db, start, end, money=user.get("role") == "admin")
 
 

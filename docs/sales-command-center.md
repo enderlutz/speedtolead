@@ -1,6 +1,6 @@
 # Sales queue on the On call page (2026-12-26)
 
-Built on branch `sales-command-center`. Not deployed. Every switch is off.
+Built on branch `sales-command-center`. Not deployed. Every switch is off. Phase 1 of the three-column board: [sales-command-center-phase1.md](sales-command-center-phase1.md).
 
 ## What was reused
 | Need | Existing code | Added |

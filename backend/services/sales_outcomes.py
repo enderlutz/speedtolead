@@ -175,6 +175,9 @@ def save(db, lead, *, actor: str, outcome: str, client_key: str = "", objection:
         presentation(db, lead, "presented", steps, actor=actor, at=at, outcome_id=row.id)
     elif outcome in ("no_answer", "not_presented"):
         presentation(db, lead, "attempted", steps, actor=actor, at=at, outcome_id=row.id)
+    if outcome in TALKED:                                  # a specialist talked to them: the urgent call-back is done
+        from services.sales_tasks import finish_pending
+        finish_pending(db, lead.id, "closer_handback", outcome)
     on_call.record_call(db, lead, at, actor)
     if outcome != "no_answer" and outcome not in ("declined", "opt_out"):
         holds._finish(db, lead.id, "answered_on_call", actor, note)

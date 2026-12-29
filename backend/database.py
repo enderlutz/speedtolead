@@ -5357,6 +5357,69 @@ class SalesReplyHold(Base):
     resolved_at = Column(Text, default="")
 
 
+# ── Follow-up rep calls and bringing back old quotes (2026-12-28) ───────
+# See services/va_calls.py, services/reactivation.py. New tables only.
+
+class VaCall(Base):
+    """One call for the follow-up rep, tied to one follow-up that really went
+    out. id = "<run_id>:<slot>", so the same follow-up can never make two."""
+    __tablename__ = "va_calls"
+    __table_args__ = (Index("idx_va_calls_status", "status"), Index("idx_va_calls_lead", "lead_id"))
+
+    id = Column(Text, primary_key=True)
+    run_id = Column(Text, nullable=False)
+    lead_id = Column(Text, nullable=False)
+    slot = Column(Integer, nullable=False)               # follow-up number, 1 to 27
+    mandatory = Column(Boolean, default=False)
+    event_id = Column(Text, default="")                  # the followup_events row that made it
+    task_id = Column(Text, default="")                   # the engine's own call task (#2, #12)
+    touched_at = Column(Text, default="")                # when the follow-up went out
+    late_at = Column(Text, default="")
+    expires_at = Column(Text, default="")
+    status = Column(Text, default="open")                # open | checking | review | done | missed | expired | superseded | canceled
+    outcome = Column(Text, default="")                   # answered | voicemail | no_answer | why it closed
+    dialed_at = Column(Text, default="")                 # the Call button; not proof of a call
+    dialed_by = Column(Text, default="")
+    dial_id = Column(Text, default="")                   # the phone system's call id: the proof
+    called_at = Column(Text, default="")
+    called_by = Column(Text, default="")
+    ai_state = Column(Text, default="")                  # "" | waiting | read | none (never came)
+    transfer = Column(Text, default="")                  # rep_said_yes | asked_callback
+    created_at = Column(Text, default="")
+    closed_at = Column(Text, default="")
+
+
+class CallAttempt(Base):
+    """What GoHighLevel says about one phone call (answered, no answer, how
+    long, who dialed). Until this, only recorded calls kept any of it."""
+    __tablename__ = "call_attempts"
+    __table_args__ = (Index("idx_call_attempts_lead", "lead_id", "at"),)
+
+    id = Column(Text, primary_key=True)                  # GHL message id = call_recordings.ghl_call_id
+    lead_id = Column(Text, nullable=False)
+    at = Column(Text, default="")
+    direction = Column(Text, default="")
+    status = Column(Text, default="")                    # as GHL sent it, lower case
+    seconds = Column(Integer, default=0)
+    ghl_user_id = Column(Text, default="")
+    updated_at = Column(Text, default="")
+
+
+class ReactivationBatch(Base):
+    """A list of old quotes an admin looked at, and (only then) approved."""
+    __tablename__ = "reactivation_batches"
+
+    id = Column(Text, primary_key=True)
+    status = Column(Text, default="preview")             # preview | approving | done
+    created_by = Column(Text, default="")
+    created_at = Column(Text, default="")
+    approved_by = Column(Text, default="")
+    approved_at = Column(Text, default="")
+    leads_json = Column(Text, default="[]")              # [{lead_id, starts_at}]
+    counts_json = Column(Text, default="{}")
+    result_json = Column(Text, default="{}")
+
+
 class VideoLink(Base):
     """Follow-up #6 (2026-12-05): one anonymous code per customer per send of
     the process video. The text carries /difference?v=<code>; the code is

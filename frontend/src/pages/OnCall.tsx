@@ -19,9 +19,11 @@ import LeadBuckets from "@/components/LeadBuckets";
 import LegacyCallbacks from "@/components/LegacyCallbacks";
 import ListenButton from "@/components/ListenButton";
 import SalesQueue from "@/components/SalesQueue";
+import SalesBoard3 from "@/components/SalesBoard3";
 import { ClaimArea, CloserStrip } from "@/components/CloserControls";
 import { meUsername, useClosers } from "@/lib/salesClosers";
 import { salesDesk, type DeskStatus } from "@/lib/salesDesk";
+import { board3, type Board3Status } from "@/lib/salesBoard3";
 
 type Tab = "queue" | "now" | "buckets" | "schedule" | "score" | "report" | "team" | "legacy";
 
@@ -55,7 +57,11 @@ export default function OnCall() {
   // The queue (2026-12-26) shows only when its switch is on; off, or if we
   // can't tell, this page is what it was.
   const [desk, setDesk] = useState<DeskStatus | null>(null);
-  useEffect(() => { salesDesk.status().then(setDesk).catch(() => {}); }, []);
+  const [three, setThree] = useState<Board3Status | null>(null);       // the three columns (2026-12-28), its own switch
+  useEffect(() => {
+    Promise.all([salesDesk.status(), board3.status().catch(() => null)])
+      .then(([d, b]) => { setThree(b); setDesk(d); }).catch(() => {});
+  }, []);
   const tab: Tab = picked || (desk?.on ? "queue" : "now");
   const btn = (k: Tab, label: string) => (
     <button key={k} type="button" onClick={() => setTab(k)}
@@ -64,7 +70,7 @@ export default function OnCall() {
     </button>
   );
   return (
-    <div className={`mx-auto space-y-4 p-4 sm:p-6 ${tab === "now" || tab === "queue" ? "max-w-6xl" : "max-w-3xl"}`}>
+    <div className={`mx-auto space-y-4 p-4 sm:p-6 ${tab === "queue" && three?.on ? "max-w-[96rem]" : tab === "now" || tab === "queue" ? "max-w-6xl" : "max-w-3xl"}`}>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="order-2 sm:order-1">
           <h1 className="flex items-center gap-2 text-2xl font-semibold"><PhoneCall className="h-5 w-5 text-primary" /> On call</h1>
@@ -74,7 +80,7 @@ export default function OnCall() {
       </div>
       {tab === "queue" ? null : <VaCallbacks />}
       <div className="flex flex-wrap gap-1 rounded-lg bg-muted/50 p-1">
-        {desk?.on ? btn("queue", "Queue") : null}
+        {desk?.on ? btn("queue", three?.on ? "Command center" : "Queue") : null}
         {btn("now", "Now")}
         {btn("buckets", "Buckets")}
         {isAdmin ? btn("legacy", "Legacy") : null}
@@ -83,7 +89,7 @@ export default function OnCall() {
         {isAdmin ? btn("report", "Report") : null}
         {isAdmin ? btn("team", "Team") : null}
       </div>
-      {tab === "queue" && desk?.on ? <SalesQueue desk={desk} /> : null}
+      {tab === "queue" && desk?.on ? (three?.on ? <SalesBoard3 status={three} desk={desk} /> : <SalesQueue desk={desk} />) : null}
       {tab === "now" ? <NowPanel /> : null}
       {tab === "buckets" ? <LeadBuckets /> : null}
       {tab === "legacy" && isAdmin ? <LegacyCallbacks /> : null}

@@ -17,6 +17,7 @@ import {
 
 type Sheet = { kind: "outcome" | "reply" | "callback"; row: DeskRow } | null;
 const SHORT: Record<RowType, string> = {
+  urgent: "Call back now",
   callback: "Call-backs", missed_call: "Missed calls", reply: "Replies", new_lead: "New leads",
   presentation: "Walk-throughs", sequence: "Follow-up calls", missing_info: "Missing info",
 };
