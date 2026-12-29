@@ -6,10 +6,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { AfterPay, type PayFlow, type PayMethod } from "@/components/proposal/AfterPay";
 
+import { BankClearing } from "@/components/BankClearing";
 import { API_BASE as BASE } from "@/lib/apiBase";
 
 type After = {
-  paid: boolean; kind: string; flow: "A" | "B"; amount: number; method: string; paid_total: number;
+  paid: boolean; processing?: boolean; kind: string; flow: "A" | "B"; amount: number; method: string; paid_total: number;
   first_name: string; address: string; answers: Record<string, unknown>;
   ask_review?: boolean; referral_url?: string;
   /** Nothing after paying: straight to the receipt (2026-11-03). */
@@ -22,7 +23,7 @@ export default function AfterPayPage() {
   const { token } = useParams<{ token: string }>();
   const [params] = useSearchParams();
   const [after, setAfter] = useState<After | null>(null);
-  const [state, setState] = useState<"checking" | "ready" | "unpaid" | "gone">("checking");
+  const [state, setState] = useState<"checking" | "ready" | "processing" | "unpaid" | "gone">("checking");
   const tries = useRef(0);
 
   useEffect(() => {
@@ -41,6 +42,8 @@ export default function AfterPayPage() {
         if (!alive) return;
         if (data.paid && data.quiet) { window.location.replace(`/receipt/${token}`); return; }
         if (data.paid) { setAfter(data); setState("ready"); return; }
+        // From their bank: it takes days, and they must not pay again.
+        if (data.processing) { setAfter(data); setState("processing"); return; }
         tries.current += 1;
         if (tries.current < 8) setTimeout(check, 1500);
         else setState("unpaid");
@@ -107,6 +110,13 @@ export default function AfterPayPage() {
       />
     );
   }
+  if (state === "processing" && after) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-white p-6 text-[#111110]">
+        <div className="w-full max-w-sm"><BankClearing firstName={after.first_name} amount={after.amount} /></div>
+      </div>
+    );
+  }
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#F8F3E7] p-6 text-center text-[#15130F]">
       <div className="max-w-sm">
@@ -118,7 +128,7 @@ export default function AfterPayPage() {
         ) : state === "unpaid" ? (
           <>
             <p className="font-heading text-2xl font-bold">We haven't seen your payment yet.</p>
-            <p className="mt-2 text-[15px] text-[#15130F]/75">If you just paid, give it a minute and refresh. If not, your payment link still works.</p>
+            <p className="mt-2 text-[15px] text-[#15130F]/75">If you just paid, please don't pay again. Tap Check again, or call or text us at 346-589-7877 and we'll look.</p>
             <button type="button" onClick={() => window.location.reload()} className="mt-4 h-12 w-full rounded-xl bg-[#15130F] text-[16px] font-bold text-[#E3BE63]">Check again</button>
           </>
         ) : (

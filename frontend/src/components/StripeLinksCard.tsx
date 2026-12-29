@@ -198,6 +198,7 @@ export function StripeLinksCard({ leadId, startInvoice = false, onChanged }: { l
                 {l.status}
               </span>
               <span className="font-semibold">{l.label}</span>
+              {l.bank_pending_at ? <span className="shrink-0 rounded bg-emerald-100 px-1.5 text-[10px] font-semibold text-emerald-800" title="The bill is locked so they can't pay twice">Paid by bank {new Date(l.bank_pending_at).toLocaleDateString([], { month: "short", day: "numeric" })}, clearing</span> : null}
               <span className="tabular-nums">{l.kind === "done" ? "" : formatCurrency(l.amount)}</span>
               {l.job_total ? <span className="text-muted-foreground">· {l.job_tier} sale {formatCurrency(l.job_total)}</span> : null}
               {l.items?.length ? <span className="truncate text-muted-foreground" title={l.items.map((i) => `${i.name} ${formatCurrency(i.amount)}`).join("\n")}>· {l.items.length} lines{l.credit ? `, less ${formatCurrency(l.credit)} paid` : ""}</span> : null}
@@ -223,13 +224,13 @@ export function StripeLinksCard({ leadId, startInvoice = false, onChanged }: { l
               ) : null}
               <span className="ml-auto text-muted-foreground">{l.paid_at && l.kind !== "done" ? `paid ${new Date(l.paid_at).toLocaleDateString()}` : l.sent_at ? `texted ${new Date(l.sent_at).toLocaleDateString()}` : l.created_at ? new Date(l.created_at).toLocaleDateString() : ""}</span>
               {l.status === "paid" && l.answered_at ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-label="Answered the after-payment screens" /> : null}
-              {l.status === "open" || l.kind === "done" || (l.status === "paid" && l.kind !== "deposit") ? (
+              {(l.status === "open" && !l.bank_pending_at) || l.kind === "done" || (l.status === "paid" && l.kind !== "deposit") ? (
                 <button type="button" onClick={() => text(l)} className="inline-flex h-7 items-center gap-1 rounded-md bg-emerald-600 px-2 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
                   title={l.status === "paid" && l.kind !== "done" ? "Text them the receipt (you can edit the text first)" : "Text the link to the customer (you can edit the text first)"}>
                   <MessageSquare className="h-3 w-3" /> {l.status === "paid" && l.kind !== "done" ? "Text receipt" : l.sent_at ? "Text again" : "Text"}
                 </button>
               ) : null}
-              {l.status === "open" && l.sent_at && ["balance", "extra", "full"].includes(l.kind) ? (
+              {l.status === "open" && !l.bank_pending_at && l.sent_at && ["balance", "extra", "full"].includes(l.kind) ? (
                 <button type="button" onClick={() => { setComposing(null); setOther(null); setMarking(null); setReminding(reminding === l.token ? null : l.token); }}
                   className="inline-flex h-7 items-center gap-1 rounded-md bg-amber-500 px-2 text-[11px] font-bold text-white hover:bg-amber-600" title="Text them a friendly reminder with the same link (you can edit it first)">
                   <MessageSquare className="h-3 w-3" /> Friendly reminder

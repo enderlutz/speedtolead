@@ -43,6 +43,8 @@ def check(db, now: datetime | None = None) -> list[str]:
     sent = []
     links = db.query(PayLink).filter(PayLink.status == "open").all()
     for link in links:
+        if hooks.bank_pending(link, now):
+            continue  # they paid by bank; it just hasn't cleared
         at = attempt_at(link)
         if not at or not (WAIT <= now - at <= TOO_OLD):
             continue

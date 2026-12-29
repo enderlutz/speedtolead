@@ -147,6 +147,8 @@ def link_dict(link: PayLink) -> dict:
         "view_count": link.view_count or 0,
         # Friendly reminders texted for it (2026-10-30).
         "reminder_count": link.reminder_count or 0, "reminded_at": link.reminded_at or "",
+        # Paid from their bank, not cleared yet.
+        "bank_pending_at": link.bank_pending_at if hooks.bank_pending(link) else None,
         "after_first_viewed_at": link.after_first_viewed_at, "after_last_viewed_at": link.after_last_viewed_at,
         "after_view_count": link.after_view_count or 0, "after_furthest": _loads(link.after_furthest) or None,
     }
@@ -524,6 +526,7 @@ def send_pay_link(token: str, body: MessageBody | None = None, user: dict = Depe
                 raise HTTPException(status_code=400, detail="Keep the receipt link in the text")
             sent, reason = hooks.send_link(db, link, lead, msg)
         else:
+            _not_while_clearing(link)
             sent, reason = hooks.send_link(db, link, lead, _edited(link, body.message if body else None))
         if not sent:
             raise HTTPException(status_code=400, detail=reason)
@@ -586,6 +589,7 @@ def send_pay_link_to(token: str, body: SendToBody, user: dict = Depends(require_
             raise HTTPException(status_code=404, detail="Not found")
         if link.status == "paid" or link.kind == "done":
             raise HTTPException(status_code=400, detail="Only an unpaid link can be sent")
+        _not_while_clearing(link)
         # Check an edited text before anything is created in GHL.
         edited = _edited(link, body.message)
         lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
@@ -760,6 +764,7 @@ def edit_invoice(token: str, body: EditInvoiceBody, user: dict = Depends(require
             raise HTTPException(status_code=404, detail="Not found")
         if link.status != "open":
             raise HTTPException(status_code=400, detail="Only an unpaid invoice can be edited")
+        _not_while_clearing(link)
         if not link.items or link.kind not in ("balance", "extra", "full"):
             raise HTTPException(status_code=400, detail="Only an itemized invoice can be edited")
         if not body.items:
@@ -814,6 +819,7 @@ def void_pay_link(token: str, user: dict = Depends(require_staff)):
             raise HTTPException(status_code=404, detail="Not found")
         if link.status == "paid":
             raise HTTPException(status_code=400, detail="This link was paid; it can't be voided")
+        _not_while_clearing(link)
         link.status = "void"
         db.commit()
         return link_dict(link)
@@ -920,7 +926,7 @@ def _live_link(db, token: str) -> PayLink:
     link = db.query(PayLink).filter(PayLink.token == token).first()
     if not link or link.status == "void":
         raise HTTPException(status_code=404, detail="Not found")
-    if hooks.deposit_link_expired(link):
+    if hooks.deposit_link_expired(link) and not hooks.bank_pending(link):
         # Seven days and it's gone, not overdue (Alan, 2026-10-11).
         link.status = "void"
         db.commit()
@@ -954,6 +960,9 @@ def pay_info(token: str, request: Request = None, preview: int = 0):
             "kind": link.kind, "label": LABELS.get(link.kind, link.kind),
             "amount": round((link.amount_cents or 0) / 100, 2), "description": link.description or "",
             "status": link.status, "first_name": _first_name(lead), "address": (lead.address if lead else "") or "",
+            # Their bank payment started and hasn't cleared: the page says so
+            # and offers no way to pay again.
+            "processing": hooks.bank_pending(link),
             "items": link_items(link), "credit": round((link.credit_cents or 0) / 100, 2),
             "configured": configured(),
             "name": ((lead.contact_name or "").strip() if lead else ""),
@@ -1040,6 +1049,9 @@ def start_session(token: str, body: SessionBody | None = None, request: Request 
         embedded = elements or bool(body is not None and body.embedded)
         if link.status == "paid":
             return {"url": f"{_base()}/after/{link.token}", "paid": True}
+        if hooks.bank_pending(link):
+            # A bank payment is already on its way: never start a second one.
+            return {"url": f"{_base()}/pay/{link.token}", "paid": False, "processing": True}
         lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
         s = _stripe()
 
@@ -1233,6 +1245,9 @@ def pay_tapped(token: str, body: TappedBody | None = None, request: Request = No
         link = _live_link(db, token)
         if link.status == "paid":
             return {"ok": True, "paid": True}
+        if hooks.bank_pending(link):
+            # A form still open in another tab: the page stops before Stripe.
+            return {"ok": True, "paid": False, "processing": True}
         email = (body.email if body is not None else "").strip()
         if email and "@" in email:
             lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
@@ -1262,6 +1277,8 @@ def after_info(token: str, s: str | None = None, request: Request = None, previe
                 session = _stripe().checkout.Session.retrieve(s)
                 if _field(session, "payment_status") == "paid" and _field(_field(session, "metadata"), "pay_link") == link.token:
                     _record_paid(db, link, session, event_id=None)
+                elif _bank_started(session, link):
+                    _mark_bank_pending(db, link, _field(session, "id"))
             except Exception as e:  # noqa: BLE001 - the webhook will still land
                 logger.warning("after-page session check failed for %s: %s", token, e)
         # A paid customer opening the thank-you screens (Alan, 2026-10-14:
@@ -1283,6 +1300,7 @@ def after_info(token: str, s: str | None = None, request: Request = None, previe
         paid_total = sum(p.amount_cents or 0 for p in pays)
         return {
             "paid": link.status == "paid",
+            "processing": hooks.bank_pending(link),
             "kind": link.kind,
             # Extra work is approved on site and paid at the end (Alan, 2026-10-11),
             # so it gets the job-done screens, not "five things before we show up".
@@ -1459,6 +1477,9 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
     """Write the payment, mark the link paid, and run the bookkeeping and the
     after-payment hooks. Stripe's webhook and "paid by check" both land here."""
     now = _now()
+    # Money landing on a bill that is already paid: real money, so it is
+    # booked, but it is the customer's to get back, not a second sale.
+    twice = link.status == "paid"
     row = CustomerPayment(
         id=str(uuid.uuid4()), lead_id=link.lead_id, pay_link_token=link.token, kind=link.kind,
         amount_cents=amount_cents, currency=currency or "usd", method=method,
@@ -1466,8 +1487,10 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
     )
     db.add(row)
     link.status = "paid"
-    link.paid_at = now
-    if link.kind == "deposit":
+    link.paid_at = link.paid_at if twice and link.paid_at else now
+    link.bank_pending_at = None
+    link.bank_pending_session = None
+    if link.kind == "deposit" and not twice:
         lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
         if lead:
             lead.deposit_status = "paid"
@@ -1479,6 +1502,10 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
         log_event(link.lead_id, "stripe_payment_received", f"{link.kind} {amount_cents / 100:.2f} {method or ''}".strip())
     else:
         log_event(link.lead_id, "payment_marked_paid", f"{link.kind} {amount_cents / 100:.2f} by {OFFLINE_METHODS.get(method, method)}, marked by {by}")
+    if twice:
+        _paid_twice(db, link, amount_cents + tip_cents, method)
+        _lifecycle_record(db, link, row, method=method, sid=sid, pi_id=pi_id, by_sub=by_sub)
+        return row
     try:
         if link.kind in ("deposit", "full"):
             hooks.record_sale(link.token)
@@ -1500,6 +1527,56 @@ def _book_paid(db, link: PayLink, amount_cents: int, method: str, *, sid: str | 
     except Exception as e:  # noqa: BLE001 - the payment is booked; the hooks are extra
         logger.warning("after-payment hooks failed for %s: %s", link.token, e)
     return row
+
+
+def _paid_twice(db, link: PayLink, total_cents: int, method: str) -> None:
+    """Text Alan the moment a bill is paid a second time, so the refund goes
+    out before the customer has to ask. The customer isn't texted."""
+    lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
+    name = ((lead.contact_name if lead else "") or "A customer").strip()
+    how = {"us_bank_account": " from their bank", "card": " by card"}.get(method or "", "")
+    amt = f"${total_cents / 100:,.2f}"
+    log_event(link.lead_id, "paid_twice", f"{link.kind} {link.token[:6]}: a second payment of {amt}{how}")
+    hooks.alert_alan(f"PAID TWICE: {name} paid the same bill again, {amt}{how}. The bill was already paid, so this one "
+                     "is extra. Look in Stripe and refund it, or call them.\n"
+                     f"{_base()}/leads/{link.lead_id}")
+
+
+def _bank_started(session, link: PayLink) -> bool:
+    """The customer finished this link's checkout and the money is still on
+    its way (a bank payment). An unfinished checkout is "open", not this."""
+    return (_field(session, "status") == "complete" and _field(session, "payment_status") == "unpaid"
+            and _field(_field(session, "metadata"), "pay_link") == link.token)
+
+
+def _mark_bank_pending(db, link: PayLink, sid: str | None) -> None:
+    """Lock the bill while a bank payment clears. Once per session."""
+    if link.status == "paid" or (link.bank_pending_at and link.bank_pending_session == sid):
+        return
+    link.bank_pending_at = _now()
+    link.bank_pending_session = sid
+    db.commit()
+    log_event(link.lead_id, "bank_payment_started", f"{link.kind} {link.token[:6]}: clearing, the bill is locked")
+
+
+def _bank_failed(db, link: PayLink, sid: str | None) -> None:
+    """The bank payment bounced: open the bill again and tell Alan. A failed
+    try that isn't the one holding the lock changes nothing."""
+    if not link.bank_pending_at or link.bank_pending_session != sid or link.status == "paid":
+        return
+    link.bank_pending_at = None
+    link.bank_pending_session = None
+    db.commit()
+    lead = db.query(Lead).filter(Lead.id == link.lead_id).first()
+    name = ((lead.contact_name if lead else "") or "A customer").strip()
+    hooks.alert_alan(f"BANK PAYMENT FAILED: {name}'s bank payment of {hooks.money((link.amount_cents or 0) / 100)} didn't go "
+                     "through. The bill is open again, and they don't know yet. Call them.\n"
+                     f"{_base()}/leads/{link.lead_id}")
+
+
+def _not_while_clearing(link: PayLink) -> None:
+    if hooks.bank_pending(link):
+        raise HTTPException(status_code=400, detail="They already paid this from their bank. It takes a few days to clear, so leave the bill as it is.")
 
 
 def _lifecycle_record(db, link: PayLink, row: CustomerPayment, *, method: str, sid: str | None,
@@ -1596,9 +1673,13 @@ def _record_paid(db, link: PayLink, session, event_id: str | None) -> CustomerPa
             method = (getattr(pm, "type", "") or "") if pm else ""
         except Exception as e:  # noqa: BLE001 - the method is a nicety
             logger.info("payment method lookup failed for %s: %s", pi_id, e)
+    twice = link.status == "paid"
     row = _book_paid(db, link, amount, method, sid=sid, pi_id=pi_id, event_id=event_id, currency=(g("currency") or "usd"),
                      tip_cents=tip)
-    if tip:
+    if tip and twice:
+        # The same tip charged twice: it goes back with the rest, not to the crew.
+        log_event(link.lead_id, "tip_held_back", f"${tip / 100:,.2f} tip on a second payment: refund it")
+    elif tip:
         try:
             shares = tips.record(db, link, tip)
             db.commit()
@@ -1678,7 +1759,7 @@ def check_pay_link(token: str, user: dict = Depends(require_staff)):
         if not link.stripe_session_id:
             return {"link": link_dict(link), "stripe": None, "error": "Nobody has opened this link yet, so Stripe has nothing to check."}
         try:
-            session = _stripe().checkout.Session.retrieve(link.stripe_session_id)
+            session = _stripe().checkout.Session.retrieve(link.bank_pending_session or link.stripe_session_id)
         except Exception as e:  # noqa: BLE001 - the whole point is to show this
             logger.warning("Stripe check failed for %s: %s", token, e)
             return {"link": link_dict(link), "stripe": None, "error": f"Stripe said: {e}"}
@@ -1692,6 +1773,8 @@ def check_pay_link(token: str, user: dict = Depends(require_staff)):
                 logger.exception("booking a paid session failed for %s", token)
                 db.rollback()
                 error = f"Stripe says it's paid, but booking it here failed: {e}"
+        elif _bank_started(session, link):
+            _mark_bank_pending(db, link, _field(session, "id"))
         elif info["payment_status"] == "paid" and not info["matches"]:
             error = "Stripe has a paid session, but it was made for a different link."
         return {"link": link_dict(link), "stripe": info, "error": error}
@@ -1792,6 +1875,7 @@ async def stripe_webhook(request: Request):
             # ACH started: recorded as PENDING (never a sale) so the later
             # success lands on the same payment. Phase 2A, additive.
             _webhook_money_event(kind, event, session)
+            _webhook_bank(session, _mark_bank_pending)
             return {"ok": True, "ignored": "not paid yet"}
         token = _field(_field(session, "metadata"), "pay_link") or ""
         db = get_db()
@@ -1809,6 +1893,7 @@ async def stripe_webhook(request: Request):
         token = _field(meta, "pay_link") or ""
         log_event(_field(meta, "lead_id"), "stripe_payment_failed", f"{token}: lender declined")
         _webhook_money_event(kind, event, session)
+        _webhook_bank(session, _bank_failed)
     elif kind in MONEY_EVENTS:
         _webhook_money_event(kind, event, _field(_field(event, "data"), "object"))
     return {"ok": True}
@@ -1821,6 +1906,19 @@ async def stripe_webhook(request: Request):
 # branches simply never run.
 MONEY_EVENTS = ("charge.refunded", "charge.dispute.created", "charge.dispute.updated", "charge.dispute.closed",
                 "charge.dispute.funds_withdrawn", "charge.dispute.funds_reinstated")
+
+
+def _webhook_bank(session, act) -> None:
+    """Lock or reopen the bill for a bank payment. A failure here is raised,
+    so Stripe sends the event again: a bill left open can be paid twice."""
+    token = _field(_field(session, "metadata"), "pay_link") or ""
+    db = get_db()
+    try:
+        link = db.query(PayLink).filter(PayLink.token == token).first() if token else None
+        if link:
+            act(db, link, _field(session, "id"))
+    finally:
+        db.close()
 
 
 def _webhook_money_event(kind: str, event, obj) -> None:

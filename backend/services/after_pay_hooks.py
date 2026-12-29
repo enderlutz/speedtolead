@@ -75,6 +75,19 @@ def deposit_expires_at(link: PayLink) -> str | None:
     return (created + timedelta(days=DEPOSIT_LINK_DAYS)).isoformat() if created else None
 
 
+# A bank payment takes up to about a week to clear. After this long with no
+# word from Stripe the bill opens again rather than staying locked forever.
+BANK_PENDING_MAX_DAYS = 14
+
+
+def bank_pending(link: PayLink, now: datetime | None = None) -> bool:
+    """A bank payment on this open bill has started and is still clearing."""
+    if link.status == "paid":
+        return False
+    at = _parse_iso(getattr(link, "bank_pending_at", None))
+    return bool(at and (now or datetime.now(timezone.utc)) - at < timedelta(days=BANK_PENDING_MAX_DAYS))
+
+
 def deposit_link_expired(link: PayLink, now: datetime | None = None) -> bool:
     if link.kind != "deposit" or link.status != "open":
         return False

@@ -151,6 +151,7 @@ function Row({ r, closeHow, onChanged }: { r: InvoiceQueueRow; closeHow: { key: 
               <>
                 <Chip tone="muted">{r.bill.sent_at ? `Texted ${ago(r.bill.sent_at)}` : `Made ${ago(r.bill.created_at)}, not texted`}</Chip>
                 {views(r.bill.view_count)}
+                {r.bill.bank_pending ? <Chip tone="green">Paid by bank, clearing</Chip> : null}
                 {r.bill.reminder_count ? <Chip tone="gold">Reminded {r.bill.reminder_count}× · {ago(r.bill.reminded_at || "")}</Chip> : null}
                 {r.bill.needs_reminder ? <Chip tone="red">Needs a reminder</Chip> : null}
               </>

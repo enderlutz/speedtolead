@@ -18,6 +18,7 @@ import { useParams } from "react-router-dom";
 import { Check, Lock, Phone, Star } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { InvoiceSheet } from "@/components/InvoiceSheet";
+import { BankClearing } from "@/components/BankClearing";
 import { TermsBody } from "@/components/proposal/TermsBody";
 
 import { API_BASE as BASE } from "@/lib/apiBase";
@@ -46,6 +47,8 @@ export type InvoiceItem = {
 export type Info = {
   kind: string; label: string; amount: number; description: string; status: string;
   first_name: string; address: string; configured: boolean;
+  /** Paid from their bank, still clearing: no way to pay again. */
+  processing?: boolean;
   items?: InvoiceItem[]; credit?: number;
   name?: string; invoice_number?: string; date?: string; financing?: boolean;
   /** YYYY-MM-DD; empty = due upon receipt. */
@@ -142,8 +145,8 @@ const EMAIL_OK = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const BANK_FIRST_FROM = 1000;
 const BANK_ORDER = ["us_bank_account", "card", "link", "cashapp", "amazon_pay"];
 
-function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankFirst = false, onFail, onTerms }: {
-  token: string; pk: string; preview: boolean; amount: number; tipCents?: number; needEmail: boolean; bankFirst?: boolean; onFail: () => void; onTerms: () => void;
+function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankFirst = false, onFail, onTerms, onProcessing }: {
+  token: string; pk: string; preview: boolean; amount: number; tipCents?: number; needEmail: boolean; bankFirst?: boolean; onFail: () => void; onTerms: () => void; onProcessing: () => void;
 }) {
   const walletBox = useRef<HTMLDivElement | null>(null);
   const formBox = useRef<HTMLDivElement | null>(null);
@@ -162,11 +165,18 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
 
   // The moment they mean to pay, so the office's NOT PAID YET alert still
   // fires if nothing lands; the typed email is kept on the lead.
-  const tapped = () => {
-    void fetch(`${BASE}/api/pay/${encodeURIComponent(token)}/tapped`, {
+  // False when this bill is already paid, or a bank payment on it is still
+  // clearing (a form left open in another tab): nothing goes to Stripe. A
+  // slow or failed answer never stops a payment.
+  const tapped = async (): Promise<boolean> => {
+    const told = fetch(`${BASE}/api/pay/${encodeURIComponent(token)}/tapped`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ preview, email: emailRef.current.trim() }), keepalive: true,
-    }).catch(() => {});
+    }).then((r) => (r.ok ? r.json() : {})).catch(() => ({})) as Promise<{ paid?: boolean; processing?: boolean }>;
+    const d = await Promise.race([told, new Promise<{ paid?: boolean; processing?: boolean }>((res) => setTimeout(() => res({}), 3000))]);
+    if (d.processing) { onProcessing(); return false; }
+    if (d.paid) { window.location.replace(`/after/${token}`); return false; }
+    return true;
   };
 
   useEffect(() => {
@@ -186,7 +196,8 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
         } catch { r = null; }
         await new Promise((res) => setTimeout(res, 2000));
       }
-      const data = (r ? await r.json().catch(() => ({})) : {}) as { client_secret?: string; url?: string; paid?: boolean; need_email?: boolean };
+      const data = (r ? await r.json().catch(() => ({})) : {}) as { client_secret?: string; url?: string; paid?: boolean; processing?: boolean; need_email?: boolean };
+      if (data.processing) { onProcessing(); return new Promise<string>(() => {}); }
       if (data.paid && data.url) { window.location.assign(data.url); return ""; }
       if (data.need_email && !dead) setAskEmail(true);
       if (!r || !r.ok || !data.client_secret) {
@@ -237,8 +248,8 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
         const loaded = await checkout.loadActions();
         if (loaded.type !== "success") throw new Error(loaded.error.message);
         actions.current = loaded.actions;
-        express.on("confirm", (ev: never) => {
-          tapped();
+        express.on("confirm", async (ev: never) => {
+          if (!(await tapped())) return;
           const mail = emailRef.current.trim();
           void loaded.actions.confirm({ expressCheckoutConfirmEvent: ev, ...(mail ? { email: mail } : {}) })
             .then((res) => { if (res.type === "error" && !dead) setError(res.error.message); });
@@ -257,7 +268,7 @@ function StripeForm({ token, pk, preview, amount, tipCents = 0, needEmail, bankF
     if (wantEmail && !EMAIL_OK.test(mail)) { setError("Type the email for your receipt."); return; }
     setBusy(true);
     setError("");
-    tapped();
+    if (!(await tapped())) return;
     try {
       const res = await actions.current.confirm(mail ? { email: mail } : {});
       // Paid: Stripe sends them to the after page. Only an error comes back here.
@@ -399,6 +410,8 @@ export default function PayLink() {
     return () => { alive = false; };
   }, [token]);
 
+  const bankStarted = () => setInfo((i) => (typeof i === "string" ? i : { ...i, processing: true }));
+
   const pay = async (method = "") => {
     if (busy) return;
     setBusy(true);
@@ -416,7 +429,8 @@ export default function PayLink() {
         await new Promise((res) => setTimeout(res, 2000));
       }
       if (!r) throw new Error("Can't reach the server right now. Give it a few seconds and tap again.");
-      const data = (await r.json().catch(() => ({}))) as { url?: string; detail?: string };
+      const data = (await r.json().catch(() => ({}))) as { url?: string; detail?: string; processing?: boolean };
+      if (data.processing) { bankStarted(); return; }
       if (!r.ok || !data.url) throw new Error(data.detail || "Stripe couldn't start the payment.");
       window.location.assign(data.url);
     } catch (e) {
@@ -437,6 +451,8 @@ export default function PayLink() {
   if (info === "loading") {
     return <Shell><p className="flex items-center gap-2 text-[17px] font-semibold text-[#15130F]/75"><span className="h-5 w-5 animate-spin rounded-full border-[3px] border-[#15130F]/10 border-t-[#C9972F]" /> Loading your secure payment page…</p></Shell>;
   }
+  // Paid from their bank and still clearing: say so, and offer no way to pay.
+  if (info.processing) return <Shell><BankClearing firstName={info.first_name} amount={info.amount} /></Shell>;
   const deposit = info.kind === "deposit";
   // Apply for Klarna (Alan, 2026-10-14): Exolei landed on "here's what's due"
   // and never knew Klarna was the next step. This page says it plainly, and
@@ -527,7 +543,7 @@ export default function PayLink() {
             {useForm ? (
               <StripeForm key={`${token}:${tipCents}`} token={token || ""} pk={info.publishable_key!} preview={isPreview} amount={info.amount} tipCents={tipCents}
                 needEmail={info.has_email === false} bankFirst={info.kind !== "deposit" && info.amount >= BANK_FIRST_FROM}
-                onFail={() => setEmbedFailed(true)} onTerms={() => setTerms(true)} />
+                onFail={() => setEmbedFailed(true)} onTerms={() => setTerms(true)} onProcessing={bankStarted} />
             ) : (
               <>
                 <button type="button" onClick={() => void pay()} disabled={busy}

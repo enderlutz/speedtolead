@@ -98,6 +98,8 @@ def _link(l: PayLink) -> dict:
         # Friendly reminders (2026-10-30): how many, the last, and whether one is due.
         "reminder_count": l.reminder_count or 0, "reminded_at": l.reminded_at or "",
         "needs_reminder": needs_reminder(l),
+        # Paid from their bank, still clearing: nothing to chase.
+        "bank_pending": hooks.bank_pending(l),
     }
 
 

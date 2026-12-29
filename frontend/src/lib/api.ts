@@ -6047,6 +6047,8 @@ export interface InvoiceQueueLink {
   created_at: string; sent_at: string; paid_at: string;
   view_count: number; last_viewed_at: string; expired: boolean;
   reminder_count?: number; reminded_at?: string; needs_reminder?: boolean;
+  /** Paid from their bank, still clearing. */
+  bank_pending?: boolean;
 }
 export type GoogleReviewStatus = "" | "not_yet" | "posted";
 export interface GoogleReviewSummary {
@@ -6595,6 +6597,8 @@ export type PayLinkKind = "deposit" | "full" | "balance" | "extra" | "done";
 export interface PayLinkEntry {
   /** Friendly reminders texted for this bill. */
   reminder_count?: number; reminded_at?: string;
+  /** Paid from their bank, still clearing: the bill is locked. */
+  bank_pending_at?: string | null;
   token: string; lead_id: string; kind: PayLinkKind; label: string; amount: number; description: string;
   status: "open" | "paid" | "void"; url: string; after_url: string; created_by: string;
   /** False: the thank-you screens don't ask for a Google review. */

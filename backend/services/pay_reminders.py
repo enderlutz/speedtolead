@@ -30,7 +30,7 @@ def _ts(s: str | None) -> datetime | None:
 
 
 def can_remind(link: PayLink) -> bool:
-    return link.kind in KINDS and link.status == "open" and bool(link.sent_at)
+    return link.kind in KINDS and link.status == "open" and bool(link.sent_at) and not hooks.bank_pending(link)
 
 
 def needs_reminder(link: PayLink, now: datetime | None = None) -> bool:

@@ -704,6 +704,9 @@ def edit_bill(db, lead_id: str, edit_lines: list | None = None, add_lines: list 
             .order_by(PayLink.created_at.desc()).first())
     if link is None or not link.items:
         raise ToolError("No open itemized bill for this customer. Make the bill in the app first.")
+    from services.after_pay_hooks import bank_pending
+    if bank_pending(link):
+        raise ToolError("They already paid this bill from their bank and it's still clearing, so it can't be changed.")
     before = _bill_lines(link)
     lines = [dict(i) for i in before]
     for e in edit_lines or []:

@@ -197,6 +197,9 @@ def build_queue(db, *, now: datetime | None = None, include_blocked: bool = True
     for link in (db.query(PayLink).filter(PayLink.status == "open",
                                           (PayLink.checkout_started_at.isnot(None)) | (PayLink.first_viewed_at.isnot(None)))
                  .all()):
+        from services.after_pay_hooks import bank_pending
+        if bank_pending(link):
+            continue  # paid by bank, still clearing: nothing to chase
         started = _parse(link.checkout_started_at or "")
         viewed = _parse(link.last_viewed_at or link.first_viewed_at or "")
         amount = f"${(link.amount_cents or 0) / 100:,.0f}"

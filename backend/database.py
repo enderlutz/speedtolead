@@ -4795,6 +4795,10 @@ class PayLink(Base):
     # Friendly reminders texted for this unpaid bill (Alan, 2026-10-30).
     reminder_count = Column(Integer, nullable=True)
     reminded_at = Column(Text, nullable=True)
+    # A bank payment that started and hasn't cleared yet, and its Checkout
+    # session. The bill stays open but can't be paid a second time (2026-12-13: paid by bank, was told nothing came through, paid by card).
+    bank_pending_at = Column(Text, nullable=True)
+    bank_pending_session = Column(Text, nullable=True)
 
 
 class Booking(Base):
@@ -5602,7 +5606,8 @@ def _run_migrations():
             for col, typ in (("first_viewed_at", "TEXT"), ("last_viewed_at", "TEXT"), ("view_count", "INTEGER"), ("option_id", "TEXT"),
                              ("after_first_viewed_at", "TEXT"), ("after_last_viewed_at", "TEXT"),
                              ("after_view_count", "INTEGER"), ("after_furthest", "TEXT"), ("door", "TEXT"),
-                             ("ask_review", "INTEGER"), ("due_date", "TEXT")):
+                             ("ask_review", "INTEGER"), ("due_date", "TEXT"),
+                             ("bank_pending_at", "TEXT"), ("bank_pending_session", "TEXT")):
                 if col not in pl:
                     conn.execute(text(f"ALTER TABLE pay_links ADD COLUMN {col} {typ}"))
     if inspector.has_table("fence_scope_versions"):
