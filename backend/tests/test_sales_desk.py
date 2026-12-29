@@ -546,3 +546,38 @@ def test_scoreboard_counts_promises_and_hides_money_from_vas(db):
     assert s["presented"] == {"n": 0, "of": 0, "pct": None, "target": 60}
     assert "money" not in c.get(url, headers=_as("olga")).json()
     assert c.get("/api/sales-desk/scoreboard?start=2026-12-09&end=2026-12-08", headers=_as("olga")).status_code == 400
+
+
+def test_contact_limits_loaded_together_say_the_same_as_one_by_one(db):
+    """The list loads everybody's limits at once (2026-12-28: one customer at
+    a time took hundreds of queries). The answers must not change."""
+    import itertools
+    from sqlalchemy import event
+    import database
+    from database import Contact, ContactRestriction
+    from services import contact_restrictions as cr
+    kinds = [None, ("channel_only", "sms", "active", ""), ("channel_block", "call", "active", ""), ("channel_block", "all", "active", ""),
+             ("no_contact_until", "all", "active", "2099-01-01"), ("no_contact_until", "all", "needs_review", ""),
+             ("no_contact_until", "all", "cancelled", "2099-01-01")]
+    leads = []
+    for i, (kind, dnd) in enumerate(itertools.product(kinds, (None, "dnd", "dnd_sms"))):
+        l = Lead(id=f"m{i}", contact_name="M", contact_phone="+17135550100" if i % 2 else "", ghl_contact_id=f"mc{i}",
+                 status="new", created_at="2026-12-01", updated_at="2026-12-01")
+        db.add(l)
+        leads.append(l)
+        if dnd or i % 3 == 0:
+            db.add(Contact(id=f"mc{i}", ghl_contact_id=f"mc{i}", phone="+17135550101", **({dnd: True} if dnd else {})))
+        if kind:
+            db.add(ContactRestriction(id=f"mr{i}", lead_id=l.id, kind=kind[0], channels=kind[1], status=kind[2], until=kind[3],
+                                      starts_at="2026-01-01", created_at="2026-01-01"))
+    db.commit()
+    one_by_one = [cr.channel_status(db, l) for l in leads]
+    n = []
+    count = lambda *a: n.append(1)  # noqa: E731
+    event.listen(database._engine, "before_cursor_execute", count)
+    try:
+        many = cr.load_many(db, leads)
+    finally:
+        event.remove(database._engine, "before_cursor_execute", count)
+    assert len(n) == 2
+    assert [cr.channel_status(db, l, preloaded=many[l.id]) for l in leads] == one_by_one

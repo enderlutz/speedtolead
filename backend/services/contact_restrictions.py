@@ -161,7 +161,22 @@ def clear_preference(db, restriction_id: str, *, actor: str, commit: bool = True
     return True
 
 
-def channel_status(db, lead, now=None) -> dict:
+def load_many(db, leads) -> dict[str, tuple]:
+    """{lead id: (GHL contact, open restrictions)} in two queries, for a list:
+    pass each as channel_status(preloaded=...)."""
+    from collections import defaultdict
+    from database import Contact, ContactRestriction
+    leads = list(leads)
+    people = {c.ghl_contact_id: c for c in db.query(Contact).filter(
+        Contact.ghl_contact_id.in_({l.ghl_contact_id for l in leads if l.ghl_contact_id})).all()}
+    limits = defaultdict(list)
+    for r in db.query(ContactRestriction).filter(ContactRestriction.lead_id.in_({l.id for l in leads}),
+                                                 ContactRestriction.status.in_(("active", "needs_review"))).all():
+        limits[r.lead_id].append(r)
+    return {l.id: (people.get(l.ghl_contact_id or ""), limits[l.id]) for l in leads}
+
+
+def channel_status(db, lead, now=None, *, preloaded: tuple | None = None) -> dict:
     """Read-only: may a PERSON reach this lead on each channel right now?
     {"sms": {"allowed", "reason", "words"}, "email": ..., "call": ...,
      "no_contact": bool, "summary": plain words}. Reasons: dnc (STOP),
@@ -169,7 +184,7 @@ def channel_status(db, lead, now=None) -> dict:
     no-contact period), awaiting_reconnect, no_email, no_phone."""
     from services import eligibility
     out: dict = {}
-    contact = eligibility._contact(db, lead)
+    contact, limits = preloaded if preloaded is not None else (eligibility._contact(db, lead), None)
     phone = (getattr(lead, "contact_phone", "") or "").strip() or (getattr(contact, "phone", "") or "").strip()
     email = (getattr(lead, "contact_email", "") or "").strip() or (getattr(contact, "email", "") or "").strip()
     for ch in STATUS_CHANNELS:
@@ -181,7 +196,7 @@ def channel_status(db, lead, now=None) -> dict:
         elif ch == "sms" and contact is not None and getattr(contact, "dnd_sms", False):
             reason = "dnd"
         else:
-            reason = eligibility.active_restriction(db, lead, ch, now)
+            reason = eligibility.active_restriction(db, lead, ch, now, rows=limits)
         if not reason and ch == "email" and not email:
             reason = "no_email"
         if not reason and ch in ("sms", "call") and not phone:

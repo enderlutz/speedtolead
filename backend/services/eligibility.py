@@ -125,13 +125,14 @@ def is_paid(db, lead, now: Optional[datetime] = None) -> bool:
     return sl.has_recorded_money(db, lead, now_iso)
 
 
-def active_restriction(db, lead, channel: str, now: Optional[datetime] = None) -> str:
+def active_restriction(db, lead, channel: str, now: Optional[datetime] = None, *, rows=None) -> str:
     """'restricted' when an explicit customer restriction covers `channel`
     right now, 'awaiting_reconnect' when it ended but the agreed human
-    reconnect task is still pending, else ''. Read-only."""
+    reconnect task is still pending, else ''. Read-only. `rows`: this lead's
+    active and needs_review restrictions when a list already loaded them."""
     from database import ContactRestriction, TaskFollowUp
     now_iso = _now(now).astimezone(timezone.utc).isoformat()
-    rows = (db.query(ContactRestriction)
+    rows = rows if rows is not None else (db.query(ContactRestriction)
             .filter(ContactRestriction.lead_id == lead.id,
                     ContactRestriction.status.in_(("active", "needs_review")))
             .all())

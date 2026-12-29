@@ -84,6 +84,8 @@ class Staffed:
 
     def __init__(self, db, now: datetime):
         from database import OnCallShift
+        from services import no_send_days
+        self.days_off = no_send_days.is_on(db)
         lo = (now - LOOKBACK - timedelta(days=2)).astimezone(CENTRAL).date().isoformat()
         self.db, self.shifts, self._days = db, defaultdict(list), {}
         for s in db.query(OnCallShift).filter(OnCallShift.date >= lo).all():
@@ -106,7 +108,7 @@ class Staffed:
                     out[-1] = (out[-1][0], max(out[-1][1], e))
                 elif e > s:
                     out.append((s, e))
-        elif not no_send_days.blocked(self.db, noon):
+        elif not (self.days_off and no_send_days.name_of(self.db, noon)):
             out = [contact_hours.window(noon)]
         self._days[d] = out
         return out
@@ -351,7 +353,7 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "", split:
                           SalesReplyHold, SalesWorkClaim, TaskFollowUp)
     from services import sales_callbacks as cb
     from services import sale_lifecycle as sl
-    from services.contact_restrictions import channel_status
+    from services.contact_restrictions import channel_status, load_many
     now = now or now_utc()
     staffed, people = Staffed(db, now), People(db, now)
     paid = sl.paid_lead_ids(db)
@@ -562,10 +564,11 @@ def build(db, user: dict, now: datetime | None = None, *, only: str = "", split:
     # one row per customer
     claims = {c.lead_id: c for c in db.query(SalesWorkClaim).filter(SalesWorkClaim.expires_at > _iso(now)).all()}
     rows, later = [], []
+    limits = load_many(db, [leads[lid] for lid in found])
 
     def _row(lid: str, items: list[dict]) -> None:
         lead, top = leads[lid], items[0]
-        cs = channel_status(db, lead, now)
+        cs = channel_status(db, lead, now, preloaded=limits[lid])
         want = {"text": "sms"}.get(top["channel"], top["channel"])
         use = next((c for c in (want, "call", "sms", "email") if cs[c]["allowed"]), "")
         if not use:
