@@ -56,8 +56,17 @@ def board(user: dict = Depends(require_staff)):
             return out
         d = desk.build(db, {"role": "admin", "sub": _me(user)}, split=True)
         new = sorted((r for r in d["rows"] if r["type"] == "new_lead"), key=lambda r: (r["start_at"], r["lead_id"]))
-        return {**out, "specialist": True, "new_leads": new,
-                "callbacks": [r for r in d["rows"] if r["type"] in CALLBACK_TYPES],
+        backs = [r for r in d["rows"] if r["type"] in CALLBACK_TYPES]
+        if not va_calls.is_on(db):
+            # Follow-up calls the sequence made (#2, #12) are the specialists'
+            # until the third column is on (Alan 2026-12-28). First in the
+            # column: with no call in 2 open hours a text goes instead.
+            team, seq = sales_roles.specialist_names(db), [r for r in d["rows"] if r["type"] == "sequence"]
+            for r in seq:
+                if r["owner"].lower() not in team:
+                    r["owner"], r["owner_name"], r["owner_away"] = "", "", False
+            backs = sorted(seq, key=lambda r: r["due_at"]) + backs
+        return {**out, "specialist": True, "new_leads": new, "callbacks": backs,
                 "other": [r for r in d["rows"] if r["type"] in ("presentation", "missing_info")],
                 "upcoming": d["upcoming"], "later": d["later"], "old": d["old"], "now": d["now"], "open_now": d["open_now"]}
 

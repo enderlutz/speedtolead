@@ -481,6 +481,25 @@ def test_columns_and_who_sees_them(db):
     assert rep.get("/api/sales-board3").status_code == 404
 
 
+def test_older_follow_up_calls_sit_first_in_the_middle_until_the_third_column_is_on(db):
+    SystemConfig.set(db, "va_calls_on", "false")
+    l, urgent = lead(db, "Two Hours"), lead(db, "Has A Question")
+    run = enroll(db, l)
+    at = (T.now - timedelta(minutes=10)).isoformat()
+    task = sales_tasks.create_task(db, l.id, "followup_touch", assigned_to="Geoconda", due_at=at, note="", created_by="system")
+    task.run_id = run.id
+    va_calls.hand_over(db, urgent, reason="dogs", actor="x", source="rep", key="k")
+    db.commit()
+    amy = _client(_as("olga", "va"))
+    backs = amy.get("/api/sales-board3").json()["callbacks"]
+    assert [(r["name"], r["type"]) for r in backs] == [("Two Hours", "sequence"), ("Has A Question", "urgent")]
+    assert backs[0]["owner"] == "" and backs[0]["late"] is False          # Lilly's name isn't on it
+    assert amy.post(f"/api/sales-desk/leads/{l.id}/claim").status_code == 200
+    SystemConfig.set(db, "va_calls_on", "true")
+    db.commit()
+    assert [r["type"] for r in amy.get("/api/sales-board3").json()["callbacks"]] == ["urgent"]
+
+
 def test_same_customer_can_be_in_two_columns(db):
     l = lead(db)
     cb.create(db, l, cb.plan(date="2026-12-08", time="14:05", now=NOW - timedelta(hours=1)), reason="Price", owner="olga",

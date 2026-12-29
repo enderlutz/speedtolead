@@ -42,7 +42,7 @@ const leftNow = (sec: number, c: Clock) => Math.max(0, sec - (c.open ? Math.max(
 // the tab again shows it at once while a fresh copy loads behind it.
 let lastTrack: { data: FollowupTrack; at: number } | null = null;
 
-export default function FollowUpTrack() {
+export default function FollowUpTrack({ callsAbove = false }: { callsAbove?: boolean }) {
   const [data, setData] = useState<FollowupTrack | null>(() => lastTrack?.data ?? null);
   const [err, setErr] = useState("");
   const [pick, setPick] = useState<Pick | null>(null);
@@ -96,7 +96,7 @@ export default function FollowUpTrack() {
         <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white"><Phone className="h-6 w-6" /></span>
         <span className="min-w-0">
           <span className="block text-[18px] font-extrabold leading-tight">{callsToday} {callsToday === 1 ? "call" : "calls"} to make today</span>
-          <span className="block text-[14px]">Lilly {data.calls_today.lilly} · Alan {data.calls_today.alan}</span>
+          <span className="block text-[14px]">{callsAbove ? "They are in Specialist call-backs above when it is time to call" : `Lilly ${data.calls_today.lilly} · Alan ${data.calls_today.alan}`}</span>
         </span>
       </button>
 

@@ -53,7 +53,7 @@ export default function Opportunities(_props: { forced?: string } = {}) {
       </div>
       {/* Who to call next, above the tracks. Alan and Amy only; the same list as On call (Alan, 2026-12-28). */}
       {tab === "track" && desk?.on && three?.on ? <SalesBoard3 status={three} desk={desk} short /> : null}
-      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack /> : tab === "care" ? <PropertyCareBoard /> : <ClosedJobsMap />}
+      {tab === "board" ? <SalesBoard /> : tab === "track" ? <FollowUpTrack callsAbove={!!desk?.on && !!three?.on} /> : tab === "care" ? <PropertyCareBoard /> : <ClosedJobsMap />}
     </div>
   );
 }
