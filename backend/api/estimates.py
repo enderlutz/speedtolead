@@ -10,7 +10,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException, Query, BackgroundTasks, UploadFile, File, Form, Depends
 from api.auth import get_current_user_optional, require_staff
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 from database import get_db, Estimate, Lead, PdfTemplate, Proposal, ProposalPage, SmsQueue, EstimateCorrectionRequest
 from api.settings import get_promotion_markup_percent
 from services.notifications import notify_estimate_sent, notify_new_lead_red, notify_custom_proposal_sent
@@ -407,6 +407,10 @@ class ApproveBody(BaseModel):
     # Customer-facing delivery channels. At least one must be true.
     # Defaults preserve historical behavior: SMS only.
     send_sms: bool = True
+    # Explicit for this delivery only. Confirmed customers can also choose all insides.
+    unconfirmed_sections: StrictBool = False
+    # Tells the preset apart from the customer's explicit "Pick a time".
+    ten_minute_preset: StrictBool = False
     also_email: bool = False  # If true + lead has contact_email, also email a copy
     # When False, the "estimate sent" GHL tag is NOT applied. Used by the
     # "Send Without Tag" button to fire the proposal without triggering
@@ -427,6 +431,67 @@ class ApproveBody(BaseModel):
     # Phase 2D: the sender read the pre-send quality warnings. Only matters
     # when estimate_quality_block_on is on (then 'error' warnings block).
     acknowledge_warnings: bool = False
+
+
+def _same_day_send_times(scheduled: str | None) -> tuple[str | None, str]:
+    """Validate the same-day preset before approval. The SMS worker compares UTC strings."""
+    from services.contact_hours import window
+
+    now = clock.now_utc()
+    opens, closes = window(now)
+    if not opens <= now < closes:
+        raise HTTPException(400, "Use the same-day estimate option during Houston business hours.")
+    deadline = closes.astimezone(timezone.utc).isoformat()
+    if scheduled is None:
+        return None, deadline
+    target = _parse_dt(scheduled)
+    if not target or not target.tzinfo or target <= now:
+        raise HTTPException(400, "The send time is invalid or has passed. Select Send in 10 minutes again.")
+    if target >= closes:
+        raise HTTPException(400, "This estimate must go out before closing today. Choose Send now.")
+    # The browser sets the preset. Allow small clock differences but cap the actual wait.
+    latest = now + timedelta(minutes=10)
+    if target > latest + timedelta(seconds=30):
+        raise HTTPException(400, "For same-day delivery, choose Send now or Send in 10 minutes.")
+    # The worker polls every 30s. Leave a full minute for the last dispatch
+    # so a click at 7:19:59 does not strand a 7:29:59 text behind a 7:30 close.
+    last_slot = closes - timedelta(minutes=1)
+    if last_slot <= now:
+        raise HTTPException(400, "The last scheduled slot has passed. Choose Send now before closing.")
+    return min(target, latest, last_slot).astimezone(timezone.utc).isoformat(), deadline
+
+
+def _validate_unconfirmed_sections(db, lead: Lead, est: Estimate, body: ApproveBody) -> None:
+    """Check the actual quote before changing status, creating a link, or calling GHL."""
+    from services.company_cam import FENCE_SIDE_GROUPS
+    from services.eligibility import can_send
+
+    if not body.send_sms or not lead.ghl_contact_id or not lead.contact_phone:
+        raise HTTPException(400, "The unconfirmed sections message requires SMS and a contact with a phone number.")
+    allowed, _ = can_send(db, lead, "sms", automated=False)
+    if not allowed:
+        raise HTTPException(400, "The customer's contact preferences block this text.")
+    if (lead.division or "fence") != "fence" or est.service_type != "fence_staining":
+        raise HTTPException(400, "The unconfirmed sections message is for fence staining estimates only.")
+    if (est.status != "pending" or db.query(Proposal.id).filter(Proposal.lead_id == lead.id).first()
+            or db.query(Estimate.id).filter(Estimate.lead_id == lead.id,
+                                           (Estimate.status == "sent") | (Estimate.sent_at != "")).first()):
+        raise HTTPException(400, "The unconfirmed sections message is only for the first estimate.")
+
+    # The interactive proposal freezes estimate inputs. The PDF reads the lead form.
+    inside = FENCE_SIDE_GROUPS["Inside"]
+    inputs, form = est.to_dict()["inputs"], lead.to_dict()["form_data"]
+    for data in (inputs, form):
+        sides = data.get("fence_sides") if isinstance(data, dict) else None
+        if not isinstance(sides, list) or len(sides) != len(inside) or not all(s in sides for s in inside):
+            raise HTTPException(400, "Select all four inside sections only, then Save & Recalculate before sending.")
+    try:
+        feet = float(str(inputs.get("linear_feet")))
+        match = math.isfinite(feet) and feet > 0 and feet == float(str(form.get("linear_feet")))
+    except (ValueError, OverflowError):
+        match = False
+    if not match:
+        raise HTTPException(400, "Check the inside length, then Save & Recalculate before sending.")
 
 
 def _proposal_version_for(db, lead, requested: bool | None) -> str:
@@ -813,7 +878,8 @@ def _alert_team_sms_failure(*, customer_name: str, customer_phone: str, proposal
         pass
 
 
-def _alert_team_pipeline_failure(reason: str, *, customer_name: str, customer_phone: str, lead_id: str, proposal_url: str = "") -> None:
+def _alert_team_pipeline_failure(reason: str, *, customer_name: str, customer_phone: str, lead_id: str, proposal_url: str = "",
+                                 review_only: bool = False) -> None:
     """Surface any other Approve & Send background-pipeline failure —
     PDF generation, rasterization, or an unhandled exception anywhere in
     _approve_estimate_background — to Alan + Fragne.
@@ -825,13 +891,15 @@ def _alert_team_pipeline_failure(reason: str, *, customer_name: str, customer_ph
     anything. Mirrors _alert_team_sms_failure's channel (SMS to
     Alan + Fragne) but doesn't assume the failure was GHL-shaped."""
     settings = get_settings()
+    action = ("Review the estimate and contact preferences during office hours." if review_only
+              else "Check the estimate and resend manually.")
     msg = (
         f"⚠️ Estimate send failed (server-side)\n"
         f"Customer: {customer_name}\n"
         f"Phone: {customer_phone}\n"
         f"Reason: {reason[:150]}\n"
         + (f"Link: {proposal_url}\n" if proposal_url else "")
-        + f"(Lead {lead_id[:8]}) — check the estimate and resend manually."
+        + f"(Lead {lead_id[:8]}) — {action}"
     )
     for label, contact_id in (("alan", settings.owner_ghl_contact_id), ("fragne", settings.fragne_ghl_contact_id)):
         if not contact_id:
@@ -907,6 +975,8 @@ def _approve_estimate_background(
     apply_tag: bool = True,
     sender_name: str = "",
     sender_sub: str = "",
+    unconfirmed_sections: bool = False,
+    send_before: str | None = None,
 ):
     """Heavy work for /estimates/{id}/approve, run after the response is
     sent so VA gets a sub-second reply instead of waiting 3-7s for PDF gen.
@@ -1050,6 +1120,15 @@ def _approve_estimate_background(
         # Dashboard-owned leads pass the eligibility gate (staff send, so
         # only do-not-contact / DND block). GHL-owned leads: unchanged.
         sms_block = _estimate_sms_block_reason(db, lead) if (send_sms_flag and ready) else ""
+        if send_before:
+            from services.sms_worker import same_day_block_reason
+            # Serialize queue creation with Cancel Estimate. A rep can cancel
+            # while the PDF or interactive proposal is being prepared.
+            db.refresh(est, with_for_update=bool(scheduled_send_at))
+            db.refresh(proposal, attribute_names=["status"])
+            if est.status != "sent" or proposal.status == "cancelled":
+                return
+            sms_block = sms_block or same_day_block_reason(db, lead, send_before)
         if sms_block:
             log_event(lead.id, "estimate_sms_blocked",
                       f"Estimate text not sent: {sms_block}",
@@ -1060,10 +1139,17 @@ def _approve_estimate_background(
                 customer_phone=lead.contact_phone or "(no phone)",
                 lead_id=lead.id,
                 proposal_url=proposal_url,
+                review_only=bool(send_before),
             )
+            if send_before:
+                # Do not start follow-ups or send an email copy for a blocked preset.
+                return
         if send_sms_flag and ready and not sms_block and lead.ghl_contact_id and lead.contact_phone:
-            from services.at_fence_handoff import estimate_text
-            customer_msg = estimate_text(db, lead, proposal_url)
+            from services.at_fence_handoff import estimate_text, unconfirmed_estimate_text
+            if unconfirmed_sections:
+                customer_msg = unconfirmed_estimate_text(db, lead, proposal_url, sender_sub, sender_name)
+            else:
+                customer_msg = estimate_text(db, lead, proposal_url)
 
             if scheduled_send_at:
                 db.add(SmsQueue(
@@ -1074,6 +1160,7 @@ def _approve_estimate_background(
                     message_body=customer_msg,
                     proposal_url=proposal_url,
                     send_at=scheduled_send_at,
+                    send_before=send_before,
                     status="pending",
                     created_at=now,
                     # Carried so the worker can fire them WITH the estimate.
@@ -1202,7 +1289,8 @@ def _approve_estimate_background(
         # ── Team notify + activity log + SSE ──────────────────────────
         notify_estimate_sent(lead.to_dict(), tiers_dict, sender_name=sender_name)
         log_event(lead.id, "estimate_approved",
-                  f"Estimate approved and sent to {lead.contact_name}",
+                  (f"Estimate approved for {lead.contact_name}, SMS scheduled for {scheduled_send_at}"
+                   if scheduled_send_at else f"Estimate approved and sent to {lead.contact_name}"),
                   {"estimate_id": estimate_id, "tiers": tiers_dict})
         publish("estimate_sent", {
             "lead_id": lead.id,
@@ -1267,6 +1355,19 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
                 status_code=400,
                 detail="Scheduled sends currently support SMS only. Send email immediately or schedule SMS.",
             )
+        send_before = None
+        if body and (body.ten_minute_preset or body.unconfirmed_sections):
+            if not send_sms_flag:
+                raise HTTPException(400, "The ten-minute option requires SMS.")
+            # Two reps can have the same first estimate open. Check the latest
+            # record after acquiring the lock, not just the initial screen state.
+            db.refresh(lead, with_for_update=True)
+            db.refresh(est, with_for_update=True)
+            if est.status == "sent":
+                raise HTTPException(400, "Estimate already sent or scheduled")
+            if body.unconfirmed_sections:
+                _validate_unconfirmed_sections(db, lead, est, body)
+            scheduled_send_at, send_before = _same_day_send_times(scheduled_send_at)
 
         # Phase 2D: pre-send quality warnings. Shown in the response; they
         # block only with estimate_quality_block_on (error level, until the
@@ -1378,6 +1479,8 @@ def approve_estimate(estimate_id: str, background_tasks: BackgroundTasks, body: 
             body_field_overrides=(body.field_overrides if body else None),
             body_extra_fields=(body.extra_fields if body else None),
             send_sms_flag=send_sms_flag,
+            unconfirmed_sections=body.unconfirmed_sections if body else False,
+            send_before=send_before,
             also_email_flag=also_email_flag,
             scheduled_send_at=scheduled_send_at,
             apply_tag=apply_tag,
@@ -1634,7 +1737,7 @@ def cancel_scheduled_sms(message_id: str, user: dict = Depends(require_staff)):
     """Cancel a pending scheduled SMS."""
     db = get_db()
     try:
-        msg = db.query(SmsQueue).filter(SmsQueue.id == message_id, SmsQueue.status == "pending").first()
+        msg = db.query(SmsQueue).filter(SmsQueue.id == message_id, SmsQueue.status == "pending").with_for_update().first()
         if not msg:
             raise HTTPException(status_code=404, detail="Message not found or already sent")
         msg.status = "cancelled"
@@ -1655,10 +1758,16 @@ def send_scheduled_sms_now(message_id: str, user: dict = Depends(require_staff))
     """Force-send a scheduled SMS immediately."""
     db = get_db()
     try:
-        msg = db.query(SmsQueue).filter(SmsQueue.id == message_id, SmsQueue.status == "pending").first()
+        msg = db.query(SmsQueue).filter(SmsQueue.id == message_id, SmsQueue.status == "pending").with_for_update().first()
         if not msg:
             raise HTTPException(status_code=404, detail="Message not found or already sent")
 
+        if msg.send_before:
+            from services.sms_worker import same_day_block_reason
+            lead = db.get(Lead, msg.lead_id)
+            reason = same_day_block_reason(db, lead, msg.send_before)
+            if reason or lead.ghl_contact_id != msg.ghl_contact_id:
+                raise HTTPException(400, reason or "Recipient changed since scheduling")
         sent = send_sms(msg.ghl_contact_id, msg.message_body, msg.ghl_location_id or None)
         if sent:
             msg.status = "sent"
@@ -2333,7 +2442,7 @@ def cancel_estimate(estimate_id: str, user: dict = Depends(require_staff)):
     """Cancel a sent estimate — reverts to pending, marks proposal cancelled."""
     db = get_db()
     try:
-        est = db.query(Estimate).filter(Estimate.id == estimate_id).first()
+        est = db.query(Estimate).filter(Estimate.id == estimate_id).with_for_update().first()
         if not est:
             raise HTTPException(status_code=404, detail="Estimate not found")
         if est.status != "sent":
@@ -2341,8 +2450,17 @@ def cancel_estimate(estimate_id: str, user: dict = Depends(require_staff)):
 
         lead = db.query(Lead).filter(Lead.id == est.lead_id).first()
 
-        # Mark proposal as cancelled
-        proposal = db.query(Proposal).filter(Proposal.estimate_id == estimate_id).first()
+        # Stop any pending preset in the same transaction that invalidates the
+        # link. Otherwise a customer who calls back can still get a stale SMS.
+        for pending in db.query(SmsQueue).filter(
+            SmsQueue.lead_id == est.lead_id, SmsQueue.estimate_id == estimate_id,
+            SmsQueue.status == "pending", SmsQueue.send_before.isnot(None),
+        ).with_for_update().all():
+            pending.status = "cancelled"
+
+        proposal = db.query(Proposal).filter(
+            Proposal.estimate_id == estimate_id, Proposal.status != "cancelled"
+        ).order_by(Proposal.created_at.desc()).first()
         if proposal:
             proposal.status = "cancelled"
 

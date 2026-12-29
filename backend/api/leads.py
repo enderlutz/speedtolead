@@ -878,6 +878,19 @@ def closed_jobs_map(user: dict = Depends(require_staff)):
         db.close()
 
 
+def _same_day_deliveries(db, lead_id: str) -> dict:
+    """Return delivery state only, keyed by estimate and exact proposal link."""
+    from database import SmsQueue
+
+    rows = db.query(
+        SmsQueue.estimate_id, SmsQueue.proposal_url, SmsQueue.status,
+        SmsQueue.send_at, SmsQueue.sent_at,
+    ).filter(SmsQueue.lead_id == lead_id, SmsQueue.send_before.isnot(None)).all()
+    return {(m.estimate_id, m.proposal_url): {
+        "status": m.status, "send_at": m.send_at, "sent_at": m.sent_at,
+    } for m in rows}
+
+
 @router.get("/leads/{lead_id}")
 def get_lead(lead_id: str):
     db = get_db()
@@ -907,8 +920,11 @@ def get_lead(lead_id: str):
         est_ids = [e.id for e in estimates]
         proposals = []
         if est_ids:
-            proposals = db.query(Proposal).options(defer(Proposal.pdf_data)).filter(Proposal.estimate_id.in_(est_ids)).all()
+            proposals = db.query(Proposal).options(defer(Proposal.pdf_data)).filter(
+                Proposal.estimate_id.in_(est_ids)
+            ).order_by(Proposal.created_at).all()
         prop_map = {p.estimate_id: p.to_dict() for p in proposals}
+        deliveries = _same_day_deliveries(db, lead_id) if proposals else {}
 
         est_list = []
         for e in estimates:
@@ -918,6 +934,11 @@ def get_lead(lead_id: str):
                 ed["proposal_token"] = prop["token"]
                 ed["proposal_status"] = prop["status"]
                 ed["proposal_viewed_at"] = prop["first_viewed_at"]
+                if deliveries:
+                    from config import proposal_link
+                    delivery = deliveries.get((e.id, proposal_link(prop["token"], lead.division)))
+                    if delivery:
+                        ed["same_day_sms"] = delivery
             est_list.append(ed)
 
         # A new or changed address is checked with Google the first time the

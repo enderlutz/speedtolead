@@ -2,6 +2,7 @@
 emails, a STOP, a number that can't take texts, or a marked duplicate moves
 the customer to Closed lost and stops the follow-ups. Never a paid customer,
 never a maybe, and "Put back" undoes it."""
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -191,3 +192,70 @@ def test_the_objection_reader_hands_fresh_lost_words_over(db, on, monkeypatch):
         {"category": "went_elsewhere", "source": "text", "source_id": m.id, "quote": "We went with another company",
          "confidence": "high"}])
     assert out["closed_lost"] and db.get(Lead, lead.id).sales_stage == "closed"
+
+
+# ── Closed lost pills (Alan 2026-12-14) ──────────────────────────────────────
+
+def _imported(db, lead, reason, badges, quote="We hired someone cheaper.", channel="SMS"):
+    """A reviewed loss from the approved cleanup batch: same shape the batch writes."""
+    from services import sales_stage as ss
+    frm = lead.sales_stage
+    ss.transition(db, lead, "closed", actor="alanbonner", reason=reason, commit=False)
+    ss.audit(db, lead.id, actor="claude_for_alan", event="lost_import", from_value=frm, to_value="closed",
+             reason=json.dumps({"reason": reason, "badges": badges, "quote": quote, "said_at": "2026-11-02T15:04:00+00:00",
+                                "channel": channel, "source": "msg-1", "batch": "CL-TEST"}))
+    db.commit()
+
+
+def _closed_card(db, lead):
+    from api import sales_board as sb
+    col = next(c for c in sb.sales_board(owner="", brand="", user={"sub": "t", "role": "admin"})["columns"]
+               if c["stage"] == "closed")
+    return next(c for c in col["cards"] if c["id"] == lead.id)
+
+
+def test_cheaper_contractor_shows_hired_and_price_pills(db, on):
+    lead = _lead(db)
+    _imported(db, lead, "hired_competitor", ["hired_competitor", "price"])
+    assert _closed_card(db, lead)["lost_badges"] == ["Hired someone else", "Price"]
+    info = auto_lost.put_back_info(db, lead)
+    assert info["badges"] == ["Hired someone else", "Price"] and info["quote"] == "We hired someone cheaper."
+    assert info["channel"] == "SMS" and info["moved_by"] == "claude_for_alan" and info["kind"] == "reviewed"
+    assert info["from_stage"] == "estimate_sent" and info["can_put_back"]
+
+
+def test_existing_automatic_close_keeps_its_one_reason_pill(db, on):
+    lead = _lead(db)
+    auto_lost.from_objections(db, lead, [_tag()], check=FINAL)
+    card = _closed_card(db, lead)
+    assert card["lost_badges"] == ["Hired someone else"] and card["lost_words"] == "hired someone else"
+
+
+def test_no_saved_reason_means_no_pill(db, on):
+    lead = _lead(db)                                   # an old close with no reason saved (legacy data)
+    lead.sales_stage, lead.closed_reason = "closed", ""
+    db.commit()
+    assert _closed_card(db, lead)["lost_badges"] == []
+    assert auto_lost.put_back_info(db, lead) is None
+
+
+def test_price_only_customer_is_never_closed_by_the_board(db, on):
+    lead = _lead(db)
+    assert not auto_lost.from_objections(db, lead, [_tag("price", quote="That's too expensive.")], check=MAYBE)
+    assert db.get(Lead, lead.id).sales_stage == "estimate_sent"
+
+
+def test_reviewed_opt_out_close_is_never_put_back_and_keeps_dnc(db, on):
+    lead = _lead(db, do_not_contact=True)
+    _imported(db, lead, "opted_out", ["opted_out"], quote="STOP")
+    assert not auto_lost.put_back(db, lead, actor="alanbonner")
+    assert db.get(Lead, lead.id).do_not_contact is True and db.get(Lead, lead.id).sales_stage == "closed"
+
+
+def test_put_back_of_a_reviewed_close_restores_stage_with_follow_ups_paused(db, on):
+    lead = _lead(db)
+    auto_lost.from_objections(db, lead, [_tag()], check=FINAL)    # stops the run, saves it for put back
+    db.expire_all()
+    lead = db.get(Lead, lead.id)
+    assert auto_lost.put_back(db, lead, actor="alanbonner")
+    assert db.get(Lead, lead.id).sales_stage == "estimate_sent" and _run(db, lead).status == "paused"

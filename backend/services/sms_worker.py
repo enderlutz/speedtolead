@@ -5,6 +5,7 @@ Polls every 30 seconds for messages where send_at <= now and status == 'pending'
 from __future__ import annotations
 import logging
 import time
+import clock
 from datetime import datetime, timezone
 from database import get_db, SmsQueue, Lead
 from services.ghl import send_sms
@@ -14,10 +15,24 @@ from services.event_bus import publish
 logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
+EXPIRED_PRESET = "Houston closing time passed. Review this estimate before sending again."
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def same_day_block_reason(db, lead, send_before: str) -> str:
+    """Recheck the original closing deadline and SMS preferences at delivery."""
+    from services.eligibility import can_send
+
+    deadline = clock.parse_iso(send_before)
+    if not deadline or clock.now_utc() >= deadline:
+        return EXPIRED_PRESET
+    if not lead or not lead.ghl_contact_id or not lead.contact_phone or lead.pipeline_version == "v1":
+        return "Check the recipient before sending this estimate."
+    allowed, why = can_send(db, lead, "sms", automated=False)
+    return "" if allowed else (why or "SMS blocked by customer preferences")
 
 
 def _run_deferred_followups(db, msg, lead) -> None:
@@ -106,7 +121,15 @@ def _mark_estimate_sent(db, lead, estimate_id: str = "") -> None:
 def _alert_scheduled_failure(msg, lead) -> None:
     """Tells the team a scheduled estimate never reached the customer."""
     try:
-        from api.estimates import _alert_team_sms_failure
+        from api.estimates import _alert_team_sms_failure, _alert_team_pipeline_failure
+
+        if msg.error_message == EXPIRED_PRESET:
+            _alert_team_pipeline_failure(
+                EXPIRED_PRESET, customer_name=lead.contact_name or "(unnamed)",
+                customer_phone=lead.contact_phone or "(no phone)", lead_id=msg.lead_id,
+                proposal_url=msg.proposal_url or "", review_only=True,
+            )
+            return
 
         _alert_team_sms_failure(
             customer_name=(lead.contact_name if lead else "") or "(unnamed)",
@@ -165,6 +188,27 @@ def process_pending_messages():
 
                 # Rate limit: wait between sends
                 time.sleep(2)
+
+                if msg.send_before:
+                    # A customer or a rep can change plans during the wait. Re-read
+                    # just before dispatch, including on retries and worker restarts.
+                    db.refresh(msg, with_for_update=True)
+                    if msg.status != "pending":
+                        db.commit()
+                        continue
+                    if lead:
+                        db.refresh(lead)
+                    reason = same_day_block_reason(db, lead, msg.send_before)
+                    if not reason and lead.ghl_contact_id != msg.ghl_contact_id:
+                        reason = "Recipient changed since scheduling"
+                    if reason:
+                        msg.status = "blocked"
+                        msg.error_message = reason
+                        db.commit()
+                        log_event(msg.lead_id, "scheduled_sms_blocked", reason)
+                        if reason == EXPIRED_PRESET:
+                            _alert_scheduled_failure(msg, lead)
+                        continue
 
                 msg.attempts = (msg.attempts or 0) + 1
                 sent = send_sms(msg.ghl_contact_id, msg.message_body, msg.ghl_location_id or None)

@@ -45,6 +45,40 @@ FRESH = timedelta(days=7)                 # only act on something said this week
 # objection category -> Closed lost reason
 FROM_OBJECTION = {"went_elsewhere": "hired_competitor", "diy": "diy",
                   "not_interested": "not_interested", "opt_out": "opted_out"}
+# The red pills on a Closed lost card (Alan 2026-12-14): one per saved reason,
+# primary first. A reason that isn't saved is never made up.
+BADGE_LABEL = {"hired_competitor": "Hired someone else", "hired_someone_else": "Hired someone else",
+               "already_completed": "Already completed", "diy": "DIY", "not_interested": "Not interested",
+               "sold_property": "Sold property", "opted_out": "Opted out", "price": "Price",
+               "invalid_contact": "Can't get texts", "duplicate": "Duplicate", "spam": "Spam"}
+# Audit events that carry a loss's evidence: the closer's own, and a reviewed
+# batch import (Closed Lost cleanup, approved list by list).
+LOSS_EVENTS = ("auto_lost", "lost_import")
+
+
+def badge_labels(keys) -> list[str]:
+    """Reason keys -> pill words, primary first, each once."""
+    out: list[str] = []
+    for k in keys or []:
+        k = str(k or "").strip()
+        if not k:
+            continue
+        word = BADGE_LABEL.get(k) or k.replace("_", " ").capitalize()
+        if word not in out:
+            out.append(word)
+    return out
+
+
+def loss_keys(lead, info: dict | None) -> list[str]:
+    """The saved reasons for a closed lead: the evidence row's badges, else its
+    one closed_reason. Empty when nothing was saved."""
+    keys = [str(k) for k in ((info or {}).get("badges") or []) if k]
+    primary = (info or {}).get("reason") or getattr(lead, "closed_reason", "") or ""
+    if primary and primary not in keys:
+        keys.insert(0, primary)
+    return keys
+
+
 REASON_WORDS = {"hired_competitor": "hired someone else", "diy": "doing it themselves",
                 "not_interested": "said no, not interested", "opted_out": "asked us to stop",
                 "invalid_contact": "the phone number can't get texts", "duplicate": "a duplicate lead"}
@@ -254,26 +288,50 @@ def on_duplicate(db, lead) -> bool:
 NO_PUT_BACK = ("opted_out", "invalid_contact")
 
 
-def put_back_info(db, lead) -> dict | None:
-    """What the lead page shows for an automatic Closed lost: the reason in
-    words, the customer's own words, the stage it came from and whether it
-    can be put back. None = not an automatic close."""
+def _loss_row(db, lead):
     from database import SalesAuditLog
-    if lead is None or (lead.sales_stage or "") != "closed":
-        return None
-    row = (db.query(SalesAuditLog).filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event == "auto_lost")
+    row = (db.query(SalesAuditLog).filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event.in_(LOSS_EVENTS))
            .order_by(SalesAuditLog.at.desc()).first())
     if row is None:
-        return None
+        return None, {}
     try:
         info = json.loads(row.reason or "{}")
     except ValueError:
         info = {}
+    return row, (info if isinstance(info, dict) else {})
+
+
+def put_back_info(db, lead) -> dict | None:
+    """What the lead page shows for a Closed lost: every saved reason, the
+    customer's own words, when and where they said it, who moved it, the
+    stage it came from and whether it can be put back. Automatic and reviewed
+    (imported) closes carry their evidence; a manual close shows its one saved
+    reason and who moved it. None = not closed, or nothing saved at all."""
+    from database import SalesAuditLog
+    if lead is None or (lead.sales_stage or "") != "closed":
+        return None
+    row, info = _loss_row(db, lead)
+    if row is None:
+        manual = (db.query(SalesAuditLog).filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event == "stage",
+                                                 SalesAuditLog.to_value == "closed")
+                  .order_by(SalesAuditLog.at.desc()).first())
+        if manual is None and not (lead.closed_reason or ""):
+            return None
+        reason = lead.closed_reason or ""
+        return {"reason": reason, "words": REASON_WORDS.get(reason, reason.replace("_", " ")),
+                "badges": badge_labels(loss_keys(lead, None)), "quote": "", "said_at": "", "channel": "",
+                "at": (manual.at if manual else "") or "", "moved_by": (manual.actor if manual else "") or "",
+                "kind": "manual", "from_stage": (manual.from_value if manual else "") or "",
+                "can_put_back": False}
     reason = info.get("reason") or lead.closed_reason or ""
+    keys = loss_keys(lead, info)
     return {"reason": reason, "words": REASON_WORDS.get(reason, reason.replace("_", " ")),
-            "quote": info.get("quote") or "", "at": row.at or "",
+            "badges": badge_labels(keys), "quote": info.get("quote") or "",
+            "said_at": info.get("said_at") or "", "channel": info.get("channel") or "",
+            "at": row.at or "", "moved_by": "the system" if row.actor == ACTOR else (row.actor or ""),
+            "kind": "automatic" if row.event == "auto_lost" else "reviewed",
             "from_stage": row.from_value or "estimate_sent",
-            "can_put_back": reason not in NO_PUT_BACK}
+            "can_put_back": not any(k in NO_PUT_BACK for k in keys)}
 
 
 def put_back(db, lead, *, actor: str) -> bool:
@@ -285,15 +343,10 @@ def put_back(db, lead, *, actor: str) -> bool:
     from services import sales_stage as ss
     if lead is None or (lead.sales_stage or "") != "closed":
         return False
-    row = (db.query(SalesAuditLog).filter(SalesAuditLog.lead_id == lead.id, SalesAuditLog.event == "auto_lost")
-           .order_by(SalesAuditLog.at.desc()).first())
+    row, info = _loss_row(db, lead)
     if row is None:
         return False
-    try:
-        info = json.loads(row.reason or "{}")
-    except ValueError:
-        info = {}
-    if (info.get("reason") or lead.closed_reason or "") in NO_PUT_BACK:
+    if any(k in NO_PUT_BACK for k in loss_keys(lead, info)):
         return False
     frm = row.from_value or "estimate_sent"
     if not ss.transition(db, lead, frm, actor=actor, reason="put back after automatic Closed lost",

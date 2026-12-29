@@ -900,6 +900,9 @@ class SmsQueue(Base):
     message_body = Column(Text, nullable=False)
     proposal_url = Column(Text, default="")
     send_at = Column(Text, nullable=False)  # ISO timestamp — when to send
+    # Exclusive UTC deadline for same-day estimate texts. Older and explicitly
+    # scheduled deliveries have no deadline.
+    send_before = Column(Text, nullable=True)
     sent_at = Column(Text, nullable=True)
     status = Column(Text, default="pending")  # pending, sent, cancelled, failed
     error_message = Column(Text, default="")
@@ -5811,6 +5814,9 @@ def _run_migrations():
         logger.info("Migration: added leads.fence_scope_mms_*")
 
     sms_queue_cols = {c["name"] for c in inspector.get_columns("sms_queue")}
+    if "send_before" not in sms_queue_cols:
+        with _engine.begin() as conn:
+            conn.execute(text("ALTER TABLE sms_queue ADD COLUMN send_before TEXT"))
     if "apply_tag" not in sms_queue_cols:
         with _engine.begin() as conn:
             conn.execute(text("ALTER TABLE sms_queue ADD COLUMN apply_tag BOOLEAN NOT NULL DEFAULT FALSE"))

@@ -110,6 +110,10 @@ const IS_TOUCH =
   typeof window.matchMedia === "function" &&
   window.matchMedia("(pointer: coarse)").matches;
 
+/** How far a finger may drift and still count as a tap on the blue Street
+ *  View lines (px). */
+const STREET_TAP_SLOP = 14;
+
 // A 24px icon button is well under the ~44px a fingertip needs, and these
 // sit in a row next to each other where a miss undoes the wrong thing.
 const TAP_BTN = IS_TOUCH ? "h-11 w-11 p-0" : "h-6 w-6 p-0";
@@ -850,6 +854,15 @@ export default function SatelliteMeasureCard({
       const p = pointFromFrame(e.clientX, e.clientY);
       if (p && streetPick) { setStreetPick(false); setStreetAt(p); }
       else if (p) addPoint(p);
+    } else if (wasAlone && streetPick && g.down && e.type === "pointerup" && e.pointerType === "touch"
+      && Math.hypot(e.clientX - g.down.x, e.clientY - g.down.y) < STREET_TAP_SLOP) {
+      // Picking a Street View spot is the one thing a finger tap does: it
+      // can't drop a stray point, and tapping the blue line is what Google
+      // Maps taught everyone (Alan, 2026-12-19: tapping the line did nothing
+      // on the phone). A finger wobbles, so a few pixels of drift still
+      // counts as a tap.
+      const p = pointFromFrame(e.clientX, e.clientY);
+      if (p) { setStreetPick(false); setStreetAt(p); }
     }
     // Lifting one finger of a pinch must not drop a point: forgetPointer
     // leaves `moved` set while a finger remains.
@@ -1766,7 +1779,7 @@ export default function SatelliteMeasureCard({
             <div className="absolute inset-x-2 top-2 z-10 flex items-center gap-2 rounded-lg bg-sky-600/95 px-3 py-2 text-sm font-semibold text-white shadow-lg sm:right-auto sm:max-w-md">
               <span className="flex-1">
                 {IS_TOUCH
-                  ? "Blue lines = where Street View can look from. Put the crosshair on a blue line, then tap Look from here."
+                  ? "Blue lines = where Street View can look from. Tap a blue line."
                   : "Blue lines = where Street View can look from. Click a blue line."}
               </span>
               <button type="button" onClick={() => setStreetPick(false)}

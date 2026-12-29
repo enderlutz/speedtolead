@@ -122,6 +122,18 @@ function Column({ col, open, onToggle, className }: { col: SalesBoardColumn; ope
   );
 }
 
+// Closed lost reasons (Alan 2026-12-14): small red pills under the age, primary
+// first, never cut short. Open the customer for the quote, date and Put back.
+export function LostPills({ words }: { words: string[] }) {
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {words.map((w) => (
+        <span key={w} className="rounded-full bg-[#FEE2E2] px-[7px] py-[3px] text-[12px] font-semibold leading-none text-[#991B1B]">{w}</span>
+      ))}
+    </div>
+  );
+}
+
 function BoardCard({ card: l }: { card: SalesBoardCard }) {
   const age = since(l.stage_at);
   return (
@@ -137,12 +149,8 @@ function BoardCard({ card: l }: { card: SalesBoardCard }) {
           {[l.owner ? closerName(l.owner) : "", age ? `here ${age}` : "", l.note].filter(Boolean).join(" · ")}
         </p>
       ) : null}
-      {l.lost_words ? <p className="text-sm font-semibold text-rose-700 dark:text-rose-300">{l.auto_lost ? "Moved on its own: " : ""}{l.lost_words}</p> : null}
+      {l.lost_badges && l.lost_badges.length ? <LostPills words={l.lost_badges} /> : null}
     </Link>
-    {l.auto_lost ? (
-      // Alan 2026-12-14: no Put back on the card, a stray tap must not restart texts.
-      <p className="border-t px-3 py-2 text-sm text-muted-foreground">Wrong? Open the customer to put them back.</p>
-    ) : null}
     </div>
   );
 }

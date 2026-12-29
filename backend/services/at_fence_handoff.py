@@ -135,6 +135,25 @@ def estimate_text(db, lead, url: str, brand: str = "Sterling Fence Staining") ->
     return f"Here it is!\n{brand} - Your Estimate\n\n{url}"
 
 
+def unconfirmed_estimate_text(db, lead, url: str, sender_sub: str, sender_name: str) -> str:
+    """One text with the scope and link, shared by immediate and scheduled delivery."""
+    from services.greeting import names, who
+    from services.walkthrough import SPOKEN, spoken_name
+
+    customer = who(lead)
+    if not re.fullmatch(r"(?:(?:Mr|Mrs|Ms|Dr)\. )?[A-Za-z][A-Za-z'-]{1,39}", customer):
+        customer = "there"
+    rep = spoken_name(db, sender_sub) or names(sender_name)[0]
+    rep = SPOKEN.get(rep.lower(), rep)
+    intro = (f"it's {rep} with Sterling Fence Staining." if re.fullmatch(r"[A-Za-z][A-Za-z'-]{1,39}", rep)
+             else "this is Sterling Fence Staining.")
+    sister = f" {SISTER_LINE}" if came_from_at(db, lead) else ""
+    return (f"Hi {customer}, {intro}{sister} "
+            "Since we couldn't confirm which sides you wanted stained, we based your estimate on the "
+            "inside of your fence only. If you'd like to change which sections we stain, just let me know. "
+            f"We'll update the estimate, and the price may change. Thanks!\n\n{url}")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

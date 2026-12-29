@@ -8,9 +8,21 @@ import { Loader2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { salesApi, type AutoLostInfo } from "@/lib/api";
 import { errMessage } from "@/lib/utils";
+import { LostPills } from "@/pages/SalesBoard";
+
+const CHANNEL_WORDS: Record<string, string> = { SMS: "text", EMAIL: "email", CALL: "call", WHATSAPP: "WhatsApp", FACEBOOK: "Facebook" };
+
+// Houston date + time, e.g. "Nov 2, 2026, 9:04 AM".
+function houston(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+}
 
 const STAGE_WORDS: Record<string, string> = {
   new_lead: "New Lead", info_needed: "Information Needed", estimate_sent: "Estimate Presented",
+  "": "No stage",
 };
 
 export default function AutoLostNote({ leadId, name, onChanged }: { leadId: string; name?: string; onChanged?: () => void }) {
@@ -35,6 +47,9 @@ export default function AutoLostNote({ leadId, name, onChanged }: { leadId: stri
   if (!info) return null;
   const stage = STAGE_WORDS[info.from_stage] || "where they were";
   const who = (name || "this customer").trim();
+  const said = houston(info.said_at);
+  const channel = CHANNEL_WORDS[(info.channel || "").toUpperCase()] || (info.channel || "").toLowerCase();
+  const movedAt = houston(info.at);
 
   const putBack = () => {
     setBusy(true); setErr("");
@@ -46,9 +61,16 @@ export default function AutoLostNote({ leadId, name, onChanged }: { leadId: stri
 
   return (
     <div className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-[15px] dark:border-rose-800 dark:bg-rose-950/40">
-      <p className="font-semibold text-rose-800 dark:text-rose-200">Moved to Closed lost on its own: {info.words}</p>
+      <p className="font-semibold text-rose-800 dark:text-rose-200">
+        {info.kind === "reviewed" ? "Closed lost after review" : info.kind === "manual" ? "Closed lost" : "Moved to Closed lost on its own"}
+      </p>
+      {info.badges && info.badges.length ? <LostPills words={info.badges} /> : info.words ? <LostPills words={[info.words]} /> : null}
       {info.quote ? <p className="mt-1 text-foreground">They said: "{info.quote}"</p> : null}
-      {!info.can_put_back ? (
+      {said || channel ? <p className="text-sm text-muted-foreground">{[said, channel ? `by ${channel}` : ""].filter(Boolean).join(" ")}</p> : null}
+      <p className="text-sm text-muted-foreground">
+        {[info.moved_by ? `Moved by ${info.moved_by}` : "", movedAt, info.from_stage ? `from ${STAGE_WORDS[info.from_stage] || info.from_stage}` : ""].filter(Boolean).join(" · ")}
+      </p>
+      {info.kind === "manual" ? null : !info.can_put_back ? (
         <p className="mt-1 text-muted-foreground">This one can't be put back from here (a STOP text or a number that can't get texts).</p>
       ) : asking ? (
         <div className="mt-2 space-y-2 rounded-md border bg-background p-3">

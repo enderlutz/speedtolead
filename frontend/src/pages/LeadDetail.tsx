@@ -62,13 +62,13 @@ import FenceScopeSummaryCard from "@/components/FenceScopeSummaryCard";
 import UpsellTab from "@/components/UpsellTab";
 import CompanyCamTab from "@/components/CompanyCamTab";
 import { V2_STAGES } from "@/lib/leadStages";
-import { bothClocks, centralToUTC, ctHour, ctISO, dayHeader } from "@/lib/date";
-
-// How far out the one-click buffered send goes. Long enough that the estimate
-// doesn't look auto-generated the moment the size is confirmed, short enough
-// that the customer is still by their phone thinking about the call.
-const SEND_BUFFER_MINUTES = 10;
+import { bothClocks, centralToUTC, ctHour, ctISO, dayHeader, formatDateCT } from "@/lib/date";
+import { bufferedEstimateSend, estimateSentAt, estimateSmsState, firstFenceSms, insideOnlySaved, SEND_BUFFER_MINUTES } from "@/lib/estimateSend";
+import { isSpanish, tr } from "@/lib/i18n";
 import SyncedTranscriptPlayer from "@/components/SyncedTranscriptPlayer";
+
+type SendWhen = "now" | "ten" | "pick";
+const INSIDE_SMS_SUMMARY = "One text includes the estimate link and explains that only the inside is priced. The customer can reply to change sections, which may change the price.";
 
 const FENCE_HEIGHT_OPTIONS = [
   "Didn't answer", "4ft", "5ft", "6ft standard", "6.5ft standard with rot board", "7ft", "8ft", "10ft", "Not sure",
@@ -855,18 +855,25 @@ export default function LeadDetail() {
   }, [messages, callTabSeenAt]);
   void unreadCallCount; // consumed by the Call tab badge (hidden 2026-07-14; kept for restore)
 
+  // Approval returns before the PDF worker creates its queue row. A new
+  // proposal for a revised estimate gets a new token and never inherits this.
+  const [scheduledProposals, setScheduledProposals] = useState<Record<string, string>>({});
   // Sorted newest-first for the switcher tabs. Cancelled estimates (e.g. a
   // retracted custom-PDF proposal) are hidden — they're managed from the
   // "Send a custom PDF" card, not the normal estimate switcher.
   const sortedEstimates: EstimateDetail[] = useMemo(() => {
     if (!lead?.estimates?.length) return [];
-    return [...lead.estimates].filter((e) => e.status !== "cancelled").sort((a, b) => {
+    return lead.estimates.filter((e) => e.status !== "cancelled").map(e => {
+      const due = e.proposal_token && scheduledProposals[e.proposal_token];
+      return due && !e.same_day_sms && e.status === "sent"
+        ? { ...e, same_day_sms: { status: "preparing", send_at: due, sent_at: null } } : e;
+    }).sort((a, b) => {
       // Pending first, then by created_at desc
       if (a.status === "pending" && b.status !== "pending") return -1;
       if (b.status === "pending" && a.status !== "pending") return 1;
       return (b.created_at || "").localeCompare(a.created_at || "");
     });
-  }, [lead?.estimates]);
+  }, [lead?.estimates, scheduledProposals]);
 
   // Picks the currently-displayed estimate. Null selectedEstimateId means
   // "auto-pick the most recent editable one" (latest pending → fallback to
@@ -998,7 +1005,48 @@ export default function LeadDetail() {
     }
   };
 
-  const [sendWhen, setSendWhen] = useState<"now" | "ten" | "pick">("now");
+  const [regularWhen, setRegularWhen] = useState<SendWhen>("now");
+  // Keep the scope text opt-in local to this proposal. A confirmed inside-only
+  // job gets the standard message, even though the selected sides look identical.
+  const [unconfirmedSend, setUnconfirmedSend] = useState<{ estimateId: string; when: "now" | "ten" } | null>(null);
+  const scopeText = unconfirmedSend && unconfirmedSend.estimateId === estimate?.id ? unconfirmedSend : null;
+  const sendWhen = scopeText?.when ?? regularWhen;
+  const firstSms = firstFenceSms(lead, estimate, sendSms);
+  const insideReady = firstSms && insideOnlySaved(lead, estimate, fenceSides, linearFeet);
+  const sendClock = useNow(15_000);
+  const smsState = estimate && estimateSmsState(estimate, sendClock);
+  const sentAt = estimate && estimateSentAt(estimate);
+  const smsToken = estimate?.proposal_token;
+  const due = smsState?.pending ? smsState.sendAt : null;
+  const preparing = estimate?.same_day_sms?.status === "preparing";
+  useEffect(() => {
+    if (!id || !smsToken || !due || !Number.isFinite(Date.parse(due))) return;
+    let active = true;
+    // Check once for queue creation and a few times around the worker's
+    // 30-second cadence. Merge only this proposal's status, never form data.
+    const refresh = async () => {
+      const fresh = await api.getLead(id).catch(() => null);
+      const sms = fresh?.estimates.find(e => e.proposal_token === smsToken)?.same_day_sms;
+      if (!active || !sms) return;
+      setLead(prev => prev?.id !== id ? prev : {
+        ...prev,
+        estimates: prev.estimates.map(e => e.proposal_token === smsToken && e.status === "sent"
+          ? { ...e, same_day_sms: sms } : e),
+      });
+    };
+    const wait = Math.max(0, Date.parse(due) - Date.now());
+    const delays = [wait + 5_000, wait + 40_000, wait + 105_000];
+    if (preparing && wait > 5_000) delays.unshift(5_000);
+    const timers = delays.map(delay => window.setTimeout(refresh, delay));
+    return () => { active = false; timers.forEach(timer => window.clearTimeout(timer)); };
+  }, [id, smsToken, due, preparing]);
+  const buffer = useMemo(() => bufferedEstimateSend(sendClock), [sendClock]);
+  const bufferDisabled = !buffer.open || !sendSms || !lead?.contact_phone;
+  const nearClosing = sendWhen === "ten" && buffer.open && !buffer.sendAt;
+  const sendBlocked = (sendWhen === "ten" && bufferDisabled) || (!!scopeText && (!insideReady || saving || !buffer.open));
+  const sendLabel = approving ? "Sending..." : sendWhen === "pick" ? "Schedule the send"
+    : sendWhen === "now" || nearClosing ? tr("Send now")
+    : buffer.capped ? tr("Send before closing") : tr(`Send in ${SEND_BUFFER_MINUTES} min`);
   const [withFollowups, setWithFollowups] = useState(true);
   const [scheduledDate, setScheduledDate] = useState("");
   const [scheduledTime, setScheduledTime] = useState("08:00");
@@ -1036,6 +1084,14 @@ export default function LeadDetail() {
 
   const handleApprove = async (scheduledSendAt?: string, applyTag: boolean = true) => {
     if (!estimate) return;
+    if (scopeText && !insideReady) {
+      toast.error(tr("Check the saved inside sections and length before sending."));
+      return;
+    }
+    if (scopeText && !bufferedEstimateSend(Date.now()).open) {
+      toast.error(tr("Send the inside-only text during Houston business hours."));
+      return;
+    }
     if (!sendSms && !alsoEmail) {
       toast.error("Pick at least one channel — SMS or email.");
       return;
@@ -1055,10 +1111,17 @@ export default function LeadDetail() {
         scopeDrawing: needsDrawing ? scopeDrawing ?? undefined : undefined,
         scheduledSendAt,
         sendSms,
+        unconfirmedSections: !!scopeText,
+        tenMinutePreset: sendWhen === "ten",
         alsoEmail: alsoEmail && !!lead?.contact_email,
         applyTag,
         followups: applyTag,
       });
+      const scheduledAt = result.scheduled_send_at || scheduledSendAt;
+      const token = result.proposal_token;
+      if (sendWhen === "ten" && result.sms_scheduled && scheduledAt && token) {
+        setScheduledProposals(prev => ({ ...prev, [token]: scheduledAt }));
+      }
       const data = await api.getLead(id!);
       setLead(data);
       const url = result.proposal_url;
@@ -1070,7 +1133,7 @@ export default function LeadDetail() {
       if (smsScheduled) {
         playSuccessSound();
         fireConfetti();
-        const sendTime = new Date(scheduledSendAt!).toLocaleString("en-US", {
+        const sendTime = new Date(scheduledAt!).toLocaleString("en-US", {
           timeZone: "America/Chicago", month: "short", day: "numeric",
           hour: "numeric", minute: "2-digit", hour12: true,
         });
@@ -1090,12 +1153,36 @@ export default function LeadDetail() {
         // A call-in lead had no opportunity; the send just made one.
         toast.info("Added to Sterling Leads A — opportunity created at Estimate Sent", { duration: 8000 });
       }
-      setSendWhen("now");
+      setRegularWhen("now");
+      setUnconfirmedSend(null);
     } catch (e) {
       toast.error(errMessage(e, "Failed to approve"));
     } finally {
       setApproving(false);
     }
+  };
+
+  const confirmBufferedSend = () => {
+    // Use a fresh clock at both ends of the dialog. The tab may have slept
+    // since the last render, or the rep may have left the prompt open.
+    const { open, closes, sendAt, capped } = bufferedEstimateSend(Date.now());
+    if (!open || !sendSms || !lead?.contact_phone) {
+      toast.error(tr("Ten-minute sends require SMS during Houston business hours."));
+      return;
+    }
+    const customer = lead.contact_name || tr("this customer");
+    const question = sendAt
+      ? (isSpanish() ? `¿Enviar el presupuesto a ${customer} a las ${bothClocks(sendAt)}?`
+        : `Send the estimate to ${customer} at ${bothClocks(sendAt)}?`)
+      : (isSpanish() ? `¿Enviar el presupuesto a ${customer} ahora? Cerramos a las ${bothClocks(closes)}.`
+        : `Send the estimate to ${customer} now? We close at ${bothClocks(closes)}.`);
+    const notice = capped ? tr("The wait is slightly shorter so the text can go out before closing.") : "";
+    if (!window.confirm([question, notice, scopeText ? tr(INSIDE_SMS_SUMMARY) : ""].filter(Boolean).join("\n\n"))) return;
+    if (Date.now() >= (sendAt ?? closes).getTime()) {
+      toast.error(tr("The send time has passed. Check the time and try again."));
+      return;
+    }
+    handleApprove(sendAt?.toISOString(), withFollowups);
   };
 
   const handleCheckResponse = async () => {
@@ -1173,15 +1260,18 @@ export default function LeadDetail() {
   };
 
   const handleCancel = async () => {
-    if (!estimate || !confirm("Cancel this estimate? The customer's proposal link will stop working.")) return;
+    const question = smsState?.pending
+      ? tr("Cancel the estimate and stop the scheduled SMS? The proposal link will stop working. A text already sent cannot be recalled.")
+      : "Cancel this estimate? The customer's proposal link will stop working.";
+    if (!estimate || !confirm(question)) return;
     setCancelling(true);
     try {
       await api.cancelEstimate(estimate.id);
       const data = await api.getLead(id!);
       setLead(data);
       toast.success("Estimate cancelled — reverted to pending");
-    } catch {
-      toast.error("Failed to cancel estimate");
+    } catch (e) {
+      toast.error(errMessage(e, "Failed to cancel estimate"));
     } finally {
       setCancelling(false);
     }
@@ -1274,8 +1364,8 @@ export default function LeadDetail() {
   const cycleEstimates = sortedEstimates.filter((e) => inCycle(e.sent_at) || inCycle(e.created_at));
   const inbound = messages.filter((m) => m.direction === "inbound" && inCycle(m.created_at));
   const firstSentAt = cycleEstimates
-    .filter((e) => e.status === "sent" && e.sent_at)
-    .map((e) => e.sent_at as string)
+    .map(estimateSentAt)
+    .filter((at): at is string => !!at)
     .sort()[0] || "";
   const TALKED: CallDispositionOutcome[] = [
     "closed", "objection_price", "objection_timing", "objection_spouse",
@@ -1375,7 +1465,7 @@ export default function LeadDetail() {
     { key: "sent", label: "Sent", icon: Send, accent: ACCENT.cyan, target: "est-send",
       badge: lead.after_estimate?.status === "running" ? "Follow-ups on"
         : lead.after_estimate?.status === "not_started" ? "No follow-ups" : undefined,
-      done: cycleEstimates.some((e) => e.status === "sent"),
+      done: !!firstSentAt,
       hint: "Send the proposal — text and email. The follow-ups start on their own." },
     { key: "viewed", label: "Viewed", icon: Eye, accent: ACCENT.amber, target: "est-send",
       done: (lead.proposal_view_count || 0) > 0,
@@ -2151,6 +2241,7 @@ export default function LeadDetail() {
                       const isSel = e.id === estimate?.id;
                       const num = sortedEstimates.length - i;
                       const sigPrice = e.tiers?.signature || 0;
+                      const sms = estimateSmsState(e, sendClock);
                       return (
                         <button
                           key={e.id}
@@ -2169,9 +2260,9 @@ export default function LeadDetail() {
                             <span className="ml-1 opacity-80 tabular-nums">· {formatCurrency(sigPrice)}</span>
                           )}
                           <span className={`ml-1 text-[9px] uppercase tracking-wide ${
-                            isSel ? "opacity-90" : e.status === "sent" ? "text-emerald-600" : e.status === "pending" ? "text-amber-600" : "text-muted-foreground"
+                            isSel ? "opacity-90" : sms ? "text-amber-700" : e.status === "sent" ? "text-emerald-600" : e.status === "pending" ? "text-amber-600" : "text-muted-foreground"
                           }`}>
-                            {e.status === "sent" ? "Sent" : e.status === "pending" ? "Pending" : e.status}
+                            {sms ? tr(sms.label) : e.status === "sent" ? "Sent" : e.status === "pending" ? "Pending" : e.status}
                           </span>
                         </button>
                       );
@@ -2258,7 +2349,7 @@ export default function LeadDetail() {
               )}
 
               {/* After-hours warning */}
-              {isAfterHours() && sendWhen !== "pick" && lead.pipeline_version !== "v1" && (
+              {isAfterHours() && sendWhen === "now" && !scopeText && lead.pipeline_version !== "v1" && (
                 <div className="rounded-xl border border-amber-300 bg-gradient-to-r from-amber-50 to-orange-50 p-3">
                   <div className="flex items-start gap-2">
                     <Clock className="h-4 w-4 text-amber-600 mt-0.5 shrink-0" />
@@ -2332,6 +2423,47 @@ export default function LeadDetail() {
                 </div>
               </Field>
 
+              {(firstSms || scopeText) && (
+                <label className={cn(
+                  "flex items-start gap-2.5 rounded-xl border p-3 text-sm",
+                  scopeText ? "border-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30" : "border-border bg-muted/30",
+                  insideReady || scopeText ? "cursor-pointer" : "cursor-default"
+                )}>
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-emerald-700"
+                    checked={!!scopeText}
+                    disabled={approving || (!insideReady && !scopeText)}
+                    onChange={e => setUnconfirmedSend(e.target.checked ? { estimateId: estimate.id, when: "ten" } : null)}
+                    aria-label={tr("Sections unconfirmed · Inside only")}
+                  />
+                  <span className="space-y-1">
+                    <span className="flex items-center gap-1.5 font-semibold">
+                      <MessageSquare className="size-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                      {tr("Sections unconfirmed · Inside only")}
+                    </span>
+                    {!scopeText && (
+                      <span className="block text-xs text-muted-foreground">{tr("Leave unchecked if the customer confirmed their sections, even for inside only.")}</span>
+                    )}
+                    {!firstSms ? (
+                      <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
+                        {tr("This option needs SMS on the first estimate. Check the contact or uncheck this option.")}
+                      </span>
+                    ) : !insideReady ? (
+                      <span className="block text-xs font-medium text-amber-800 dark:text-amber-300">
+                        {tr("To use this text, select all four inside sections only, enter the inside length, then Save & Recalculate.")}
+                      </span>
+                    ) : (
+                      <span className="block text-xs">
+                        <strong>{tr("Priced length")} · {Number(linearFeet)} ft.</strong>{" "}
+                        {tr("Measure outside fronts separately. Keep them out of the priced length.")}
+                      </span>
+                    )}
+                    {scopeText && <span className="block text-xs">{tr(INSIDE_SMS_SUMMARY)}</span>}
+                  </span>
+                </label>
+              )}
+
               {/* One row on a desktop. On a phone Send Now takes the full
                   width and the two timing buttons sit under it as a pair —
                   three in a row ran "Schedule" clean off the screen (Alan,
@@ -2341,16 +2473,32 @@ export default function LeadDetail() {
                   buttons"). Follow-ups on = the "estimate sent" tag, which
                   starts the GHL follow-up automations; off = no tag. */}
               <Field label="When">
-                <div className="grid grid-cols-3 gap-1.5">
-                  {([["now", "Now"], ["ten", `In ${SEND_BUFFER_MINUTES} min`], ["pick", "Pick a time"]] as const).map(([k, label]) => (
+                <div className={cn("grid gap-1.5", scopeText ? "grid-cols-2" : "grid-cols-3")}>
+                  {([["now", "Now"], ["ten", `In ${SEND_BUFFER_MINUTES} min`], ["pick", "Pick a time"]] as const).map(([k, label]) => scopeText && k === "pick" ? null : (
                     <button key={k} type="button"
-                      onClick={() => { setSendWhen(k); if (k === "pick" && !scheduledDate) setScheduledDate(getDefaultScheduleDate()); }}
-                      className={cn("h-10 rounded-xl text-sm font-semibold ring-1 transition",
+                      disabled={(k === "ten" && bufferDisabled) || (!!scopeText && !buffer.open)}
+                      aria-pressed={sendWhen === k}
+                      onClick={() => {
+                        if (scopeText && k !== "pick") setUnconfirmedSend({ ...scopeText, when: k });
+                        else setRegularWhen(k);
+                        if (k === "pick" && !scheduledDate) setScheduledDate(getDefaultScheduleDate());
+                      }}
+                      className={cn("h-10 rounded-xl text-sm font-semibold ring-1 transition disabled:cursor-not-allowed disabled:opacity-50",
                         sendWhen === k ? "bg-ink text-gold-light ring-ink" : "bg-background text-foreground ring-border hover:bg-muted")}>
-                      {label}
+                      {tr(label)}
                     </button>
                   ))}
                 </div>
+                {!buffer.open && (scopeText || sendSms) ? (
+                  <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                    {scopeText ? tr("Send the inside-only text during Houston business hours.") : tr("Ten-minute sends require SMS during Houston business hours.")}{" "}
+                    {tr("Today in Houston")} · {formatDateCT(buffer.opens.toISOString(), { hour: "numeric", minute: "2-digit" })} – {formatDateCT(buffer.closes.toISOString(), { hour: "numeric", minute: "2-digit" })}.
+                  </p>
+                ) : nearClosing ? (
+                  <p className="mt-2 text-xs font-medium text-amber-800 dark:text-amber-300">
+                    {tr("Closing time")} · {bothClocks(buffer.closes)}. {tr("The ten-minute wait would reach closing. Confirm to send now.")}
+                  </p>
+                ) : null}
               </Field>
               {sendWhen === "pick" && (
                 <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/60 p-3 dark:border-blue-900 dark:bg-blue-950/30">
@@ -2394,31 +2542,26 @@ export default function LeadDetail() {
                 </span>
               </button>
               <div className="relative">
-                {estimate.approval_status === "green" && !approving && lead.pipeline_version !== "v1" && (
+                {estimate.approval_status === "green" && !approving && !sendBlocked && lead.pipeline_version !== "v1" && (
                   <div className="pointer-events-none absolute -inset-1 animate-pulse rounded-2xl bg-gradient-to-r from-gold-light to-gold opacity-50 blur-md" />
                 )}
                 <Button
                   onClick={() => {
                     if (sendWhen === "now") { handleApprove(undefined, withFollowups); return; }
-                    if (sendWhen === "ten") {
-                      const when = new Date(Date.now() + SEND_BUFFER_MINUTES * 60_000);
-                      const ok = window.confirm(`Send the estimate to ${lead.contact_name || "this customer"} at ${bothClocks(when)}?\n\nThat's ${SEND_BUFFER_MINUTES} minutes from now.`);
-                      if (ok) handleApprove(when.toISOString(), withFollowups);
-                      return;
-                    }
+                    if (sendWhen === "ten") { confirmBufferedSend(); return; }
                     if (!scheduledDate) { toast.error("Pick a date"); return; }
                     // Houston wall clock to a real instant; never hardcode the offset.
                     const when = centralToUTC(scheduledDate, scheduledTime);
                     if (isNaN(when.getTime())) { toast.error("Pick a valid time"); return; }
                     handleApprove(when.toISOString(), withFollowups);
                   }}
-                  disabled={approving || lead.pipeline_version === "v1"}
+                  disabled={approving || sendBlocked || lead.pipeline_version === "v1"}
                   title={lead.pipeline_version === "v1" ? "Export to new pipeline before sending" : undefined}
                   className="relative h-auto min-h-14 w-full flex-col gap-0 rounded-xl bg-gradient-to-r from-gold-light via-gold to-bronze py-2 text-ink shadow-md shadow-gold/30 ring-1 ring-gold-light/60 hover:from-gold hover:via-gold hover:to-bronze disabled:from-stone-300 disabled:via-stone-300 disabled:to-stone-300 disabled:text-stone-600 disabled:shadow-none disabled:ring-0"
                 >
                   <span className="flex items-center text-base font-bold">
                     <Send className={`mr-2 h-4 w-4 ${approving ? "animate-spin" : ""}`} />
-                    {approving ? "Sending..." : sendWhen === "now" ? "Send now" : sendWhen === "ten" ? `Send in ${SEND_BUFFER_MINUTES} min` : "Schedule the send"}
+                    {sendLabel}
                   </span>
                 </Button>
               </div>
@@ -2463,14 +2606,23 @@ export default function LeadDetail() {
               <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-gold-light/70 to-transparent" />
               <div className="relative flex items-center gap-3">
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-gold-light to-bronze text-ink ring-2 ring-gold-light/50 shadow-md shadow-gold/30">
-                  <CheckCircle2 className="h-6 w-6" />
+                  {smsState?.pending ? <Clock className="h-6 w-6" /> : smsState ? <AlertTriangle className="h-6 w-6" /> : <CheckCircle2 className="h-6 w-6" />}
                 </div>
-                <div className="min-w-0">
-                  <p className="font-heading text-base font-bold leading-tight text-gold-light">Estimate sent</p>
-                  <p className="text-xs text-white/75">{estimate.sent_at ? formatDateTime(estimate.sent_at) : ""}</p>
+                <div className="min-w-0" role="status">
+                  <p className="font-heading text-base font-bold leading-tight text-gold-light">{smsState ? tr(smsState.label) : "Estimate sent"}</p>
+                  <p className="text-xs text-white/75">
+                    {smsState ? <>{tr("Scheduled for")} {formatDateTime(smsState.sendAt)}</> : sentAt ? formatDateTime(sentAt) : ""}
+                  </p>
                 </div>
               </div>
-              <div className="relative mt-3 flex gap-2">
+              {smsState && (
+                <p className="relative mt-2 text-sm text-white/90">
+                  {smsState.upcoming
+                    ? tr("If the customer changes or confirms sections, cancel the scheduled send before editing. This also deactivates the proposal link.")
+                    : tr("Check the customer’s message thread before resending. Delivery is unconfirmed.")}
+                </p>
+              )}
+              <div className="relative mt-3 flex flex-wrap gap-2">
                 {/* What the customer got: the interactive page when it's on, else
                     the PDF. ?preview=1 so opening it here isn't their view. */}
                 <a href={liveProposal?.interactive ? `${liveProposal.url}?preview=1` : api.getEstimatePdfUrl(estimate.id)} target="_blank" rel="noopener noreferrer" className="flex-1">
@@ -2484,7 +2636,7 @@ export default function LeadDetail() {
                   disabled={cancelling}
                   className="h-10 rounded-xl border-white/30 bg-white/10 text-white hover:bg-rose-600 hover:text-white"
                 >
-                  {cancelling ? "Cancelling..." : "Cancel Estimate"}
+                  {cancelling ? "Cancelling..." : smsState?.pending ? tr("Cancel scheduled send") : "Cancel Estimate"}
                 </Button>
               </div>
               {/* The proposal's own facts (price window, views, PDF/interactive)

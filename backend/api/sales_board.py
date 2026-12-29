@@ -218,9 +218,20 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), full: str = "",
         from services import auto_lost
         closed_ids = [l.id for l in by_stage.get("closed", [])]
         auto_ids: set[str] = set()
+        loss_info: dict[str, dict] = {}          # newest evidence row per closed lead (badges for the pills)
         for i in range(0, len(closed_ids), 500):
-            auto_ids |= {lid for (lid,) in db.query(SalesAuditLog.lead_id).filter(
-                SalesAuditLog.lead_id.in_(closed_ids[i:i + 500]), SalesAuditLog.event == "auto_lost").all()}
+            for lid, event, why, at in (db.query(SalesAuditLog.lead_id, SalesAuditLog.event, SalesAuditLog.reason,
+                                                 SalesAuditLog.at)
+                                        .filter(SalesAuditLog.lead_id.in_(closed_ids[i:i + 500]),
+                                                SalesAuditLog.event.in_(auto_lost.LOSS_EVENTS))
+                                        .order_by(SalesAuditLog.at.asc()).all()):
+                if event == "auto_lost":
+                    auto_ids.add(lid)
+                try:
+                    info = json.loads(why or "{}")
+                except ValueError:
+                    info = {}
+                loss_info[lid] = info if isinstance(info, dict) else {}
 
         full_stages = {s.strip() for s in (full or "").split(",") if s.strip()}
         columns = []
@@ -241,6 +252,8 @@ def sales_board(owner: str = Query(""), brand: str = Query(""), full: str = "",
                 # Closed lost on its own (Alan 2026-12-13): the reason in words + "Put back"
                 "lost_words": auto_lost.REASON_WORDS.get(l.closed_reason or "", (l.closed_reason or "").replace("_", " ")) if stage == "closed" else "",
                 "auto_lost": l.id in auto_ids,
+                # Closed lost pills (Alan 2026-12-14): every saved reason, primary first; none saved = none shown
+                "lost_badges": auto_lost.badge_labels(auto_lost.loss_keys(l, loss_info.get(l.id))) if stage == "closed" else [],
                 "signature_value": round(sigs.get(l.id, 0.0), 2),
                 "next_followup": steps.get(l.id),
             } for l in shown]

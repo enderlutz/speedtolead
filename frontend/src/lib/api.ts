@@ -671,6 +671,8 @@ export interface BookingState {
 }
 
 export interface LeadDetail extends Lead {
+  division?: Division;
+  do_not_contact?: boolean;
   estimates: EstimateDetail[];
   estimate?: EstimateDetail;
   estimated_in_person?: boolean;      // effective: manual override if set, else auto-detected
@@ -747,6 +749,7 @@ export interface EstimateDetail {
   sent_at: string | null;
   proposal_url?: string;
   proposal_token?: string;
+  same_day_sms?: { status: string; send_at: string; sent_at: string | null };
   precall_done?: boolean;
   precall_at?: string | null;
   precall_notes?: string;
@@ -1673,8 +1676,13 @@ export const api = {
     const qs = pipelineVersion ? `?pipeline_version=${pipelineVersion}` : "";
     return request<PendingEstimate[]>(`/api/estimates/pending-action${qs}`);
   },
-  approveEstimate: (id: string, opts?: { scheduledSendAt?: string; alsoEmail?: boolean; sendSms?: boolean; applyTag?: boolean; followups?: boolean; interactive?: boolean; scopeDrawing?: string }) => {
+  approveEstimate: (id: string, opts?: {
+    scheduledSendAt?: string; alsoEmail?: boolean; sendSms?: boolean; applyTag?: boolean; followups?: boolean;
+    interactive?: boolean; scopeDrawing?: string; unconfirmedSections?: boolean; tenMinutePreset?: boolean;
+  }) => {
     const body: Record<string, unknown> = {};
+    if (opts?.unconfirmedSections === true) body.unconfirmed_sections = true;
+    if (opts?.tenMinutePreset === true) body.ten_minute_preset = true;
     // The numbered scope drawing confirmed for this send (interactive freezes it).
     if (opts?.scopeDrawing) body.scope_drawing = opts.scopeDrawing;
     // The interactive page or the PDF. Left out, the backend carries the
@@ -7408,6 +7416,8 @@ export interface SalesBoardCard {
   /** Closed lost: why, in words; auto = the system moved them on its own (can be put back). */
   lost_words?: string;
   auto_lost?: boolean;
+  /** Closed lost pills: every saved reason, primary first (empty = none saved, none shown). */
+  lost_badges?: string[];
 }
 // Sales board > Follow-up track: the customers enrolled in Sequence B, on
 // the follow-up (1..27) their enrollment says. Read-only.
@@ -7475,6 +7485,7 @@ function normBoard(r: unknown): SalesBoardColumn[] {
       note: str(l.note ?? l.reason),
       lost_words: str(l.lost_words),
       auto_lost: l.auto_lost === true,
+      lost_badges: Array.isArray(l.lost_badges) ? (l.lost_badges as unknown[]).map(str).filter(Boolean) : [],
     }));
     return {
       key, label: str(c.label) || label,
@@ -7528,6 +7539,10 @@ export interface PiggyBank {
 
 export type AutoLostInfo = {
   reason: string; words: string; quote: string; at: string; from_stage: string; can_put_back: boolean;
+  /** Every saved reason as pill words, primary first. */
+  badges?: string[];
+  /** When and where the customer said it (may be empty), who moved the card, and how. */
+  said_at?: string; channel?: string; moved_by?: string; kind?: "automatic" | "reviewed" | "manual";
 };
 
 export const salesApi = {

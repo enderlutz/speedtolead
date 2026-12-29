@@ -33,11 +33,18 @@ export default function StreetViewSheet({ at, face, onClose }: {
     let live = true;
     const svc = new g.StreetViewService();
     const target = face || at;
-    svc.getPanorama({ location: at, radius: face ? 50 : 120, preference: g.StreetViewPreference?.NEAREST, source: g.StreetViewSource?.OUTDOOR },
+    // A tap a little off the blue line (easy with a finger) used to find
+    // nothing inside 50 m and say "No Street View right there". Try close
+    // first, then the nearest spot a bit further out.
+    const radii = face ? [50, 150] : [120];
+    const look = (i: number) => svc.getPanorama({ location: at, radius: radii[i], preference: g.StreetViewPreference?.NEAREST, source: g.StreetViewSource?.OUTDOOR },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (data: any, status: string) => {
         if (!live || !divRef.current) return;
-        if (status !== "OK" || !data?.location?.latLng) { setState("none"); return; }
+        if (status !== "OK" || !data?.location?.latLng) {
+          if (i + 1 < radii.length) look(i + 1); else setState("none");
+          return;
+        }
         const from = data.location.latLng;
         // Face the house from where the car stood.
         const toRad = (d: number) => (d * Math.PI) / 180;
@@ -57,6 +64,7 @@ export default function StreetViewSheet({ at, face, onClose }: {
         });
         setState("ready");
       });
+    look(0);
     return () => { live = false; };
   }, [at, face]);
 
