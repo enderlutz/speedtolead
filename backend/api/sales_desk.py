@@ -101,7 +101,9 @@ def _task(db, user: dict, task_id: str) -> TaskFollowUp:
 def status(user: dict = Depends(require_staff)):
     db = get_db()
     try:
-        on = sales_flags.is_on(db, sales_flags.SALES_DESK)
+        from services import sales_roles
+        on = sales_flags.is_on(db, sales_flags.SALES_DESK) and (
+            not sales_flags.is_on(db, sales_flags.SALES_BOARD3) or sales_roles.can_open(db, user))
         if not on:
             return {"on": False}
         team = [u for u in db.query(User).filter(User.role.in_(("admin", "va"))).all() if not u.disabled]

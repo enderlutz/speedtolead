@@ -46,7 +46,8 @@ The first two rows are the most the rep could see. Newer follow-ups replacing ol
 ## New
 - Tables: `va_calls`, `call_attempts`, `reactivation_batches`. No existing table changed by Phase 1. The app creates them when it starts, so a deploy is the production migration.
 - Switches, all off: `sales_board3_on` (the screen; needs `sales_desk_on`), `va_calls_on` (makes the calls), `historical_recovery_on` (already existed; allows the approve button).
-- Settings: `sales_specialists`, `reactivation_quote_max_days`, `va_calls_from` (written by itself).
+- Who sees the board: Alan and Amy. A follow-up caller sees only that column, and only after being named in `followup_callers`. It is empty (Alan, Dec 28), so everybody else's On call page is unchanged.
+- Settings: `sales_specialists`, `followup_callers`, `reactivation_quote_max_days`, `va_calls_from` (written by itself).
 - The only follow-up wording change: F12 leaves out "one month" for brought-back old quotes.
 
 ## Tests

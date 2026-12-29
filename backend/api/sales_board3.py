@@ -28,16 +28,19 @@ router = APIRouter()
 CALLBACK_TYPES = ("callback", "urgent", "missed_call", "reply")
 
 
-def _on(db) -> None:
+def _on(db, user: dict) -> None:
     if not sales_flags.is_on(db, sales_flags.SALES_BOARD3):
         raise HTTPException(404, "The command center isn't switched on yet")
+    if not sales_roles.can_open(db, user):
+        raise HTTPException(403, "This is for the fence staining specialists")
 
 
 @router.get("/sales-board3/status")
 def status(user: dict = Depends(require_staff)):
     db = get_db()
     try:
-        on = sales_flags.is_on(db, sales_flags.SALES_DESK) and sales_flags.is_on(db, sales_flags.SALES_BOARD3)
+        on = (sales_flags.is_on(db, sales_flags.SALES_DESK) and sales_flags.is_on(db, sales_flags.SALES_BOARD3)
+              and sales_roles.can_open(db, user))
         return {"on": on, "specialist": sales_roles.is_specialist(db, user), "admin": user.get("role") == "admin",
                 "me": _me(user)} if on else {"on": False}
     finally:
@@ -47,7 +50,7 @@ def status(user: dict = Depends(require_staff)):
 @router.get("/sales-board3")
 def board(user: dict = Depends(require_staff)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         out = {"calls": va_calls.queue(db, _me(user)), "specialist": False}
         if not sales_roles.is_specialist(db, user):
             return out
@@ -62,7 +65,7 @@ def board(user: dict = Depends(require_staff)):
 @router.post("/sales-board3/calls/{call_id}/start")
 def start(call_id: str, user: dict = Depends(require_staff)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         return va_calls.start_call(db, call_id, _me(user))
 
 
@@ -70,7 +73,7 @@ def start(call_id: str, user: dict = Depends(require_staff)):
 def hold(call_id: str, user: dict = Depends(require_staff)):
     """Still on the phone: keep the customer another ten minutes."""
     with _session() as db:
-        _on(db)
+        _on(db, user)
         lead_id = _lead_of(db, call_id)
         if desk.holder(db, lead_id) == _me(user):
             desk.claim(db, lead_id, _me(user))
@@ -80,7 +83,7 @@ def hold(call_id: str, user: dict = Depends(require_staff)):
 @router.post("/sales-board3/calls/{call_id}/let-go")
 def let_go(call_id: str, user: dict = Depends(require_staff)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         desk.release(db, _lead_of(db, call_id), _me(user))
         return {"ok": True}
 
@@ -100,7 +103,7 @@ class TellIn(BaseModel):
 @router.post("/sales-board3/calls/{call_id}/tell")
 def tell(call_id: str, body: TellIn, user: dict = Depends(require_staff)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         return va_calls.tell(db, call_id, body.what, body.note, _me(user))
 
 
@@ -111,7 +114,7 @@ class SettleIn(BaseModel):
 @router.post("/sales-board3/calls/{call_id}/settle")
 def settle(call_id: str, body: SettleIn, user: dict = Depends(require_staff)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         va_calls.settle(db, call_id, body.outcome, _me(user))
         return {"ok": True}
 
@@ -120,7 +123,7 @@ def settle(call_id: str, body: SettleIn, user: dict = Depends(require_staff)):
 def urgent_done(task_id: str, user: dict = Depends(require_staff)):
     from services.sales_tasks import finish_task
     with _session() as db:
-        _on(db)
+        _on(db, user)
         if not sales_roles.is_specialist(db, user):
             raise HTTPException(403, "This is for the fence staining specialists")
         t = db.query(TaskFollowUp).filter(TaskFollowUp.id == task_id, TaskFollowUp.kind == "closer_handback").first()
@@ -137,7 +140,7 @@ def urgent_done(task_id: str, user: dict = Depends(require_staff)):
 def numbers(start: str = Query(...), end: str = Query(...), user: dict = Depends(require_staff)):
     from services import va_numbers
     with _session() as db:
-        _on(db)
+        _on(db, user)
         boss = sales_roles.is_specialist(db, user)
         return va_numbers.build(db, start, end, money=user.get("role") == "admin", only="" if boss else _me(user))
 
@@ -152,7 +155,7 @@ class PreviewIn(BaseModel):
 @router.post("/reactivation/preview")
 def preview(body: PreviewIn, user: dict = Depends(require_admin)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         return reactivation.preview(db, actor=_me(user), **body.model_dump())
 
 
@@ -164,5 +167,5 @@ class ApproveIn(BaseModel):
 @router.post("/reactivation/approve")
 def approve(body: ApproveIn, user: dict = Depends(require_admin)):
     with _session() as db:
-        _on(db)
+        _on(db, user)
         return reactivation.approve(db, body.batch_id, count=body.count, actor=_me(user))

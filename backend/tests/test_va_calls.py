@@ -51,6 +51,7 @@ def world(db, monkeypatch):
         db.add(User(id=u, username=u, display_name=u.title(), role=role, password_hash="x", ghl_user_id="g-" + u))
     for k in ("sales_desk_on", "sales_board3_on", "va_calls_on"):
         SystemConfig.set(db, k, "true")
+    SystemConfig.set(db, "followup_callers", "Geoconda, lily2")
     SystemConfig.set(db, va_calls.FROM_KEY, ct(1).isoformat())
     seed_sterling_sequences(db)
     db.commit()
@@ -442,6 +443,18 @@ def test_hold_keeps_mine_only_and_let_go_frees_it(db):
 
 
 # ── three columns, three kinds of people ─────────────────────────────────
+
+def test_nobody_is_a_caller_until_named(db):
+    SystemConfig.set(db, "followup_callers", "")
+    db.commit()
+    lilly, amy = _client(_as("Geoconda", "va")), _client(_as("olga", "va"))
+    assert lilly.get("/api/sales-board3/status").json() == {"on": False}
+    assert lilly.get("/api/sales-desk/status").json()["on"] is False        # nor the older queue
+    for path in ("/api/sales-board3", "/api/sales-board3/numbers?start=2026-12-01&end=2026-12-08", "/api/sales-desk"):
+        assert lilly.get(path).status_code == 403, path
+    assert lilly.post("/api/sales-board3/calls/x/start").status_code == 403
+    assert amy.get("/api/sales-board3/status").json()["specialist"] is True and amy.get("/api/sales-board3").status_code == 200
+
 
 def test_columns_and_who_sees_them(db):
     fresh = Lead(id="new", contact_name="New Lead", contact_phone="+17135550111", ghl_contact_id="c9", pipeline_version="v2",
