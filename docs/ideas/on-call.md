@@ -85,3 +85,32 @@ Alan with Olga. Goal: no notebook. The system remembers, scores and directs.
 
 ## Customer not listening = pause and check (Alan 2026-11-10)
 When the customer goes quiet during the process explanation (no "mhm", no answers), the VA pauses: "Sir, can you hear me okay?" Questions are how we hold attention on the phone. Later: Stella flags calls where the customer barely spoke during steps 2-4 (talk share), and the VA script gets a "check they're listening" line.
+
+## Listen button for names + addresses (Alan, 2026-11-11)
+Next to the customer's name and address on the call screen, a small "Listen" button that reads it out loud, so the VA hears how to say it before dialing (Amy struggles with names and street names). Notes: browser speech (speechSynthesis) is free and instant but mispronounces some names; a better voice (e.g. a TTS API) costs a little per click. Could add a phonetic hint line (how to say a hard last name) the VA or Alan can correct once and it sticks for that customer.
+
+## The "25 calls" number, visible to the VAs (Alan, 2026-11-11)
+Define exactly what counts as one of the 25 calls (dials? connected calls? calls over X seconds? unique customers?), then show each VA a live counter of their own calls today against the target, from the GHL call records. Do after the operational fixes.
+
+## Verified measurement before stain day (Alan, 2026-11-11)
+In the measuring (fence scope) tab, a "Double-check measurement" section: Alan re-measures the fence before staining (usually during the pre-stain call), enters/draws linear feet, it multiplies by the fence height, and Save marks it the VERIFIED sq ft for that job (who + when). Editable any time (keeps history). Verified sq ft becomes the source of truth for gallons to order, crew sq-ft pay, and the P4P/coverage data; the original estimate footage stays for the record. Jobs with no verified number before stain day get flagged by David.
+
+## What happens on a call: the outcomes we count (Alan, 2026-11-11)
+Every outbound call ends in one of these. The "25 calls" counter and Stella use this list.
+1. Straight to voicemail, VA leaves a voicemail.
+2. Straight to voicemail, VA could leave one but doesn't.
+3. Straight to voicemail, mailbox full.
+4. AI call screener ("who's calling?"), VA answers, waits, then mailbox full.
+5. AI call screener, VA answers, waits, then voicemail open, VA leaves a voicemail.
+6. AI call screener, VA answers, waits, then the customer picks up and talks.
+7. Customer answers directly.
+Also seen (proposed additions): rings out with no voicemail; declined/busy; wrong or disconnected number; customer hangs up right away; call drops mid-conversation.
+Counting rule: calling the same customer twice back to back (double dial, e.g. within 10 minutes) counts as ONE call. Count = unique customer attempts; "talked" = outcomes 6 and 7.
+Detection idea: from the call transcript (screener phrases like "state your name", "mailbox is full", the VA's message after the beep) plus duration and is_voicemail.
+DECIDED (Alan, 2026-11-11): a CALL = the VA's name reached the customer (outcomes 1, 4, 5, 6, 7). Not counted: 2, 3, 8-11, and any repeat within 10 minutes. Show each VA two live numbers: Calls (target 25) and Conversations (6 + 7). Detect by the VA's name in her side of the transcript. Next step: build the counter (on the build list).
+Double dials: the group of back-to-back dials (within 10 min) is ONE call, judged by its best outcome: counts if any dial got her name across; a conversation if any dial was answered.
+
+## Call-backs board (asked 2026-12-09, saved for later)
+- A call-back a customer asked for ("call me back Thursday") does not stop the follow-up automations; they keep flowing as normal unless the customer explicitly says not to.
+- The call-back still has to happen, and it should show up for the person who is supposed to make it, on a board, on the day it is due. Which board is undecided.
+- Comes after the 12 follow-ups are done.
