@@ -1655,12 +1655,15 @@ export default function SatelliteMeasureCard({
             the controls sit outside the transform so they never turn. */}
         <div
           ref={frameRef}
-          className="relative mx-auto w-full aspect-square max-w-full overflow-hidden rounded-xl border bg-muted select-none"
           // Fits the screen (Alan, 2026-10-31: "make this fit more, it's too
-          // big in the screen"): the square is never taller than the window
-          // leaves room for, so the map, the measurement list and the capture
-          // button all show at once (tightened the same day: "make it fit better").
-          style={{ maxWidth: "min(100%, calc(100dvh - 21rem))" }}
+          // big in the screen"): on a laptop the square is never taller than
+          // the window leaves room for, so the map, the measurement list and
+          // the capture button all show at once. On a touch screen (Alan,
+          // 2026-12-31: on the new iPhone the box was "way too small") that
+          // 21rem cut left a tiny square on a wide, short screen, so a phone
+          // or tablet gets the full width, up to the screen height minus a
+          // strip for the buttons, and never less than 22rem.
+          className="relative mx-auto w-full aspect-square overflow-hidden rounded-xl border bg-muted select-none max-w-[min(100%,calc(100dvh_-_21rem))] pointer-coarse:max-w-[min(100%,max(calc(100dvh_-_8rem),22rem))]"
         >
           <div
             ref={mapDivRef}
